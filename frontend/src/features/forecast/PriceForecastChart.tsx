@@ -167,12 +167,15 @@ const ChartHoverReadout = memo(function ChartHoverReadout({
         {forecastRow ? (
           <>
             <span className="inline-block w-[9.5rem] shrink-0 text-[11px] font-semibold tracking-wider text-[#8eadde] uppercase">{horizonTitle}</span>
-            <span className="inline-block min-w-[11rem] shrink-0 text-slate-100">
-              Q50 <strong className="font-semibold text-white">{formatPrice(forecastRow.priceMedian)}</strong>{' '}
-              <span className={returnToneClass(medianRet)}>{formatReturnPct(medianRet)}</span>
-            </span>
+            {activeRow?.isForecast && (
+              <span className="inline-block min-w-[11rem] shrink-0 text-slate-100">
+                Q50 <strong className="font-semibold text-white">{formatPrice(forecastRow.priceMedian)}</strong>{' '}
+                <span className={returnToneClass(medianRet)}>{formatReturnPct(medianRet)}</span>
+              </span>
+            )}
             <span className="text-slate-400">
-              Q10–Q90 <span className="text-slate-200">{formatPrice(forecastRow.priceQ10)} – {formatPrice(forecastRow.priceQ90)}</span>
+              {activeRow?.isForecast ? 'Q10–Q90 ' : '80% Cone '}
+              <span className="text-slate-200">{formatPrice(forecastRow.priceQ10)} – {formatPrice(forecastRow.priceQ90)}</span>
               {finite(q10Ret) && finite(q90Ret) && (
                 <span className="ml-1.5 text-slate-400">({formatReturnPct(q10Ret)} to {formatReturnPct(q90Ret)})</span>
               )}

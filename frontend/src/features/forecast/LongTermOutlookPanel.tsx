@@ -210,11 +210,33 @@ export function LongTermOutlookPanel({
 
   const stance = stanceMeta(activeForecast.institutional_rating ?? activeForecast.stance);
   const comp = activeForecast.components;
-  const hasCommitteeBreakdown =
-    finite(comp.catboost_return) && finite(comp.xgboost_return) && finite(comp.mlp_plr_return);
-  const combinedTreeReturn = hasCommitteeBreakdown
-    ? 0.5 * ((comp.catboost_return as number) + (comp.xgboost_return as number))
-    : null;
+  const neuralReturn = comp.tabm_quantile_return ?? comp.mlp_plr_return;
+  const secondTreeReturn = comp.lgbm_quantile_return ?? comp.xgboost_return;
+  const hasTreeLeg = finite(comp.catboost_return) || finite(secondTreeReturn);
+  const hasCommitteeBreakdown = finite(neuralReturn) && hasTreeLeg;
+  const activeTreeReturn =
+    finite(comp.catboost_return) && finite(secondTreeReturn)
+      ? 0.5 * ((comp.catboost_return as number) + (secondTreeReturn as number))
+      : finite(secondTreeReturn)
+        ? secondTreeReturn
+        : comp.catboost_return;
+  const activeTreeLabel =
+    finite(comp.catboost_return) && finite(secondTreeReturn)
+      ? 'Quantile GBDT'
+      : finite(secondTreeReturn)
+        ? 'LightGBM-Q'
+        : 'CatBoost-MQ';
+  const neuralWeight = comp.tabm_weight ?? comp.mlp_weight ?? 0.45;
+  const isTabmCcc =
+    comp.sign_magnitude_weight != null ||
+    comp.consensus_agreement != null ||
+    data.model_version === 'lt_committee_v3' ||
+    data.model_version === 'lt_committee_v4' ||
+    data.model_version === 'lt_committee_v5';
+  const hasActiveSignMag =
+    comp.sign_magnitude_weight != null &&
+    comp.sign_magnitude_weight > 0.005 &&
+    finite(comp.sign_magnitude_return);
   const moveToneClass =
     Math.abs(activeForecast.expected_return_pct) < 0.005
       ? 'text-slate-200'
@@ -242,7 +264,12 @@ export function LongTermOutlookPanel({
     (activeForecast.display_mode == null &&
       (activeHorizonKey === '120D' ||
         (activeValidation != null &&
-          (activeValidation.mae_vs_naive_zero >= 1 || activeValidation.sharpe_ratio <= 0))));
+          (activeValidation.mae_vs_naive_zero > 1.08 ||
+            Math.max(
+              activeValidation.sharpe_ratio,
+              activeValidation.sized_sharpe_ratio ?? activeValidation.sharpe_ratio,
+            ) <= 0 ||
+            (finite(activeValidation.magnitude_ratio) && activeValidation.magnitude_ratio < 0.25)))));
   const valRaw =
     activeForecast.valuation_regime ??
     (activeForecast.stance === 'BULLISH'
@@ -289,12 +316,71 @@ export function LongTermOutlookPanel({
                 {activeValidation.mae_vs_naive_zero.toFixed(3)}
               </strong>
             </span>
+            {finite(activeValidation.magnitude_ratio) && (
+              <span className="text-slate-400">
+                MagR{' '}
+                <strong className={activeValidation.magnitude_ratio >= 0.35 ? 'cm-tone-good' : 'text-[#dda174]'}>
+                  {activeValidation.magnitude_ratio.toFixed(2)}
+                </strong>
+              </span>
+            )}
             <span className="text-slate-400">
               Sharpe{' '}
               <strong className={activeValidation.sharpe_ratio >= 0 ? 'cm-tone-good' : 'cm-tone-bad'}>
                 {activeValidation.sharpe_ratio.toFixed(2)}
               </strong>
             </span>
+            {finite(activeValidation.sized_sharpe_ratio) && (
+              <span className="text-slate-400">
+                Sized Sh{' '}
+                <strong className={activeValidation.sized_sharpe_ratio >= 0 ? 'cm-tone-good' : 'cm-tone-bad'}>
+                  {activeValidation.sized_sharpe_ratio.toFixed(2)}
+                </strong>
+              </span>
+            )}
+            {finite(activeValidation.crps_skill) && (
+              <span className="text-slate-400">
+                CRPS{' '}
+                <strong className={activeValidation.crps_skill >= 0 ? 'cm-tone-good' : 'text-slate-100'}>
+                  {activeValidation.crps_skill >= 0 ? '+' : ''}
+                  {(activeValidation.crps_skill * 100).toFixed(1)}%
+                </strong>
+              </span>
+            )}
+            {finite(activeValidation.ccc) && (
+              <span className="text-slate-400">
+                CCC{' '}
+                <strong className={activeValidation.ccc > 0 ? 'cm-tone-good' : 'text-slate-100'}>
+                  {activeValidation.ccc >= 0 ? '+' : ''}
+                  {activeValidation.ccc.toFixed(2)}
+                </strong>
+              </span>
+            )}
+            {finite(activeValidation.scenario_rh40 ?? activeValidation.real_hit_40) && (
+              <span className="text-slate-400">
+                RH40{' '}
+                <strong className={(activeValidation.scenario_rh40 ?? activeValidation.real_hit_40 ?? 0) >= 0.3 ? 'cm-tone-good' : 'text-slate-100'}>
+                  {(((activeValidation.scenario_rh40 ?? activeValidation.real_hit_40) as number) * 100).toFixed(0)}%
+                </strong>
+              </span>
+            )}
+            {finite(activeValidation.scenario_profit_factor) && (
+              <span className="text-slate-400">
+                PF{' '}
+                <strong className={activeValidation.scenario_profit_factor >= 1.3 ? 'cm-tone-good' : 'text-slate-100'}>
+                  {activeValidation.scenario_profit_factor.toFixed(2)}
+                </strong>
+              </span>
+            )}
+            {finite(activeValidation.delta_cer_bps) && (
+              <span className="text-slate-400">
+                ΔCER{' '}
+                <strong className={activeValidation.delta_cer_bps > 0 ? 'cm-tone-good' : 'cm-tone-bad'}>
+                  {activeValidation.delta_cer_bps > 0 ? '+' : ''}
+                  {activeValidation.delta_cer_bps.toFixed(0)}bps
+                </strong>
+              </span>
+            )}
             <span className="text-slate-400">
               PI80 <strong className="text-slate-100">{(activeValidation.pi80_coverage * 100).toFixed(0)}%</strong>
             </span>
@@ -391,10 +477,20 @@ export function LongTermOutlookPanel({
                 )}
                 data-testid="lt-active-case-target"
               >
-                <span>{isBearish ? 'Bear Case Target (Q25)' : 'Bull Case Target (Q75)'}</span>
                 <span>
-                  {formatPrice(isBearish ? activeForecast.price_q25 : activeForecast.price_q75)} (
-                  {formatSignedDecimalReturn(isBearish ? activeForecast.return_q25 : activeForecast.return_q75)})
+                  {finite(activeForecast.scenario_mid_price) && finite(activeForecast.scenario_target_price)
+                    ? `${isBearish ? 'Bear' : 'Bull'} Scenario Zone`
+                    : isBearish
+                      ? 'Bear Case Target (Q25)'
+                      : 'Bull Case Target (Q75)'}
+                </span>
+                <span>
+                  {finite(activeForecast.scenario_mid_price) &&
+                  finite(activeForecast.scenario_target_price) &&
+                  finite(activeForecast.scenario_mid_return) &&
+                  finite(activeForecast.scenario_target_return)
+                    ? `${formatPrice(activeForecast.scenario_mid_price)}–${formatPrice(activeForecast.scenario_target_price)} (${formatSignedDecimalReturn(activeForecast.scenario_mid_return)} to ${formatSignedDecimalReturn(activeForecast.scenario_target_return)})`
+                    : `${formatPrice(isBearish ? activeForecast.price_q25 : activeForecast.price_q75)} (${formatSignedDecimalReturn(isBearish ? activeForecast.return_q25 : activeForecast.return_q75)})`}
                 </span>
               </div>
             )}
@@ -438,22 +534,43 @@ export function LongTermOutlookPanel({
             {hasCommitteeBreakdown ? (
               <>
                 <div>
-                  <span>CB + XGB Trees ({((comp.tree_weight ?? 0.5) * 100).toFixed(0)}%)</span>
-                  <strong className="cm-tabular">{formatSignedDecimalReturn(combinedTreeReturn)}</strong>
+                  <span>
+                    {isTabmCcc ? 'TabM-CCC' : 'TabM-Quantile'} ({(neuralWeight * 100).toFixed(0)}%)
+                  </span>
+                  <strong className="cm-tabular">{formatSignedDecimalReturn(neuralReturn)}</strong>
                 </div>
                 <div>
-                  <span>MLP-PLR Neural ({((comp.mlp_weight ?? 0.25) * 100).toFixed(0)}%)</span>
-                  <strong className="cm-tabular">{formatSignedDecimalReturn(comp.mlp_plr_return)}</strong>
+                  <span>
+                    {activeTreeLabel} ({((comp.tree_weight ?? 0.35) * 100).toFixed(0)}%)
+                  </span>
+                  <strong className="cm-tabular">{formatSignedDecimalReturn(activeTreeReturn)}</strong>
                 </div>
+                {hasActiveSignMag ? (
+                  <div>
+                    <span>Sign×Mag ({((comp.sign_magnitude_weight ?? 0) * 100).toFixed(0)}%)</span>
+                    <strong className="cm-tabular">{formatSignedDecimalReturn(comp.sign_magnitude_return)}</strong>
+                  </div>
+                ) : comp.macro_ridge_weight > 0.01 ? (
+                  <div>
+                    <span>Ridge Macro ({(comp.macro_ridge_weight * 100).toFixed(0)}%)</span>
+                    <strong className="cm-tabular">{formatSignedDecimalReturn(comp.macro_ridge_return)}</strong>
+                  </div>
+                ) : (
+                  <div>
+                    <span>Damped Theta ({(comp.theta_weight * 100).toFixed(0)}%)</span>
+                    <strong className="cm-tabular">{formatSignedDecimalReturn(comp.theta_damped_return)}</strong>
+                  </div>
+                )}
                 <div>
-                  <span>Damped Theta ({(comp.theta_weight * 100).toFixed(0)}%)</span>
-                  <strong className="cm-tabular">{formatSignedDecimalReturn(comp.theta_damped_return)}</strong>
-                </div>
-                <div>
-                  <span>Horizon σ · α</span>
+                  <span>{finite(comp.consensus_agreement) ? 'Horizon σ · Cons' : 'Horizon σ · α'}</span>
                   <strong className="cm-tabular">
                     {(comp.horizon_vol * 100).toFixed(1)}%
-                    {finite(comp.shrinkage_alpha) ? ` · α=${comp.shrinkage_alpha.toFixed(2)}` : ''}
+                    {finite(comp.consensus_agreement)
+                      ? ` · ${(comp.consensus_agreement * 100).toFixed(0)}%`
+                      : finite(comp.shrinkage_alpha)
+                        ? ` · α=${comp.shrinkage_alpha.toFixed(2)}`
+                        : ''}
+                    {comp.cqr_applied ? ' · CQR' : ''}
                   </strong>
                 </div>
               </>
@@ -620,7 +737,7 @@ export function LongTermOutlookPanel({
               : 'Structural weekly macro committee'}
           </span>
           <span>
-            {data.model_version ?? 'lt_committee_v2'}
+            {data.model_version ?? 'lt_committee_v5'}
             {data.as_of_date ? ` · As of ${data.as_of_date}` : ''}
           </span>
         </div>

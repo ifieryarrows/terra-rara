@@ -319,6 +319,12 @@ export interface SentimentSummary {
     article_count_window?: number;
   };
   catalyst_radar?: CatalystRadar | null;
+  signal_context?: {
+    sentiment_momentum_5d?: number;
+    crowding_regime?: string;
+    contrarian_caution?: boolean;
+    copper_articles_window?: number;
+  } | null;
   generated_at: string;
 }
 

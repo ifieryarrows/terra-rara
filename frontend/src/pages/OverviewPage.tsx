@@ -399,7 +399,7 @@ export const OverviewPage = () => {
   const weeklyNeutralBand = (
     tftAnalysis?.weekly_forecast?.neutral_band_pct
     ?? tftAnalysis?.neutral_band_pct
-    ?? 0.5
+    ?? 0.3
   ) / 100;
   const tftSignalDir: 'BULLISH' | 'BEARISH' | 'NEUTRAL' | null = (() => {
     if (tftReturn === null) return null;
@@ -413,17 +413,72 @@ export const OverviewPage = () => {
     }
     return tftReturn > 0 ? 'BULLISH' : 'BEARISH';
   })();
+  const rawSignalState = (tftAnalysis?.signal_state ?? tftAnalysis?.weekly_forecast?.signal_state)?.toUpperCase();
+  const tftSignalState: 'NO_EDGE' | 'SLIGHT_BULLISH' | 'STRONG_BULLISH' | 'SLIGHT_BEARISH' | 'STRONG_BEARISH' | null = (() => {
+    if (tftReturn === null) return null;
+    if (tftSignalDir === 'NEUTRAL') return 'NO_EDGE';
+    if (
+      rawSignalState === 'STRONG_BULLISH' ||
+      rawSignalState === 'SLIGHT_BULLISH' ||
+      rawSignalState === 'STRONG_BEARISH' ||
+      rawSignalState === 'SLIGHT_BEARISH'
+    ) {
+      return rawSignalState;
+    }
+    const strongBand = 0.0085;
+    if (tftSignalDir === 'BULLISH') return Math.abs(tftReturn) >= strongBand ? 'STRONG_BULLISH' : 'SLIGHT_BULLISH';
+    if (tftSignalDir === 'BEARISH') return Math.abs(tftReturn) >= strongBand ? 'STRONG_BEARISH' : 'SLIGHT_BEARISH';
+    return 'NO_EDGE';
+  })();
   const tftSignalLabel =
-    tftSignalDir === 'BULLISH'
-      ? 'SLIGHT BULLISH'
-      : tftSignalDir === 'BEARISH'
-        ? 'SLIGHT BEARISH'
-        : tftSignalDir === 'NEUTRAL'
-          ? 'NO CLEAR EDGE'
-          : 'Unavailable';
+    tftSignalState === 'STRONG_BULLISH'
+      ? 'BULLISH BIAS'
+      : tftSignalState === 'SLIGHT_BULLISH'
+        ? 'SLIGHT BULLISH'
+        : tftSignalState === 'STRONG_BEARISH'
+          ? 'BEARISH BIAS'
+          : tftSignalState === 'SLIGHT_BEARISH'
+            ? 'SLIGHT BEARISH'
+            : tftSignalState === 'NO_EDGE'
+              ? 'NO CLEAR EDGE'
+              : 'Unavailable';
+  const tftBiasHeadline =
+    tftSignalState === 'STRONG_BULLISH'
+      ? '+ BULLISH BIAS'
+      : tftSignalState === 'SLIGHT_BULLISH'
+        ? '+ BULLISH TILT'
+        : tftSignalState === 'STRONG_BEARISH'
+          ? '- BEARISH BIAS'
+          : tftSignalState === 'SLIGHT_BEARISH'
+            ? '- BEARISH TILT'
+            : tftSignalState === 'NO_EDGE'
+              ? 'RANGE-BOUND'
+              : '—';
+  const tftBiasTileValue =
+    tftSignalState === 'STRONG_BULLISH'
+      ? '+ Bullish Bias'
+      : tftSignalState === 'SLIGHT_BULLISH'
+        ? '+ Bullish Tilt'
+        : tftSignalState === 'STRONG_BEARISH'
+          ? '- Bearish Bias'
+          : tftSignalState === 'SLIGHT_BEARISH'
+            ? '- Bearish Tilt'
+            : tftSignalState === 'NO_EDGE'
+              ? 'Range-Bound'
+              : '—';
   const tftReferencePrice = tftAnalysis?.prediction?.reference_price;
   const tftReferenceDate = tftAnalysis?.prediction?.reference_price_date;
-  const tftWeeklyPrice = tftAnalysis?.prediction?.weekly_price;
+  const lastDailyForecast = tftAnalysis?.prediction?.daily_forecasts?.[
+    (tftAnalysis?.prediction?.daily_forecasts?.length ?? 0) - 1
+  ];
+  const tftQ10Price =
+    tftReferencePrice != null && tftWeeklyQ10 != null
+      ? tftReferencePrice * (1 + tftWeeklyQ10)
+      : (lastDailyForecast?.price_q10 ?? null);
+  const tftQ90Price =
+    tftReferencePrice != null && tftWeeklyQ90 != null
+      ? tftReferencePrice * (1 + tftWeeklyQ90)
+      : (lastDailyForecast?.price_q90 ?? null);
   const tftAnomaly = tftAnalysis?.prediction?.anomaly_detected;
   const tftInstrument = tftAnalysis?.prediction?.instrument;
   const tftStalenessDays = tftAnalysis?.prediction?.baseline_staleness_days ?? 0;
@@ -446,6 +501,9 @@ export const OverviewPage = () => {
 
   const newsSentimentIndex = sentimentSummary.data?.index;
   const catalystRadar = sentimentSummary.data?.catalyst_radar ?? null;
+  const sentimentContrarianCaution = Boolean(
+    sentimentSummary.data?.signal_context?.contrarian_caution,
+  );
   const rawSentimentLabel = sentimentSummary.data?.label?.trim().toUpperCase();
   const newsSampleCount = sentimentSummary.data?.data_freshness?.article_count_window
     ?? sentimentSummary.data?.components?.sample_size
@@ -686,15 +744,17 @@ export const OverviewPage = () => {
             hint={sessionRange ? `5D $${sessionRange.min.toFixed(2)}–$${sessionRange.max.toFixed(2)}` : 'COMEX Futures'}
           />
           <MetricTile
-            label="5D TFT Primary"
-            value={tftDegraded ? 'Degraded' : formatSignedPct(tftReturn)}
+            label="5D Bias & Cone"
+            value={tftDegraded ? 'Degraded' : tftBiasTileValue}
             delta={
               !tftDegraded
-                ? tftSignalDir === 'NEUTRAL'
-                  ? '■ No clear edge'
-                  : tftWeeklyPrice != null
-                    ? `${tftSignalDir === 'BULLISH' ? '▲' : '▼'} $${tftWeeklyPrice.toFixed(2)}`
-                    : undefined
+                ? volStress?.enabled && volStress.har_vol5_pct != null
+                  ? `±${volStress.har_vol5_pct.toFixed(1)}% 1σ swing`
+                  : tftWeeklyQ10 != null && tftWeeklyQ90 != null
+                    ? `80% ${formatSignedPct(tftWeeklyQ10, 1)}..${formatSignedPct(tftWeeklyQ90, 1)}`
+                    : tftSignalDir === 'NEUTRAL'
+                      ? 'Range-bound'
+                      : undefined
                 : undefined
             }
             tone={weeklyTone}
@@ -702,11 +762,9 @@ export const OverviewPage = () => {
             hint={
               tftDegraded
                 ? 'Awaiting weekly refresh'
-                : volStress?.enabled && volStress.har_vol5_pct != null
-                  ? `±${volStress.har_vol5_pct.toFixed(1)}% 1σ swing${tftWeeklyQ10 != null && tftWeeklyQ90 != null ? ` · 80% ${formatSignedPct(tftWeeklyQ10, 1)}..${formatSignedPct(tftWeeklyQ90, 1)}` : ''}`
-                  : tftWeeklyQ10 != null && tftWeeklyQ90 != null
-                    ? `Q10–Q90 ${formatSignedPct(tftWeeklyQ10, 1)}..${formatSignedPct(tftWeeklyQ90, 1)}${volStress?.enabled && volStress.regime !== 'CALM' && volStress.stress_ratio != null ? ` · ${volStressLabel} ${volStress.stress_ratio.toFixed(2)}×` : ''}`
-                    : '5-day cumulative quantile cone'
+                : tftQ10Price != null && tftQ90Price != null
+                  ? `80% Cone $${tftQ10Price.toFixed(2)}–$${tftQ90Price.toFixed(2)}${volStress?.risk_budget_mult != null ? ` · ${volStress.risk_budget_mult.toFixed(2)}× size` : ''}`
+                  : '5-day directional tilt & quantile cone'
             }
           />
           <MetricTile
@@ -774,7 +832,13 @@ export const OverviewPage = () => {
                 </div>
                 <div className="cm-sentiment-meter__scale">
                   <span>▼ -1</span>
-                  <span>{newsSampleCount != null ? `${newsSampleCount} articles` : 'FinBERT tone'}</span>
+                  <span>
+                    {sentimentContrarianCaution
+                      ? 'Crowded · Contrarian risk'
+                      : newsSampleCount != null
+                        ? `${newsSampleCount} articles`
+                        : 'FinBERT tone'}
+                  </span>
                   <span>+1 ▲</span>
                 </div>
               </div>
@@ -865,16 +929,14 @@ export const OverviewPage = () => {
                       <span className="text-xs text-gray-300">Historical prices remain available while the forecast is unavailable.</span>
                     </div>
                   </div>
-                ) : tftAnalysis?.prediction ? (() => {
-                  const prediction = tftAnalysis.prediction;
-                  return (
+                ) : tftAnalysis?.prediction ? (
                     <div className="relative z-10 space-y-5">
-                      {/* Weekly direction badge + target headline */}
+                      {/* Weekly direction badge + risk cone headline (no misleading 5D point price target) */}
                       <div className="cm-weekly-headline-row">
                         <div>
                           <div className="mb-1.5 flex items-center gap-2.5 flex-wrap">
                             <span className="text-xs text-slate-400 uppercase tracking-widest">
-                              Expected 5D Performance
+                              5D Directional Bias &amp; Risk Cone
                             </span>
                             {tftBaselineIsStale && (
                               <span
@@ -886,19 +948,35 @@ export const OverviewPage = () => {
                             )}
                           </div>
                           <div className="flex flex-wrap items-baseline gap-2.5">
-                            <span className={clsx('text-4xl font-light font-mono cm-tabular tracking-tight', tftSignalDir === 'BULLISH' ? 'text-[#74c7a9]' : tftSignalDir === 'BEARISH' ? 'text-[#db8296]' : 'text-slate-300')}>
-                              {tftReturn == null ? '—' : formatSignedPct(tftReturn)}
+                            <span
+                              data-testid="tft-5d-bias-headline"
+                              className={clsx('text-3xl font-light font-mono cm-tabular tracking-tight', tftSignalDir === 'BULLISH' ? 'text-[#74c7a9]' : tftSignalDir === 'BEARISH' ? 'text-[#db8296]' : 'text-slate-300')}
+                            >
+                              {tftBiasHeadline}
                             </span>
-                            <span className="text-base text-slate-200 font-mono cm-tabular">${prediction.weekly_price?.toFixed(2) ?? '--'}</span>
+                            {tftQ10Price != null && tftQ90Price != null && (
+                              <span className="text-sm text-slate-200 font-mono cm-tabular">
+                                80% Envelope ${tftQ10Price.toFixed(2)} – ${tftQ90Price.toFixed(2)}
+                              </span>
+                            )}
                             {tftReferencePrice != null && (
                               <span className="text-xs text-slate-400 font-mono cm-tabular">
                                 (from ${tftReferencePrice.toFixed(2)})
                               </span>
                             )}
+                            {volStress?.enabled && volStress.har_vol5_pct != null && (
+                              <span className="text-xs text-slate-300 font-mono cm-tabular">
+                                · ±{volStress.har_vol5_pct.toFixed(1)}% 1σ swing
+                              </span>
+                            )}
                           </div>
-                          {tftSignalDir === 'NEUTRAL' && (
+                          {tftSignalDir === 'NEUTRAL' ? (
                             <p className="mt-1.5 text-xs text-slate-400">
-                              Inside ±{(weeklyNeutralBand * 100).toFixed(1)}% 5D noise band — treat as range-bound; rely on the ±1σ swing &amp; risk budget.
+                              Inside ±{(weeklyNeutralBand * 100).toFixed(1)}% 5D noise band — range-bound regime; rely on the ±1σ swing envelope &amp; risk budget.
+                            </p>
+                          ) : (
+                            <p className="mt-1.5 text-xs text-slate-400">
+                              Probabilistic 5D directional tilt — use the calibrated Q10–Q90 cone &amp; risk budget rather than a point price target.
                             </p>
                           )}
                         </div>
@@ -1012,8 +1090,7 @@ export const OverviewPage = () => {
                         )}
                       </div>
                     </div>
-                  );
-                })() : (
+                ) : (
                   <ViewState
                     kind={loadErrors['Deep-learning forecast'] ? 'error' : 'empty'}
                     title={loadErrors['Deep-learning forecast'] ? 'Weekly forecast could not be loaded' : 'No weekly forecast available'}

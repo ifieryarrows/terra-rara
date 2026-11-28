@@ -299,7 +299,7 @@ describe('LongTermOutlookPanel', () => {
   it('renders lt_committee_v2 with 60D default, 120D tab, 5-tier rating, asymmetry, 4-family decomposition, and 5-pillar scorecard', () => {
     const v2Fixture: LongTermOutlookResponse = {
       ...OUTLOOK_FIXTURE,
-      model_version: 'lt_committee_v2',
+      model_version: 'lt_committee_v3',
       available_horizons: ['20D', '60D', '120D'],
       default_horizon: '60D',
       data_window: {
@@ -315,13 +315,15 @@ describe('LongTermOutlookPanel', () => {
           asymmetry_ratio: 0.68,
           components: {
             ...OUTLOOK_FIXTURE.horizons['60D'].components,
-            theta_weight: 0.25,
+            theta_weight: 0.05,
             catboost_return: -0.04,
             xgboost_return: -0.03,
             mlp_plr_return: -0.02,
-            tree_weight: 0.5,
-            mlp_weight: 0.25,
-            shrinkage_alpha: 0.72,
+            sign_magnitude_return: -0.052,
+            tree_weight: 0.3,
+            mlp_weight: 0.35,
+            sign_magnitude_weight: 0.25,
+            shrinkage_alpha: 0.95,
           },
         },
         '120D': {
@@ -357,17 +359,26 @@ describe('LongTermOutlookPanel', () => {
           },
         },
       },
+      validation: {
+        ...OUTLOOK_FIXTURE.validation,
+        '60D': {
+          ...OUTLOOK_FIXTURE.validation['60D'],
+          ccc: 0.24,
+        },
+      },
     };
 
     render(<LongTermOutlookPanel data={v2Fixture} />);
 
-    // Defaults to 60D in lt_committee_v2
+    // Defaults to 60D in lt_committee_v3
     expect(screen.getByTestId('lt-target-price')).toHaveTextContent('$4.78');
     expect(screen.getByTestId('lt-stance-readout')).toHaveTextContent('STRONG UNDERWEIGHT');
     expect(screen.getByText(/R\/R 0\.68x/)).toBeVisible();
-    expect(screen.getByText(/CB \+ XGB Trees \(50%\)/)).toBeVisible();
-    expect(screen.getByText(/MLP-PLR Neural \(25%\)/)).toBeVisible();
-    expect(screen.getByText(/α=0\.72/)).toBeVisible();
+    expect(screen.getByText(/Quantile GBDT \(30%\)/)).toBeVisible();
+    expect(screen.getByText(/TabM-CCC \(35%\)/)).toBeVisible();
+    expect(screen.getByText(/Sign×Mag \(25%\)/)).toBeVisible();
+    expect(screen.getByText(/α=0\.95/)).toBeVisible();
+    expect(screen.getByTestId('long-term-validation-badge')).toHaveTextContent('CCC +0.24');
     expect(screen.getByText('5-Pillar Macro Factor Scorecard')).toBeVisible();
     expect(screen.getByText(/LME physical · CFTC COT/)).toBeVisible();
 
@@ -381,7 +392,7 @@ describe('LongTermOutlookPanel', () => {
     expect(screen.getByTestId('lt-invalidation-trigger')).toHaveTextContent('LME Tightness weakens');
   });
 
-  it('automatically gates point target to OOS-gated structural regime when validation MAE/Sharpe lacks edge', () => {
+  it('automatically gates point target to OOS-gated structural regime when validation MAE/Sharpe or MagR lacks edge', () => {
     const gatedFixture: LongTermOutlookResponse = {
       ...OUTLOOK_FIXTURE,
       default_horizon: '60D',
@@ -389,13 +400,123 @@ describe('LongTermOutlookPanel', () => {
         ...OUTLOOK_FIXTURE.validation,
         '60D': {
           ...OUTLOOK_FIXTURE.validation['60D'],
-          mae_vs_naive_zero: 1.05,
+          mae_vs_naive_zero: 1.12,
+          magnitude_ratio: 0.48,
+          sized_sharpe_ratio: 0.25,
         },
       },
     };
-    render(<LongTermOutlookPanel data={gatedFixture} />);
+    const { rerender } = render(<LongTermOutlookPanel data={gatedFixture} />);
     expect(screen.getByTestId('lt-valuation-regime')).toHaveTextContent('OVERVALUED');
     expect(screen.getByText(/OOS Gated/)).toBeVisible();
+    expect(screen.getByTestId('long-term-validation-badge')).toHaveTextContent('MagR 0.48');
+    expect(screen.getByTestId('long-term-validation-badge')).toHaveTextContent('Sized Sh 0.25');
+
+    // Benchmaxxing collapsed magnitude (< 0.25) also gates to OOS Gated even when MAE/0 < 1.0
+    const benchmaxFixture: LongTermOutlookResponse = {
+      ...OUTLOOK_FIXTURE,
+      default_horizon: '60D',
+      validation: {
+        ...OUTLOOK_FIXTURE.validation,
+        '60D': {
+          ...OUTLOOK_FIXTURE.validation['60D'],
+          mae_vs_naive_zero: 0.98,
+          magnitude_ratio: 0.12,
+          sized_sharpe_ratio: 0.18,
+        },
+      },
+    };
+    rerender(<LongTermOutlookPanel data={benchmaxFixture} />);
+    expect(screen.getByTestId('lt-valuation-regime')).toHaveTextContent('OVERVALUED');
+    expect(screen.getByText(/OOS Gated/)).toBeVisible();
+  });
+
+  it('renders lt_committee_v4 orthogonal legs (LightGBM-Q without CatBoost/SignMag), consensus readout, and 20D hold-zone NEUTRAL', () => {
+    const v4Fixture: LongTermOutlookResponse = {
+      ...OUTLOOK_FIXTURE,
+      model_version: 'lt_committee_v4',
+      available_horizons: ['20D', '60D'],
+      default_horizon: '60D',
+      horizons: {
+        '20D': {
+          ...OUTLOOK_FIXTURE.horizons['20D'],
+          stance: 'NEUTRAL',
+          institutional_rating: 'NEUTRAL',
+          conviction: 0.15,
+          conviction_label: 'LOW',
+          components: {
+            ...OUTLOOK_FIXTURE.horizons['20D'].components,
+            catboost_return: 0.02,
+            lgbm_quantile_return: null,
+            xgboost_return: null,
+            tabm_quantile_return: -0.015,
+            mlp_plr_return: -0.015,
+            sign_magnitude_return: null,
+            sign_magnitude_weight: 0,
+            tree_weight: 0.15,
+            mlp_weight: 0.45,
+            macro_ridge_weight: 0.3,
+            theta_weight: 0.1,
+            shrinkage_alpha: 1.0,
+            consensus_agreement: 0.46,
+            dispersion_scale: 1.0,
+          },
+        },
+        '60D': {
+          ...OUTLOOK_FIXTURE.horizons['60D'],
+          signal_active: true,
+          scenario_mid_return: -0.061,
+          scenario_mid_price: 4.62,
+          scenario_target_return: -0.0935,
+          scenario_target_price: 4.46,
+          invalidation_return: 0.0407,
+          invalidation_price: 5.12,
+          components: {
+            ...OUTLOOK_FIXTURE.horizons['60D'].components,
+            catboost_return: null,
+            lgbm_quantile_return: -0.042,
+            xgboost_return: -0.042,
+            tabm_quantile_return: -0.028,
+            mlp_plr_return: -0.028,
+            sign_magnitude_return: null,
+            sign_magnitude_weight: 0,
+            tree_weight: 0.55,
+            mlp_weight: 0.3,
+            macro_ridge_weight: 0,
+            theta_weight: 0.15,
+            shrinkage_alpha: 1.0,
+            consensus_agreement: 0.88,
+            dispersion_scale: 1.31,
+          },
+        },
+      },
+      validation: {
+        ...OUTLOOK_FIXTURE.validation,
+        '60D': {
+          ...OUTLOOK_FIXTURE.validation['60D'],
+          scenario_rh40: 0.49,
+          scenario_profit_factor: 2.64,
+        },
+      },
+    };
+
+    render(<LongTermOutlookPanel data={v4Fixture} />);
+    expect(screen.getByText(/LightGBM-Q \(55%\)/)).toBeVisible();
+    expect(screen.getByText(/TabM-CCC \(30%\)/)).toBeVisible();
+    expect(screen.getByText(/Damped Theta \(15%\)/)).toBeVisible();
+    expect(screen.getByText(/Horizon σ · Cons/)).toBeVisible();
+    expect(screen.getByText(/10\.1% · 88%/)).toBeVisible();
+    expect(screen.getByTestId('lt-active-case-target')).toHaveTextContent(/Bear Scenario Zone.*\$4\.62–\$4\.46 \(-6\.10% to -9\.35%\)/);
+    expect(screen.getByTestId('long-term-validation-badge')).toHaveTextContent('RH40 49%');
+    expect(screen.getByTestId('long-term-validation-badge')).toHaveTextContent('PF 2.64');
+    expect(screen.queryByText(/Sign×Mag/)).not.toBeInTheDocument();
+
+    const tablist = screen.getByRole('tablist', { name: 'Long-term forecast horizon' });
+    fireEvent.click(within(tablist).getByRole('tab', { name: /1 Month \(20D\)/i }));
+    expect(screen.getByTestId('lt-stance-readout')).toHaveTextContent('NEUTRAL');
+    expect(screen.getByTestId('lt-edge-cue')).toHaveTextContent('Hold Zone · Low Edge');
+    expect(screen.getByText(/CatBoost-MQ \(15%\)/)).toBeVisible();
+    expect(screen.getByText(/5\.8% · 46%/)).toBeVisible();
   });
 });
 

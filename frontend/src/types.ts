@@ -62,7 +62,7 @@ export interface WeeklyForecastBlock {
   calibrated: boolean;
   calibration_adjustment?: number | null;
   direction?: 'BULLISH' | 'BEARISH' | 'NEUTRAL' | string | null;
-  signal_state?: 'NO_EDGE' | 'SLIGHT_BULLISH' | 'SLIGHT_BEARISH' | string | null;
+  signal_state?: 'NO_EDGE' | 'SLIGHT_BULLISH' | 'STRONG_BULLISH' | 'SLIGHT_BEARISH' | 'STRONG_BEARISH' | string | null;
   has_directional_edge?: boolean | null;
   neutral_band_pct?: number | null;
   t1_impulse?: "BULLISH" | "BEARISH" | "NEUTRAL" | string;
@@ -280,7 +280,7 @@ export interface TFTAnalysisResponse {
   message?: string;
   direction?: 'BULLISH' | 'BEARISH' | 'NEUTRAL';
   weekly_trend?: 'BULLISH' | 'BEARISH' | 'NEUTRAL';
-  signal_state?: 'NO_EDGE' | 'SLIGHT_BULLISH' | 'SLIGHT_BEARISH' | string;
+  signal_state?: 'NO_EDGE' | 'SLIGHT_BULLISH' | 'STRONG_BULLISH' | 'SLIGHT_BEARISH' | 'STRONG_BEARISH' | string;
   has_directional_edge?: boolean;
   neutral_band_pct?: number;
   primary_horizon?: string | null;
@@ -458,6 +458,15 @@ export interface LongTermEnsembleComponents {
   tree_weight?: number | null;
   mlp_weight?: number | null;
   shrinkage_alpha?: number | null;
+  tabm_quantile_return?: number | null;
+  tabm_weight?: number | null;
+  lgbm_quantile_return?: number | null;
+  lgbm_weight?: number | null;
+  sign_magnitude_return?: number | null;
+  sign_magnitude_weight?: number | null;
+  cqr_applied?: boolean | null;
+  consensus_agreement?: number | null;
+  dispersion_scale?: number | null;
 }
 
 export interface LongTermHorizonForecast {
@@ -492,6 +501,13 @@ export interface LongTermHorizonForecast {
   conviction: number;
   conviction_label: 'HIGH' | 'MEDIUM' | 'LOW';
   regime_threshold_pct: number;
+  signal_active?: boolean | null;
+  scenario_mid_return?: number | null;
+  scenario_mid_price?: number | null;
+  scenario_target_return?: number | null;
+  scenario_target_price?: number | null;
+  invalidation_return?: number | null;
+  invalidation_price?: number | null;
   components: LongTermEnsembleComponents;
   key_drivers: LongTermDriverItem[];
 }
@@ -536,6 +552,34 @@ export interface LongTermValidationSummary {
   brier_score: number;
   regime_accuracy: number;
   quantile_crossing_rate: number;
+  sized_sharpe_ratio?: number | null;
+  magnitude_ratio?: number | null;
+  pearson_r?: number | null;
+  madl_skill?: number | null;
+  direction_magnitude_score?: number | null;
+  crps_skill?: number | null;
+  winkler_skill?: number | null;
+  cc_p_value?: number | null;
+  mz_beta?: number | null;
+  pt_p_value?: number | null;
+  cw_p_value?: number | null;
+  balanced_da?: number | null;
+  delta_cer_bps?: number | null;
+  dsr?: number | null;
+  ccc?: number | null;
+  high_conviction_da?: number | null;
+  consensus_active_da?: number | null;
+  consensus_active_coverage?: number | null;
+  real_hit_40?: number | null;
+  big_real_hit_40?: number | null;
+  tiny_false_hit_rate?: number | null;
+  r2_zero?: number | null;
+  scenario_rh40?: number | null;
+  scenario_profit_factor?: number | null;
+  quality_gate_passed?: boolean | null;
+  quality_gate_score?: number | null;
+  quality_gate_reasons?: string[];
+  quality_gate_warnings?: string[];
   folds: LongTermFoldMetrics[];
 }
 

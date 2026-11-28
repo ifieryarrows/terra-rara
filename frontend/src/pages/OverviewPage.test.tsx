@@ -675,8 +675,10 @@ describe('OverviewPage unboxed workspace streams, horizon separation & Cuprum in
     expect(container.querySelector('#market-drivers')).not.toBeInTheDocument();
 
     // Strict 5D vs Risk & Stress separation + non-causal XAI focus disclosure + 1M/1Q Long-Term Outlook
-    expect(screen.getByText('5D TFT Primary')).toBeInTheDocument();
-    expect(screen.getByText('Expected 5D Performance')).toBeInTheDocument();
+    expect(screen.getByText('5D Bias & Cone')).toBeInTheDocument();
+    expect(screen.getByText('5D Directional Bias & Risk Cone')).toBeInTheDocument();
+    expect(screen.getByTestId('tft-5d-bias-headline')).toHaveTextContent('+ BULLISH BIAS');
+    expect(screen.queryByText(/\$4\.64/)).not.toBeInTheDocument();
     expect(screen.getByText('5D Risk & Stress')).toBeInTheDocument();
     expect(screen.queryByText('T+1 TFT Step 1')).not.toBeInTheDocument();
     expect(screen.getByText(/Raw 5D Focus · Non-causal/i)).toBeInTheDocument();
@@ -780,14 +782,14 @@ describe('OverviewPage unboxed workspace streams, horizon separation & Cuprum in
     expect(screen.getByText('70%')).toBeInTheDocument();
   }, 15_000);
 
-  it('renders NO CLEAR EDGE and neutral tone when 5D median sits inside the noise band', async () => {
+  it('renders RANGE-BOUND / NO CLEAR EDGE and neutral tone when 5D median sits inside the noise band', async () => {
     vi.mocked(api.fetchTFTAnalysis).mockResolvedValue({
       ...TFT_FIXTURE,
       direction: 'NEUTRAL',
       weekly_trend: 'NEUTRAL',
       signal_state: 'NO_EDGE',
       has_directional_edge: false,
-      neutral_band_pct: 0.5,
+      neutral_band_pct: 0.3,
       primary_forecast_return: 0.0018,
       weekly_forecast: {
         ...TFT_FIXTURE.weekly_forecast!,
@@ -795,7 +797,7 @@ describe('OverviewPage unboxed workspace streams, horizon separation & Cuprum in
         direction: 'NEUTRAL',
         signal_state: 'NO_EDGE',
         has_directional_edge: false,
-        neutral_band_pct: 0.5,
+        neutral_band_pct: 0.3,
       },
       prediction: {
         ...TFT_FIXTURE.prediction!,
@@ -825,10 +827,11 @@ describe('OverviewPage unboxed workspace streams, horizon separation & Cuprum in
     );
 
     expect(await screen.findByText('NO CLEAR EDGE')).toBeInTheDocument();
+    expect(screen.getByTestId('tft-5d-bias-headline')).toHaveTextContent('RANGE-BOUND');
     expect(screen.queryByText('SLIGHT BULLISH')).not.toBeInTheDocument();
-    expect(screen.getByText(/Inside ±0\.5% 5D noise band/i)).toBeInTheDocument();
+    expect(screen.getByText(/Inside ±0\.3% 5D noise band/i)).toBeInTheDocument();
     expect(screen.getAllByText(/±2\.8% 1σ/i).length).toBeGreaterThanOrEqual(2);
-    expect(screen.getByText(/1\.00× size/i)).toBeInTheDocument();
+    expect(screen.getAllByText(/1\.00× size/i).length).toBeGreaterThanOrEqual(2);
   }, 15_000);
 
   it('renders active catalyst radar callout when exogenous multi-source shock is present', async () => {
