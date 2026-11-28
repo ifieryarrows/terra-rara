@@ -19,10 +19,7 @@ BACKEND_ROOT = pathlib.Path(__file__).resolve().parents[1]
 if str(BACKEND_ROOT) not in sys.path:
     sys.path.insert(0, str(BACKEND_ROOT))
 
-from app.quality_gate import (
-    evaluate_quality_gate_metric_warnings,
-    evaluate_quality_gate_metrics,
-)
+from app.quality_gate import evaluate_quality_gate_v2
 
 META_PATH = pathlib.Path(os.environ.get("TFT_METADATA_PATH", "/tmp/models/tft/tft_metadata.json"))
 
@@ -92,16 +89,22 @@ def main() -> int:
         f"WeeklyN={weekly_samples}"
     )
 
-    passed, reasons = evaluate_quality_gate_metrics(metrics)
-    warnings = evaluate_quality_gate_metric_warnings(metrics)
-    for warning in warnings:
+    report = evaluate_quality_gate_v2(metrics)
+    print(
+        "Quality gate tiers: "
+        f"score={report.quality_score:.1f}/100 "
+        f"structural={report.tier_status['structural']} "
+        f"probabilistic={report.tier_status['probabilistic']} "
+        f"utility={report.tier_status['econometric_utility']}"
+    )
+    for warning in report.warnings:
         print(f"QUALITY GATE WARNING: {warning}")
 
-    if passed:
+    if report.passed:
         print("QUALITY GATE: PASSED")
         return 0
 
-    print(f"QUALITY GATE: FAILED — {reasons}")
+    print(f"QUALITY GATE: FAILED — {report.blocking_reasons}")
     print("Model checkpoint will NOT be promoted. Previous checkpoint retained.")
     return 1
 

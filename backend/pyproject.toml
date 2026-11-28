@@ -71,4 +71,7 @@ include = ["app*"]
 testpaths = ["tests"]
 python_files = ["test_*.py"]
 asyncio_mode = "auto"
+filterwarnings = [
+    "ignore:.*does not have many workers which may be a bottleneck.*:UserWarning",
+]
 

@@ -45,6 +45,11 @@ def suppress_lightning_noise() -> None:
         "ignore",
         message=r".*try installing \[litmodels\].*",
     )
+    warnings.filterwarnings(
+        "ignore",
+        message=r".*does not have many workers which may be a bottleneck.*",
+        category=UserWarning,
+    )
 
 
 def configure_cli_logging(level: int = logging.INFO) -> None:

@@ -96,7 +96,8 @@ class ForecastContractConfig:
     auxiliary_target_col: str = "target_1d_log_return"
     model_daily_target_col: str = "target"
     material_move_vol_multiple: float = 0.75
-    weekly_direction_threshold: float = 0.005
+    weekly_direction_threshold: float = 0.003
+    weekly_strong_direction_threshold: float = 0.0085
     t1_direction_threshold: float = 0.002
 
 

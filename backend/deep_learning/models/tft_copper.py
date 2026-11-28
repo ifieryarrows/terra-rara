@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import logging
 import math
+import warnings
 from pathlib import Path
 from typing import Any, Dict, Optional, Sequence
 
@@ -19,6 +20,12 @@ import torch
 import torch.nn.functional as F
 import numpy as np
 import pandas as pd
+
+warnings.filterwarnings(
+    "ignore",
+    message=r".*does not have many workers which may be a bottleneck.*",
+    category=UserWarning,
+)
 
 from deep_learning.contract import RETURN_SPACE, log_to_simple_return
 from deep_learning.config import TFTASROConfig, get_tft_config

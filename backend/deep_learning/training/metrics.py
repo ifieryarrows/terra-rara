@@ -1532,6 +1532,82 @@ def compute_weekly_metrics(
         )
     else:
         weekly_metrics["weekly_pinball_skill_vs_empirical"] = 0.0
+
+    # Probabilistic proper-score, calibration, Mincer-Zarnowitz & econometric utility diagnostics
+    from app.eval_metrics import (
+        balanced_directional_accuracy,
+        certainty_equivalent_return_bps,
+        christoffersen_cc_test,
+        clark_west_hac_test,
+        crps_from_quantiles,
+        crps_skill,
+        mincer_zarnowitz_diagnostics,
+        pesaran_timmermann_test,
+        vol_sized_portfolio_returns,
+        winkler_skill,
+    )
+
+    qs_tuple = tuple(float(q) for q in quantiles)
+    nlags_h = max(1, horizon - 1) if horizon > 1 else 1
+    if len(weekly_actual) > 0 and len(ref_sample) > 0:
+        emp_q_mat = np.repeat(
+            np.quantile(ref_sample, list(quantiles)).reshape(1, -1),
+            len(weekly_actual),
+            axis=0,
+        )
+        zero_ref = np.zeros_like(weekly_actual, dtype=np.float64)
+        weekly_metrics["weekly_crps"] = crps_from_quantiles(weekly_actual, weekly_quantiles, qs_tuple)
+        weekly_metrics["weekly_crps_skill"] = crps_skill(
+            weekly_actual, weekly_quantiles, emp_q_mat, qs_tuple
+        )
+        weekly_metrics["weekly_winkler_skill"] = winkler_skill(
+            weekly_actual,
+            weekly_quantiles[:, q10_idx],
+            weekly_quantiles[:, q90_idx],
+            emp_q_mat[:, q10_idx],
+            emp_q_mat[:, q90_idx],
+            alpha=0.20,
+        )
+        hits_80 = (weekly_actual >= weekly_quantiles[:, q10_idx]) & (
+            weekly_actual <= weekly_quantiles[:, q90_idx]
+        )
+        _, cc_p = christoffersen_cc_test(hits_80, alpha=0.20)
+        weekly_metrics["weekly_cc_p"] = cc_p
+        mz_a, mz_b, mz_r2 = mincer_zarnowitz_diagnostics(weekly_actual, weekly_pred)
+        weekly_metrics["weekly_mz_alpha"] = mz_a
+        weekly_metrics["weekly_mz_beta"] = mz_b
+        weekly_metrics["weekly_mz_r2"] = mz_r2
+        weekly_metrics["weekly_balanced_da"] = balanced_directional_accuracy(weekly_actual, weekly_pred)
+        pt_stat, pt_p = pesaran_timmermann_test(weekly_actual, weekly_pred)
+        weekly_metrics["weekly_pt_stat"] = pt_stat
+        weekly_metrics["weekly_pt_p"] = pt_p
+        cw_stat, cw_p = clark_west_hac_test(weekly_actual, weekly_pred, zero_ref, nlags=nlags_h)
+        weekly_metrics["weekly_cw_stat"] = cw_stat
+        weekly_metrics["weekly_cw_p"] = cw_p
+        scale_arr = np.full(
+            len(weekly_actual),
+            max(float(np.std(ref_sample)), 1e-4),
+            dtype=np.float64,
+        )
+        port_r = vol_sized_portfolio_returns(weekly_actual, weekly_pred, scale_arr, cost_bps=10.0)
+        weekly_metrics["weekly_delta_cer_bps"] = certainty_equivalent_return_bps(
+            port_r, annualisation=effective_annualisation, nlags=nlags_h
+        )
+    else:
+        weekly_metrics["weekly_crps"] = 0.0
+        weekly_metrics["weekly_crps_skill"] = 0.0
+        weekly_metrics["weekly_winkler_skill"] = 0.0
+        weekly_metrics["weekly_cc_p"] = 1.0
+        weekly_metrics["weekly_mz_alpha"] = 0.0
+        weekly_metrics["weekly_mz_beta"] = 0.0
+        weekly_metrics["weekly_mz_r2"] = 0.0
+        weekly_metrics["weekly_balanced_da"] = 0.5
+        weekly_metrics["weekly_pt_stat"] = 0.0
+        weekly_metrics["weekly_pt_p"] = 1.0
+        weekly_metrics["weekly_cw_stat"] = 0.0
+        weekly_metrics["weekly_cw_p"] = 1.0
+        weekly_metrics["weekly_delta_cer_bps"] = 0.0
+
     weekly_metrics["weekly_sample_count"] = int(len(weekly_actual))
     return weekly_metrics
 

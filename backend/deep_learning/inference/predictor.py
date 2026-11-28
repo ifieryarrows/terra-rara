@@ -51,6 +51,11 @@ warnings.filterwarnings(
     category=FutureWarning,
     module=r"lightning\.pytorch\.utilities\._pytree",
 )
+warnings.filterwarnings(
+    "ignore",
+    message=r".*does not have many workers which may be a bottleneck.*",
+    category=UserWarning,
+)
 
 from deep_learning.config import TFTASROConfig, get_tft_config
 from app.instruments import TARGET_DISPLAY_NAME, TARGET_SYMBOL
@@ -1472,13 +1477,26 @@ def generate_tft_analysis(
 
     volatility_stress = prediction.get("volatility_stress")
     neutral_band = float(predictor.cfg.forecast.weekly_direction_threshold)
+    strong_band = float(
+        getattr(predictor.cfg.forecast, "weekly_strong_direction_threshold", 0.0085)
+    )
     neutral_band_pct = round(neutral_band * 100.0, 2)
     has_directional_edge = direction != "NEUTRAL"
-    signal_state = (
-        "SLIGHT_BULLISH"
-        if direction == "BULLISH"
-        else ("SLIGHT_BEARISH" if direction == "BEARISH" else "NO_EDGE")
-    )
+    abs_weekly_ret = abs(float(weekly_ret or 0.0))
+    if direction == "BULLISH":
+        signal_state = (
+            "STRONG_BULLISH"
+            if (abs_weekly_ret >= strong_band or snr_5d >= 0.25)
+            else "SLIGHT_BULLISH"
+        )
+    elif direction == "BEARISH":
+        signal_state = (
+            "STRONG_BEARISH"
+            if (abs_weekly_ret >= strong_band or snr_5d >= 0.25)
+            else "SLIGHT_BEARISH"
+        )
+    else:
+        signal_state = "NO_EDGE"
     raw_result = {
         "symbol": symbol,
         "model_type": "TFT-ASRO",

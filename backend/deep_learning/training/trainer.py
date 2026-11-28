@@ -49,6 +49,11 @@ warnings.filterwarnings(
     category=UserWarning,
     module="sklearn",
 )
+warnings.filterwarnings(
+    "ignore",
+    message=r".*does not have many workers which may be a bottleneck.*",
+    category=UserWarning,
+)
 
 logger = logging.getLogger(__name__)
 
