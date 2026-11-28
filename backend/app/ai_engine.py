@@ -1991,6 +1991,10 @@ def aggregate_daily_sentiment_v2(
         .filter(
             NewsSentimentV2.relevance_score >= relevance_min,
             NewsProcessed.duplicate_of_id.is_(None),
+            or_(
+                NewsSentimentV2.event_type.is_(None),
+                NewsSentimentV2.event_type != "non_copper",
+            ),
         )
         .all()
     )
@@ -2010,6 +2014,21 @@ def aggregate_daily_sentiment_v2(
             "event_type",
         ],
     )
+    ev_norm = df["event_type"].fillna("").astype(str).str.strip().str.lower()
+    df = df.loc[ev_norm != "non_copper"].copy()
+    if df.empty:
+        logger.info("No copper-relevant V2 articles available after filtering non_copper")
+        return 0
+
+    published_dt_utc = pd.to_datetime(df["published_at"], utc=True, errors="coerce")
+    valid_dt_mask = published_dt_utc.notna() & (
+        published_dt_utc >= pd.Timestamp("2010-01-01", tz="UTC")
+    )
+    df = df.loc[valid_dt_mask].copy()
+    if df.empty:
+        logger.info("No valid post-2010 V2 articles available for daily aggregation")
+        return 0
+
     market_date_ts, after_close_series = assign_market_date_and_after_close_series(df["published_at"])
     df["date"] = market_date_ts
     df["after_close"] = after_close_series
@@ -2028,7 +2047,15 @@ def aggregate_daily_sentiment_v2(
         (as_of_utc - published_utc).dt.total_seconds().to_numpy(dtype=np.float64) / 3600.0
     )
     bounded_age_hours = np.clip(raw_age_hours, 0.0, max_age_hours)
-    weights = np.exp(-bounded_age_hours / float(tau_hours))
+    recency_weights = np.exp(-bounded_age_hours / float(tau_hours))
+    ev_after = df["event_type"].fillna("").astype(str).str.strip().str.lower().to_numpy()
+    event_mult = np.where(ev_after == "mixed_unclear", 0.35, 1.0)
+    quality_mult = (
+        np.clip(df["relevance_score"].to_numpy(dtype=np.float64), 0.0, 1.0)
+        * np.clip(df["confidence_calibrated"].to_numpy(dtype=np.float64), 0.0, 1.0)
+        * event_mult
+    )
+    weights = recency_weights * quality_mult
 
     finite_age_mask = np.isfinite(raw_age_hours)
     if finite_age_mask.any():
@@ -2042,10 +2069,17 @@ def aggregate_daily_sentiment_v2(
     num_nonfinite_weight = int((~np.isfinite(weights)).sum())
 
     finite_weights = np.where(np.isfinite(weights), weights, 0.0)
+    finite_recency = np.where(np.isfinite(recency_weights), recency_weights, 0.0)
     df["_finite_weight"] = finite_weights
+    df["_finite_recency"] = finite_recency
     weight_sums = df.groupby("date", sort=False)["_finite_weight"].transform("sum").to_numpy(dtype=np.float64)
+    recency_sums = df.groupby("date", sort=False)["_finite_recency"].transform("sum").to_numpy(dtype=np.float64)
     group_counts = df.groupby("date", sort=False)["final_score"].transform("count").to_numpy(dtype=np.float64)
-    norm_weights = np.where(weight_sums <= 1e-12, 1.0 / group_counts, finite_weights / weight_sums)
+    norm_weights = np.where(
+        weight_sums > 1e-12,
+        finite_weights / np.maximum(weight_sums, 1e-12),
+        np.where(recency_sums > 1e-12, finite_recency / np.maximum(recency_sums, 1e-12), 1.0 / group_counts),
+    )
     df["_weighted_score"] = df["final_score"].to_numpy(dtype=np.float64) * norm_weights
 
     grouped = df.groupby("date", sort=True).agg(

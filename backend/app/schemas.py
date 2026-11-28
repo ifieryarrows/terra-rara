@@ -52,7 +52,10 @@ class WeeklyForecastBlock(BaseModel):
     calibrated: bool = False
     calibration_adjustment: Optional[float] = None
     direction: Optional[str] = Field(None, description="BULLISH | BEARISH | NEUTRAL")
-    signal_state: Optional[str] = Field(None, description="NO_EDGE | SLIGHT_BULLISH | SLIGHT_BEARISH")
+    signal_state: Optional[str] = Field(
+        None,
+        description="NO_EDGE | SLIGHT_BULLISH | STRONG_BULLISH | SLIGHT_BEARISH | STRONG_BEARISH",
+    )
     has_directional_edge: Optional[bool] = Field(None, description="True only when |expected_return| exceeds the 5D noise band")
     neutral_band_pct: Optional[float] = Field(None, description="Symmetric 5D neutral noise band in percent")
     t1_impulse: Optional[str] = None
@@ -445,6 +448,7 @@ class CatalystRadarResponse(BaseModel):
     cone_warning_message: Optional[str] = None
     dominant_cluster: Optional[CatalystCluster] = None
     active_clusters: List[CatalystCluster] = Field(default_factory=list)
+    net_shock_balance: float = 0.0
     window_hours: int = 72
     active_window_hours: int = 24
     total_high_impact_articles: int = 0

@@ -89,6 +89,14 @@ def build_market_date_sentiment_frame(session, start_date, end_date) -> pd.DataF
     if not rows:
         return pd.DataFrame(columns=columns)
 
+    rows = [
+        r
+        for r in rows
+        if str(getattr(r, "event_type", "") or "").strip().lower() != "non_copper"
+    ]
+    if not rows:
+        return pd.DataFrame(columns=columns)
+
     pub_list = [getattr(r, "published_at", None) for r in rows]
     avail_list = [_effective_available_at(r) for r in rows]
     pub_md, after_close_s = assign_market_date_and_after_close_series(pub_list)
@@ -104,7 +112,12 @@ def build_market_date_sentiment_frame(session, start_date, end_date) -> pd.DataF
     rel_arr = np.array([float(getattr(r, "relevance_score", 0.0) or 0.0) for r in rows], dtype=np.float64)[mask]
     conf_arr = np.array([float(getattr(r, "confidence_calibrated", 0.0) or 0.0) for r in rows], dtype=np.float64)[mask]
     score_arr = np.array([float(getattr(r, "final_score", 0.0) or 0.0) for r in rows], dtype=np.float64)[mask]
-    weight_arr = np.maximum(rel_arr, 0.0) * np.maximum(conf_arr, 0.0)
+    ev_arr = np.array(
+        [str(getattr(r, "event_type", "") or "").strip().lower() for r in rows],
+        dtype=object,
+    )[mask]
+    ev_mult = np.where(ev_arr == "mixed_unclear", 0.35, 1.0)
+    weight_arr = np.maximum(rel_arr, 0.0) * np.maximum(conf_arr, 0.0) * ev_mult
     material_arr = ((rel_arr >= MATERIAL_RELEVANCE_MIN) & (conf_arr >= MATERIAL_CONFIDENCE_MIN)).astype(np.int64)
 
     raw = pd.DataFrame(

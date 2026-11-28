@@ -77,6 +77,7 @@ def _quiet_radar_payload(
         "cone_warning_message": None,
         "dominant_cluster": None,
         "active_clusters": [],
+        "net_shock_balance": 0.0,
         "window_hours": int(window_hours),
         "active_window_hours": int(active_window_hours),
         "total_high_impact_articles": 0,
@@ -111,6 +112,7 @@ def build_catalyst_radar(
         resolved_horizon = max(1, int(horizon_days))
 
     window_start = now_utc - timedelta(hours=int(window_hours))
+    future_cutoff = now_utc + timedelta(hours=2)
     active_cutoff = now_utc - timedelta(hours=int(active_window_hours))
 
     try:
@@ -120,6 +122,7 @@ def build_catalyst_radar(
             .join(NewsRaw, NewsRaw.id == NewsProcessed.raw_id)
             .filter(
                 NewsRaw.published_at >= window_start,
+                NewsRaw.published_at <= future_cutoff,
                 NewsProcessed.duplicate_of_id.is_(None),
                 NewsSentimentV2.horizon_days == resolved_horizon,
                 NewsSentimentV2.relevance_score >= float(min_relevance),
@@ -265,12 +268,22 @@ def build_catalyst_radar(
         cone_override_warning = False
         cone_warning_message = None
 
+    sev_sum = sum(max(float(c.get("severity_score", 0.0)), 1e-4) for c in top_clusters)
+    net_shock_balance = (
+        sum(
+            float(c.get("avg_impact", 0.0)) * max(float(c.get("severity_score", 0.0)), 1e-4)
+            for c in top_clusters
+        )
+        / max(sev_sum, 1e-6)
+    )
+
     return {
         "status": status,
         "cone_override_warning": cone_override_warning,
         "cone_warning_message": cone_warning_message,
         "dominant_cluster": dominant,
         "active_clusters": top_clusters,
+        "net_shock_balance": round(float(net_shock_balance), 3),
         "window_hours": int(window_hours),
         "active_window_hours": int(active_window_hours),
         "total_high_impact_articles": int(total_high_impact),

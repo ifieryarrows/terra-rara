@@ -2376,7 +2376,7 @@ async def get_sentiment_summary(
     days: int = Query(default=7, ge=1, le=30, description="Trend window in days"),
     recent_limit: int = Query(default=6, ge=1, le=20, description="Recent headlines to include"),
 ):
-    from sqlalchemy import func, desc
+    from sqlalchemy import desc, func, or_
 
     # The label is the product's classification of the index (shared balance
     # band): the dashboard renders it next to the raw number, and every other
@@ -2386,6 +2386,7 @@ async def get_sentiment_summary(
     with SessionLocal() as session:
         now = datetime.now(timezone.utc)
         window_start = now - timedelta(days=days)
+        window_end = now + timedelta(days=3)
 
         # ---- 1) Preferred source: DailySentimentV2 (commodity-aware) ----
         v2_rows = (
@@ -2395,7 +2396,10 @@ async def get_sentiment_summary(
                 DailySentimentV2.news_count,
                 DailySentimentV2.avg_confidence,
             )
-            .filter(DailySentimentV2.date >= window_start)
+            .filter(
+                DailySentimentV2.date >= window_start,
+                DailySentimentV2.date <= window_end,
+            )
             .order_by(DailySentimentV2.date.asc())
             .all()
         )
@@ -2415,8 +2419,13 @@ async def get_sentiment_summary(
             .join(NewsRaw, NewsRaw.id == NewsProcessed.raw_id)
             .filter(
                 NewsRaw.published_at >= window_start,
+                NewsRaw.published_at <= window_end,
                 NewsProcessed.duplicate_of_id.is_(None),
                 NewsSentimentV2.horizon_days == max(1, int(get_settings().sentiment_horizon_days)),
+                or_(
+                    NewsSentimentV2.event_type.is_(None),
+                    NewsSentimentV2.event_type != "non_copper",
+                ),
             )
             .one()
         )
@@ -2491,18 +2500,38 @@ async def get_sentiment_summary(
             func.min(NewsRaw.published_at).label("oldest"),
             func.max(NewsRaw.published_at).label("newest"),
             func.count(NewsRaw.id).label("n_total"),
-        ).filter(NewsRaw.published_at >= (now - timedelta(hours=24))).one()
+        ).filter(
+            NewsRaw.published_at >= (now - timedelta(hours=24)),
+            NewsRaw.published_at <= window_end,
+        ).one()
 
         window_freshness_q = session.query(
             func.count(NewsRaw.id).label("n_total"),
-        ).filter(NewsRaw.published_at >= window_start).one()
+        ).filter(
+            NewsRaw.published_at >= window_start,
+            NewsRaw.published_at <= window_end,
+        ).one()
 
         newest = freshness_q.newest
+        if newest is not None and newest.tzinfo is None:
+            newest = newest.replace(tzinfo=timezone.utc)
         age_hours = ((now - newest).total_seconds() / 3600.0) if newest else None
 
         from app.catalyst_radar import build_catalyst_radar
 
         catalyst_radar = build_catalyst_radar(session, now=now)
+
+        prior_vals = [float(r.sentiment_index or 0.0) for r in v2_rows[:-1][-5:]]
+        sentiment_momentum_5d = (
+            round(float(index_val) - (sum(prior_vals) / len(prior_vals)), 4)
+            if prior_vals
+            else 0.0
+        )
+        crowding_regime = (
+            "CROWDED_BULLISH"
+            if float(index_val) >= 0.30
+            else ("CROWDED_BEARISH" if float(index_val) <= -0.30 else "BALANCED")
+        )
 
         return {
             "index": round(float(index_val), 4),
@@ -2515,6 +2544,12 @@ async def get_sentiment_summary(
                 "avg_confidence": avg_confidence,
                 "avg_relevance": float(component_rows.avg_rel) if component_rows.avg_rel is not None else None,
                 "sample_size": int(component_rows.n or 0),
+            },
+            "signal_context": {
+                "sentiment_momentum_5d": sentiment_momentum_5d,
+                "crowding_regime": crowding_regime,
+                "contrarian_caution": bool(abs(float(index_val)) >= 0.30),
+                "copper_articles_window": int(component_rows.n or 0),
             },
             "trend": trend_7d,
             "recent_articles": recent_articles,

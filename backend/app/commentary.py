@@ -418,6 +418,11 @@ def _build_tft_xai_prompt_block(
             f"q90 {_format_finite_number(tft_summary.get('primary_forecast_q90'))}; "
             f"direction {direction}; risk level {risk_level}."
         )
+        lines.append(
+            "- Presentation rule: do NOT quote a single exact 5-day dollar price target; "
+            "frame the 5-day outlook as directional tilt/bias (or range-bound) alongside "
+            "the calibrated 80% swing cone and volatility risk budget."
+        )
         if (
             str(direction).strip().upper() == "NEUTRAL"
             or tft_summary.get("has_directional_edge") is False
@@ -704,8 +709,11 @@ def _build_tft_primary_line(tft_summary: Optional[dict]) -> Optional[str]:
         return None
     direction = str(tft_summary.get("direction") or "unavailable").lower()
     risk_level = str(tft_summary.get("risk_level") or "unavailable").lower()
+    signal_state = str(tft_summary.get("signal_state") or "").strip().upper()
     if direction == "neutral" or tft_summary.get("has_directional_edge") is False:
         lead = "5-day primary outlook (TFT-ASRO): no directional edge (range-bound)"
+    elif signal_state in ("SLIGHT_BULLISH", "SLIGHT_BEARISH"):
+        lead = f"5-day primary outlook (TFT-ASRO): {direction} tilt"
     else:
         lead = f"5-day primary outlook (TFT-ASRO): {direction} bias"
     parts = [lead]

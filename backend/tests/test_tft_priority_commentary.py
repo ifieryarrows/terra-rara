@@ -10,6 +10,8 @@ next-day view is labelled as a diagnostic.
 import asyncio
 from types import SimpleNamespace
 
+import pytest
+
 from app import commentary as commentary_module
 
 XGB_DRIVER_LABEL = "US Dollar Index · Price vs. 20-day average"
@@ -369,6 +371,78 @@ class TestHonestLowSignalAndVolatilityFraming:
             None,
         )
         assert "Directional honesty rule" in block
+        assert "Presentation rule" in block
         assert "Volatility & risk budget" in block
         assert "4.9%" in block
         assert "0.70x" in block
+
+    def test_tft_primary_line_distinguishes_slight_tilt_vs_strong_bias(self):
+        slight = commentary_module._build_tft_primary_line(
+            {
+                "primary_forecast_return": 0.0042,
+                "direction": "BULLISH",
+                "signal_state": "SLIGHT_BULLISH",
+                "has_directional_edge": True,
+                "risk_level": "MEDIUM",
+            }
+        )
+        strong = commentary_module._build_tft_primary_line(
+            {
+                "primary_forecast_return": 0.0120,
+                "direction": "BEARISH",
+                "signal_state": "STRONG_BEARISH",
+                "has_directional_edge": True,
+                "risk_level": "HIGH",
+            }
+        )
+        assert slight is not None and "bullish tilt" in slight
+        assert strong is not None and "bearish bias" in strong
+
+    def test_generate_tft_analysis_calibrates_030_threshold_and_signal_states(self, monkeypatch):
+        from deep_learning.config import get_tft_config
+        from deep_learning.inference import predictor as pred_mod
+
+        cfg = get_tft_config()
+        assert cfg.forecast.weekly_direction_threshold == pytest.approx(0.003)
+        assert cfg.forecast.weekly_strong_direction_threshold == pytest.approx(0.0085)
+
+        def _run_case(weekly_ret: float) -> dict:
+            fake_pred = {
+                "weekly_return": weekly_ret,
+                "predicted_return_median": weekly_ret / 5.0,
+                "volatility_estimate": 0.014,
+                "weekly_return_q10_calibrated": -0.035,
+                "weekly_return_q90_calibrated": 0.040,
+                "is_forecast_healthy": True,
+                "is_stale": False,
+                "baseline_staleness_days": 0,
+            }
+
+            class _FakePredictor:
+                def __init__(self):
+                    self.cfg = cfg
+
+                def predict(self, *_a, **_k):
+                    return dict(fake_pred)
+
+                def get_model_metadata(self, *_a, **_k):
+                    return None
+
+            monkeypatch.setattr(pred_mod, "get_tft_predictor", lambda: _FakePredictor())
+            return pred_mod.generate_tft_analysis(session=None)
+
+        no_edge = _run_case(0.0022)
+        assert no_edge["direction"] == "NEUTRAL"
+        assert no_edge["signal_state"] == "NO_EDGE"
+        assert no_edge["has_directional_edge"] is False
+        assert no_edge["neutral_band_pct"] == pytest.approx(0.3)
+
+        slight_bull = _run_case(0.0042)
+        assert slight_bull["direction"] == "BULLISH"
+        assert slight_bull["signal_state"] == "SLIGHT_BULLISH"
+        assert slight_bull["has_directional_edge"] is True
+
+        strong_bear = _run_case(-0.0110)
+        assert strong_bear["direction"] == "BEARISH"
+        assert strong_bear["signal_state"] == "STRONG_BEARISH"
+        assert strong_bear["has_directional_edge"] is True
