@@ -222,11 +222,12 @@ describe('LongTermOutlookPanel', () => {
   it('renders 20D default target, Q10-Q90 range, regime probabilities, 4-pillar scorecard, and purged WF badge, then switches to 60D', () => {
     render(<LongTermOutlookPanel data={OUTLOOK_FIXTURE} />);
 
+    expect(screen.getByTestId('lt-scenario-zone')).toHaveTextContent(/\$5\.15 – \$5\.26.*\+4\.67% to \+6\.90%/);
     expect(screen.getByTestId('lt-target-price')).toHaveTextContent('$5.04');
     expect(screen.getByTestId('lt-expected-move')).toHaveTextContent('+2.44%');
+    expect(screen.getByText(/Invalidation \$4\.82/)).toBeVisible();
     expect(screen.getByTestId('lt-stance-readout')).toHaveTextContent('BULLISH');
     expect(screen.getByTestId('lt-conviction-readout')).toHaveTextContent('HIGH conviction · 62%');
-    expect(screen.getByTestId('lt-active-case-target')).toHaveTextContent(/Bull Case Target \(Q75\).*\$5\.26 \(\+6\.90%\)/);
     expect(screen.getByText('$4.82')).toBeVisible();
     expect(screen.getByText('$5.26')).toBeVisible();
     expect(screen.getByText(/80% Stress Envelope: \$4\.61 – \$5\.48/)).toBeVisible();
@@ -249,10 +250,11 @@ describe('LongTermOutlookPanel', () => {
     const tablist = screen.getByRole('tablist', { name: 'Long-term forecast horizon' });
     fireEvent.click(within(tablist).getByRole('tab', { name: /1 Quarter \(60D\)/i }));
 
+    expect(screen.getByTestId('lt-scenario-zone')).toHaveTextContent(/\$4\.62 – \$4\.46.*-6\.10% to -9\.35%/);
     expect(screen.getByTestId('lt-target-price')).toHaveTextContent('$4.78');
     expect(screen.getByTestId('lt-expected-move')).toHaveTextContent('-2.85%');
+    expect(screen.getByText(/Invalidation \$5\.12/)).toBeVisible();
     expect(screen.getByTestId('lt-stance-readout')).toHaveTextContent('BEARISH');
-    expect(screen.getByTestId('lt-active-case-target')).toHaveTextContent(/Bear Case Target \(Q25\).*\$4\.46 \(-9\.35%\)/);
     expect(screen.getByTestId('lt-conviction-readout')).toHaveTextContent('MEDIUM conviction · 44%');
     expect(screen.getByTestId('long-term-validation-badge')).toHaveTextContent('Purged WF · 4F · gap 12w · √4');
   });
@@ -292,8 +294,9 @@ describe('LongTermOutlookPanel', () => {
       },
     };
     render(<LongTermOutlookPanel data={zeroMove} />);
+    expect(screen.getByTestId('lt-hold-zone')).toHaveTextContent(/Hold Zone.*\$4\.82 – \$5\.26/);
     expect(screen.getByTestId('lt-expected-move')).toHaveTextContent(/^0\.00%$/);
-    expect(screen.queryByTestId('lt-active-case-target')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('lt-scenario-zone')).not.toBeInTheDocument();
   });
 
   it('renders lt_committee_v2 with 60D default, 120D tab, 5-tier rating, asymmetry, 4-family decomposition, and 5-pillar scorecard', () => {
@@ -506,13 +509,16 @@ describe('LongTermOutlookPanel', () => {
     expect(screen.getByText(/Damped Theta \(15%\)/)).toBeVisible();
     expect(screen.getByText(/Horizon σ · Cons/)).toBeVisible();
     expect(screen.getByText(/10\.1% · 88%/)).toBeVisible();
-    expect(screen.getByTestId('lt-active-case-target')).toHaveTextContent(/Bear Scenario Zone.*\$4\.62–\$4\.46 \(-6\.10% to -9\.35%\)/);
+    expect(screen.getByTestId('lt-scenario-zone')).toHaveTextContent(/\$4\.62 – \$4\.46.*-6\.10% to -9\.35%/);
+    expect(screen.getByTestId('lt-target-price')).toHaveTextContent('$4.78');
+    expect(screen.getByText(/Invalidation \$5\.12/)).toBeVisible();
     expect(screen.getByTestId('long-term-validation-badge')).toHaveTextContent('RH40 49%');
     expect(screen.getByTestId('long-term-validation-badge')).toHaveTextContent('PF 2.64');
     expect(screen.queryByText(/Sign×Mag/)).not.toBeInTheDocument();
 
     const tablist = screen.getByRole('tablist', { name: 'Long-term forecast horizon' });
     fireEvent.click(within(tablist).getByRole('tab', { name: /1 Month \(20D\)/i }));
+    expect(screen.getByTestId('lt-hold-zone')).toHaveTextContent(/Hold Zone.*\$4\.82 – \$5\.26/);
     expect(screen.getByTestId('lt-stance-readout')).toHaveTextContent('NEUTRAL');
     expect(screen.getByTestId('lt-edge-cue')).toHaveTextContent('Hold Zone · Low Edge');
     expect(screen.getByText(/CatBoost-MQ \(15%\)/)).toBeVisible();

@@ -281,6 +281,41 @@ export function LongTermOutlookPanel({
   const displayAsymmetry = activeForecast.core_asymmetry_ratio ?? activeForecast.asymmetry_ratio;
   const isBearish = activeForecast.stance === 'BEARISH';
   const isBullish = activeForecast.stance === 'BULLISH';
+  const isActiveSignal = (activeForecast.signal_active ?? (isBullish || isBearish)) && (isBullish || isBearish);
+  const hasScenarioZone =
+    isActiveSignal &&
+    finite(activeForecast.scenario_mid_price) &&
+    finite(activeForecast.scenario_target_price) &&
+    finite(activeForecast.scenario_mid_return) &&
+    finite(activeForecast.scenario_target_return);
+  const zoneStartPrice = hasScenarioZone
+    ? activeForecast.scenario_mid_price!
+    : isBullish
+      ? (activeForecast.target_price_q50 + activeForecast.price_q75) / 2
+      : (activeForecast.target_price_q50 + activeForecast.price_q25) / 2;
+  const zoneEndPrice = hasScenarioZone
+    ? activeForecast.scenario_target_price!
+    : isBullish
+      ? activeForecast.price_q75
+      : activeForecast.price_q25;
+  const zoneStartRet = hasScenarioZone
+    ? activeForecast.scenario_mid_return!
+    : isBullish
+      ? (activeForecast.expected_return + activeForecast.return_q75) / 2
+      : (activeForecast.expected_return + activeForecast.return_q25) / 2;
+  const zoneEndRet = hasScenarioZone
+    ? activeForecast.scenario_target_return!
+    : isBullish
+      ? activeForecast.return_q75
+      : activeForecast.return_q25;
+  const invPrice = finite(activeForecast.invalidation_price)
+    ? activeForecast.invalidation_price
+    : isBullish
+      ? activeForecast.price_q25
+      : isBearish
+        ? activeForecast.price_q75
+        : null;
+  const zoneToneClass = isBullish ? 'text-[#74c7a9]' : 'text-[#db8296]';
 
   return (
     <div className="space-y-6" data-testid="long-term-outlook-panel">
@@ -396,14 +431,16 @@ export function LongTermOutlookPanel({
         style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 19rem), 1fr))' }}
       >
         <div className="space-y-5 min-w-0">
-          {/* Target Price & Expected Move Headline (or Structural Valuation Regime on 6M / OOS-gated) */}
+          {/* Scenario Zone / Hold Zone / Structural Regime Headline with secondary Model Median (q50) */}
           <div className="cm-weekly-headline-row">
             <div>
               <div className="mb-1.5 flex flex-wrap items-center gap-2 text-xs text-slate-400 uppercase tracking-widest">
                 <span>
                   {isRegimeMode
                     ? `${activeForecast.horizon_label} Structural Regime`
-                    : `Expected ${activeForecast.horizon_label} Target`}
+                    : isActiveSignal
+                      ? `${activeForecast.horizon_label} ${isBullish ? 'Bull' : 'Bear'} Scenario Zone`
+                      : `${activeForecast.horizon_label} Hold Zone`}
                 </span>
                 {isRegimeMode && activeHorizonKey !== '120D' && (
                   <span className="text-xs text-[#dda174] normal-case tracking-normal">· OOS Gated</span>
@@ -414,6 +451,7 @@ export function LongTermOutlookPanel({
                   </span>
                 )}
               </div>
+
               {isRegimeMode ? (
                 <div className="flex flex-wrap items-baseline gap-3">
                   <span
@@ -422,30 +460,54 @@ export function LongTermOutlookPanel({
                   >
                     {valuationLabel}
                   </span>
-                  <span className="text-xs text-slate-400 cm-tabular">
-                    Implied tilt{' '}
-                    <strong className={clsx('font-medium', moveToneClass)} data-testid="lt-target-price">
-                      {formatPrice(activeForecast.target_price_q50)}
-                    </strong>{' '}
-                    <span className={moveToneClass} data-testid="lt-expected-move">
-                      ({formatSignedPct(activeForecast.expected_return_pct)})
-                    </span>{' '}
-                    vs {formatPrice(activeForecast.reference_price)}
+                  {isActiveSignal ? (
+                    <span className={clsx('text-base font-medium cm-tabular', zoneToneClass)} data-testid="lt-scenario-zone">
+                      {formatPrice(zoneStartPrice)} – {formatPrice(zoneEndPrice)} ({formatSignedDecimalReturn(zoneStartRet)} to{' '}
+                      {formatSignedDecimalReturn(zoneEndRet)})
+                    </span>
+                  ) : (
+                    <span className="text-base font-medium text-slate-300 cm-tabular" data-testid="lt-hold-zone">
+                      Hold Zone {formatPrice(activeForecast.price_q25)} – {formatPrice(activeForecast.price_q75)}
+                    </span>
+                  )}
+                </div>
+              ) : isActiveSignal ? (
+                <div className="flex flex-wrap items-baseline gap-3" data-testid="lt-scenario-zone">
+                  <span className={clsx('text-3xl sm:text-4xl font-light tracking-tight cm-tabular', zoneToneClass)}>
+                    {formatPrice(zoneStartPrice)} – {formatPrice(zoneEndPrice)}
+                  </span>
+                  <span className={clsx('text-base sm:text-lg font-medium cm-tabular', zoneToneClass)}>
+                    {formatSignedDecimalReturn(zoneStartRet)} to {formatSignedDecimalReturn(zoneEndRet)}
                   </span>
                 </div>
               ) : (
-                <div className="flex flex-wrap items-baseline gap-3">
-                  <span className={clsx('text-4xl font-light tracking-tight cm-tabular', moveToneClass)} data-testid="lt-target-price">
-                    {formatPrice(activeForecast.target_price_q50)}
-                  </span>
-                  <span className={clsx('text-lg font-medium cm-tabular', moveToneClass)} data-testid="lt-expected-move">
-                    {formatSignedPct(activeForecast.expected_return_pct)}
-                  </span>
-                  <span className="text-xs text-slate-400 cm-tabular">
-                    (from {formatPrice(activeForecast.reference_price)})
+                <div className="flex flex-wrap items-baseline gap-3" data-testid="lt-hold-zone">
+                  <span className="text-3xl font-light tracking-tight text-slate-200">Hold Zone</span>
+                  <span className="text-lg font-medium text-slate-300 cm-tabular">
+                    {formatPrice(activeForecast.price_q25)} – {formatPrice(activeForecast.price_q75)}
                   </span>
                 </div>
               )}
+
+              <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-400 cm-tabular">
+                <span>
+                  Model Median (q50){' '}
+                  <strong className={clsx('font-medium', moveToneClass)} data-testid="lt-target-price">
+                    {formatPrice(activeForecast.target_price_q50)}
+                  </strong>{' '}
+                  (
+                  <span className={moveToneClass} data-testid="lt-expected-move">
+                    {formatSignedPct(activeForecast.expected_return_pct)}
+                  </span>
+                  )
+                </span>
+                <span>· Spot {formatPrice(activeForecast.reference_price)}</span>
+                {isActiveSignal && invPrice != null ? (
+                  <span>· Invalidation {formatPrice(invPrice)}</span>
+                ) : (
+                  <span>· No directional edge</span>
+                )}
+              </div>
             </div>
 
             <div className="flex flex-col items-end gap-1">
@@ -468,32 +530,6 @@ export function LongTermOutlookPanel({
                 80% Stress Envelope: {formatPrice(activeForecast.price_q10)} – {formatPrice(activeForecast.price_q90)}
               </span>
             </div>
-
-            {(isBearish || isBullish) && (
-              <div
-                className={clsx(
-                  'mb-2 flex items-center justify-between text-xs font-medium cm-tabular',
-                  isBearish ? 'text-[#db8296]' : 'text-[#74c7a9]',
-                )}
-                data-testid="lt-active-case-target"
-              >
-                <span>
-                  {finite(activeForecast.scenario_mid_price) && finite(activeForecast.scenario_target_price)
-                    ? `${isBearish ? 'Bear' : 'Bull'} Scenario Zone`
-                    : isBearish
-                      ? 'Bear Case Target (Q25)'
-                      : 'Bull Case Target (Q75)'}
-                </span>
-                <span>
-                  {finite(activeForecast.scenario_mid_price) &&
-                  finite(activeForecast.scenario_target_price) &&
-                  finite(activeForecast.scenario_mid_return) &&
-                  finite(activeForecast.scenario_target_return)
-                    ? `${formatPrice(activeForecast.scenario_mid_price)}–${formatPrice(activeForecast.scenario_target_price)} (${formatSignedDecimalReturn(activeForecast.scenario_mid_return)} to ${formatSignedDecimalReturn(activeForecast.scenario_target_return)})`
-                    : `${formatPrice(isBearish ? activeForecast.price_q25 : activeForecast.price_q75)} (${formatSignedDecimalReturn(isBearish ? activeForecast.return_q25 : activeForecast.return_q75)})`}
-                </span>
-              </div>
-            )}
 
             <div className="cm-quantile-spectrum">
               <div className="cm-quantile-bound">
