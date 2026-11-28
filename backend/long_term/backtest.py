@@ -8,7 +8,25 @@ from typing import Iterable, Optional
 
 import numpy as np
 import pandas as pd
+from scipy import stats
 
+from app.eval_metrics import (
+    balanced_directional_accuracy,
+    certainty_equivalent_return_bps,
+    christoffersen_cc_test,
+    clark_west_hac_test,
+    crps_skill,
+    deflated_sharpe_ratio,
+    high_conviction_directional_accuracy,
+    lins_concordance_correlation,
+    magnitude_aware_hit_metrics,
+    mincer_zarnowitz_diagnostics,
+    pesaran_timmermann_test,
+    scenario_active_metrics,
+    vol_sized_portfolio_returns,
+    winkler_skill,
+)
+from app.quality_gate import evaluate_long_term_quality_gate
 from long_term.model import (
     DEFAULT_PARAMS,
     HORIZONS,
@@ -17,11 +35,10 @@ from long_term.model import (
     HorizonSpec,
     LongTermModelParams,
     ThetaComponents,
+    apply_gated_split_cqr,
     build_horizon_frame,
-    build_return_quantiles,
     compute_causal_shrinkage_alpha,
     compute_theta_components,
-    conformal_halfwidths,
     fit_ensemble,
     predict_ensemble,
     regime_classes,
@@ -34,8 +51,10 @@ from long_term.schemas import LongTermFoldMetrics, LongTermValidationSummary
 class WalkForwardHorizonResult:
     summary: LongTermValidationSummary
     oof_abs_norm_residuals: np.ndarray
-    oof_shrinkage_alpha: float = 0.70
+    oof_shrinkage_alpha: float = 1.00
     oof_frame: pd.DataFrame = field(default_factory=pd.DataFrame)
+    oof_cqr_score: float = 0.0
+    oof_cqr_applied: bool = False
 
 
 # ---------------------------------------------------------------------------
@@ -50,11 +69,7 @@ def purged_walk_forward_splits(
     n_folds: int = 5,
     min_train: int = 156,
 ) -> list[tuple[np.ndarray, np.ndarray]]:
-    """Expanding-origin folds with a purge of ``horizon_weeks``.
-
-    Every training origin ``t`` satisfies ``t + H <= first_test_origin`` so its
-    forward target window is fully realized before the first test forecast is made.
-    """
+    """Expanding-origin folds with a strict purge gap of ``horizon_weeks``."""
     valid = np.sort(np.asarray(valid_positions, dtype=int))
     if valid.size <= min_train + n_folds:
         return []
@@ -147,27 +162,23 @@ def _apply_causal_oof_calibration(
     oof: pd.DataFrame,
     horizon_weeks: int,
     params: LongTermModelParams,
-    fold_hw: dict[int, tuple[float, float]],
-) -> tuple[np.ndarray, np.ndarray, np.ndarray, float]:
-    """Apply strictly causal expanding OOF shrinkage and purged Split CQR intervals.
-
-    At stitched OOS index ``t``, only prior OOS rows whose targets have already
-    realized (``oof.pos[:t] + horizon_weeks <= oof.pos[t]``) may contribute.
-    """
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, float, float, bool]:
+    """Apply strictly causal expanding OOF shrinkage and Gated Split-CQR."""
     n = len(oof)
     pos = oof["pos"].to_numpy(dtype=int)
     y = oof["y"].to_numpy(dtype=np.float64)
     raw = oof["pred_raw"].to_numpy(dtype=np.float64)
+    q_raw = oof[["raw_q10", "raw_q25", "raw_q50", "raw_q75", "raw_q90"]].to_numpy(dtype=np.float64)
     sigma_h = oof["sigma_h"].to_numpy(dtype=np.float64)
-    fold_ids = oof["fold"].to_numpy(dtype=int)
 
     alphas = np.full(n, params.default_shrinkage_alpha, dtype=np.float64)
     pred_cal = np.empty(n, dtype=np.float64)
+    q_shifted = np.empty((n, 5), dtype=np.float64)
     q_arr = np.empty((n, 5), dtype=np.float64)
 
     for t in range(n):
         resolved_end = int(np.searchsorted(pos[:t], pos[t] - horizon_weeks, side="right"))
-        if resolved_end >= 26:
+        if params.enable_shrinkage and resolved_end >= 26:
             alphas[t] = compute_causal_shrinkage_alpha(
                 y[:resolved_end],
                 raw[:resolved_end],
@@ -175,32 +186,44 @@ def _apply_causal_oof_calibration(
                 prior_blocks=params.shrinkage_prior_blocks,
                 min_alpha=params.min_shrinkage_alpha,
                 default_alpha=params.default_shrinkage_alpha,
+                max_alpha=params.max_shrinkage_alpha,
+                target_magnitude_ratio=params.target_magnitude_ratio,
             )
+        elif not params.enable_shrinkage:
+            alphas[t] = 1.0
         pred_cal[t] = alphas[t] * raw[t]
+        q_t = np.sort(q_raw[t] + (pred_cal[t] - raw[t]))
+        q_shifted[t] = q_t
 
-        if resolved_end >= 20:
-            start_cqr = max(0, resolved_end - 156)
-            abs_z_past = np.abs(y[start_cqr:resolved_end] - pred_cal[start_cqr:resolved_end]) / np.maximum(
-                sigma_h[start_cqr:resolved_end], 1e-4
-            )
-            hw50_t, hw80_t = conformal_halfwidths(abs_z_past)
-        else:
-            hw50_t, hw80_t = fold_hw.get(int(fold_ids[t]), (0.6745, 1.2816))
+        q_cqr, _, _ = apply_gated_split_cqr(
+            q_t.reshape(1, 5),
+            np.array([sigma_h[t]]),
+            y[:resolved_end] if resolved_end >= 20 else None,
+            q_shifted[:resolved_end] if resolved_end >= 20 else None,
+            sigma_h[:resolved_end] if resolved_end >= 20 else None,
+        )
+        q_arr[t] = q_cqr[0]
+        pred_cal[t] = float(q_arr[t, 2])
 
-        q_arr[t] = build_return_quantiles(
-            np.array([pred_cal[t]]), np.array([sigma_h[t]]), hw50_t, hw80_t
-        )[0]
-
-    # Compute final causal alpha across all fully realized OOS points (available at live predict time)
-    final_alpha = compute_causal_shrinkage_alpha(
-        y,
-        raw,
-        horizon_weeks,
-        prior_blocks=params.shrinkage_prior_blocks,
-        min_alpha=params.min_shrinkage_alpha,
-        default_alpha=params.default_shrinkage_alpha,
+    final_alpha = (
+        compute_causal_shrinkage_alpha(
+            y,
+            raw,
+            horizon_weeks,
+            prior_blocks=params.shrinkage_prior_blocks,
+            min_alpha=params.min_shrinkage_alpha,
+            default_alpha=params.default_shrinkage_alpha,
+            max_alpha=params.max_shrinkage_alpha,
+            target_magnitude_ratio=params.target_magnitude_ratio,
+        )
+        if params.enable_shrinkage
+        else 1.0
     )
-    return pred_cal, q_arr, alphas, final_alpha
+    q_all_shifted = np.sort(q_raw + (final_alpha * raw - raw)[:, None], axis=1)
+    _, live_cqr_applied, live_cqr_score = apply_gated_split_cqr(
+        q_all_shifted[-1:], sigma_h[-1:], y, q_all_shifted, sigma_h
+    )
+    return pred_cal, q_arr, alphas, final_alpha, live_cqr_score, live_cqr_applied
 
 
 # ---------------------------------------------------------------------------
@@ -213,7 +236,7 @@ def run_horizon_walk_forward(
     theta: ThetaComponents,
     *,
     params: LongTermModelParams = DEFAULT_PARAMS,
-    n_folds: int = 5,
+    n_folds: int = 10,
     min_train_weeks: Optional[int] = None,
 ) -> Optional[WalkForwardHorizonResult]:
     spec: HorizonSpec = frame.spec
@@ -222,7 +245,7 @@ def run_horizon_walk_forward(
     min_train = (
         int(min_train_weeks)
         if min_train_weeks is not None
-        else int(max(params.min_train_rows + H, min(208, valid.size // 2)))
+        else int(max(params.min_train_rows + H, min(312, valid.size // 2)))
     )
     splits = purged_walk_forward_splits(valid, H, n_folds=n_folds, min_train=min_train)
     if not splits:
@@ -230,14 +253,12 @@ def run_horizon_walk_forward(
 
     records: list[pd.DataFrame] = []
     fold_ranges: list[tuple[int, np.ndarray, np.ndarray]] = []
-    fold_hw: dict[int, tuple[float, float]] = {}
 
     for fold_idx, (tr, te) in enumerate(splits):
         if tr.size < params.min_train_rows:
             continue
         fit = fit_ensemble(frame, tr, theta, params, compute_inner_conformal=(fold_idx == 0))
         pred = predict_ensemble(fit, frame, te, theta, params, apply_shrinkage=False)
-        fold_hw[fold_idx] = (fit.hw50, fit.hw80)
         y = frame.y[te]
         s = frame.sigma_h[te]
         cls = regime_classes(y, s, params.regime_k)
@@ -246,6 +267,12 @@ def run_horizon_walk_forward(
         prior = np.bincount(regime_classes(frame.y[tr], frame.sigma_h[tr], params.regime_k), minlength=3)
         prior = (prior + 1.0) / (prior.sum() + 3.0)
 
+        q_mat_raw = pred.raw_quantiles if pred.raw_quantiles is not None else pred.quantiles
+        cons_arr = (
+            pred.consensus_agreement
+            if pred.consensus_agreement is not None
+            else np.ones(len(te), dtype=np.float64)
+        )
         df = pd.DataFrame(
             {
                 "pos": te,
@@ -256,6 +283,12 @@ def run_horizon_walk_forward(
                 "pred_raw": pred.raw_median,
                 "pred_ridge": pred.ridge,
                 "pred_theta": pred.theta,
+                "consensus_agreement": cons_arr,
+                "raw_q10": q_mat_raw[:, 0],
+                "raw_q25": q_mat_raw[:, 1],
+                "raw_q50": q_mat_raw[:, 2],
+                "raw_q75": q_mat_raw[:, 3],
+                "raw_q90": q_mat_raw[:, 4],
                 "p_bear": pred.proba[:, 0],
                 "p_neut": pred.proba[:, 1],
                 "p_bull": pred.proba[:, 2],
@@ -274,7 +307,9 @@ def run_horizon_walk_forward(
         return None
 
     oof = pd.concat(records, ignore_index=True).sort_values("pos").reset_index(drop=True)
-    p, q_arr, alphas, final_alpha = _apply_causal_oof_calibration(oof, H, params, fold_hw)
+    p, q_arr, alphas, final_alpha, live_cqr_score, live_cqr_applied = _apply_causal_oof_calibration(
+        oof, H, params
+    )
 
     oof["pred"] = p
     oof["shrinkage_alpha"] = alphas
@@ -330,6 +365,102 @@ def run_horizon_walk_forward(
     pinball_model = pinball_loss(y, q_arr)
     pinball_emp = pinball_loss(y, emp_arr)
 
+    sigma_h_arr = oof["sigma_h"].to_numpy()
+    pos_w = np.clip(p / np.maximum(sigma_h_arr, 1e-4), -1.0, 1.0)
+    sized_sharpe = sharpe_hac(pos_w * y, spec.annualisation, H - 1)
+    mag_ratio = _safe_ratio(float(np.mean(np.abs(p))), float(np.mean(np.abs(y))))
+    pearson_r = (
+        float(np.corrcoef(y, p)[0, 1])
+        if np.std(p) > 1e-9 and np.std(y) > 1e-9
+        else 0.0
+    )
+    madl_skill = float(np.mean(np.sign(p) * y) / max(float(np.mean(np.abs(y))), 1e-8))
+    da_all = directional_accuracy(y, p)
+    da_no = directional_accuracy(y[no], p[no])
+    dir_component = (
+        0.5 * float(np.clip((max(da_all, da_no) - 0.45) / 0.15, 0.0, 1.0))
+        + 0.5 * float(np.clip((sized_sharpe + 0.20) / 0.80, 0.0, 1.0))
+    )
+    amp_match = max(0.0, 1.0 - abs(mag_ratio - 0.55) / 0.55)
+    corr_component = float(np.clip((pearson_r + 0.05) / 0.35, 0.0, 1.0))
+    mag_component = 0.5 * amp_match + 0.5 * corr_component
+    dir_mag_score = 0.5 * dir_component + 0.5 * mag_component
+
+    # Proper probabilistic, econometric & utility diagnostics against causal Zero-RW density
+    z_q = np.array([stats.norm.ppf(qv) for qv in QUANTILE_LEVELS], dtype=np.float64)
+    q_zero = np.outer(np.maximum(sigma_h_arr, 1e-4), z_q)
+    zero_ref = np.zeros_like(y, dtype=np.float64)
+    crps_sk = crps_skill(y, q_arr, q_zero, QUANTILE_LEVELS)
+    wink_sk = winkler_skill(y, q_arr[:, 0], q_arr[:, 4], q_zero[:, 0], q_zero[:, 4], alpha=0.20)
+    hits_80 = (y >= q_arr[:, 0]) & (y <= q_arr[:, 4])
+    _, cc_p = christoffersen_cc_test(hits_80, alpha=0.20)
+    _, mz_b, _ = mincer_zarnowitz_diagnostics(y, p)
+    _, pt_p = pesaran_timmermann_test(y, p)
+    _, cw_p = clark_west_hac_test(y, p, zero_ref, nlags=max(1, H))
+    bal_da = balanced_directional_accuracy(y, p)
+    port_r = vol_sized_portfolio_returns(y, p, sigma_h_arr, cost_bps=10.0)
+    dcer_bps = certainty_equivalent_return_bps(port_r, spec.annualisation, nlags=max(1, H))
+    dsr_val = deflated_sharpe_ratio(
+        sized_sharpe, port_r, n_trials=4, annualisation=spec.annualisation, effective_n=max(int(no.size), 6)
+    )
+    ccc_val = lins_concordance_correlation(y, p)
+    hi_conv_da = high_conviction_directional_accuracy(y, p, top_quantile=0.40)
+    cons_arr = oof["consensus_agreement"].to_numpy(dtype=np.float64)
+    cons_thr = params.effective_consensus_min_agreement(H)
+    cons_mask = cons_arr >= cons_thr
+    cons_active_cov = float(np.mean(cons_mask)) if cons_mask.size else 0.0
+    cons_active_da = (
+        directional_accuracy(y[cons_mask], p[cons_mask])
+        if int(np.sum(cons_mask)) >= 5
+        else da_all
+    )
+    mag_metrics = magnitude_aware_hit_metrics(y, p, spec.key)
+    scen_metrics = scenario_active_metrics(
+        y,
+        p,
+        q_arr[:, 1],
+        q_arr[:, 3],
+        cons_arr,
+        spec.key,
+        min_consensus=cons_thr,
+    )
+
+    q_cross_rate = round(quantile_crossing_rate(q_arr), 6)
+    pi80_cov = round(_coverage(y, q_arr[:, 0], q_arr[:, 4]), 4)
+    mae_zero = round(_safe_ratio(mae, float(np.mean(np.abs(y)))), 4)
+    sharpe_unadjusted = round(sharpe_hac(strat, spec.annualisation, H - 1), 4)
+
+    gate_report = evaluate_long_term_quality_gate(
+        {
+            "n_samples": int(len(oof)),
+            "n_purged_oos_samples": int(len(oof)),
+            "directional_accuracy": round(da_all, 4),
+            "mae_vs_naive_zero": mae_zero,
+            "pi80_coverage": pi80_cov,
+            "sharpe_ratio": sharpe_unadjusted,
+            "sized_sharpe_ratio": round(sized_sharpe, 4),
+            "magnitude_ratio": round(mag_ratio, 4),
+            "quantile_crossing_rate": q_cross_rate,
+            "crps_skill": round(crps_sk, 4),
+            "winkler_skill": round(wink_sk, 4),
+            "cc_p_value": round(cc_p, 4),
+            "mz_beta": round(mz_b, 4),
+            "pt_p_value": round(pt_p, 4),
+            "cw_p_value": round(cw_p, 4),
+            "delta_cer_bps": round(dcer_bps, 2),
+            "dsr": round(dsr_val, 4),
+            "ccc": round(ccc_val, 4),
+            "high_conviction_da": round(hi_conv_da, 4),
+            "real_hit_40": mag_metrics["real_hit_40"],
+            "big_real_hit_40": mag_metrics["big_real_hit_40"],
+            "tiny_false_hit_rate": mag_metrics["tiny_false_hit_rate"],
+            "r2_zero": mag_metrics["r2_zero"],
+            "scenario_rh40": scen_metrics["scenario_mid_rh40"],
+            "scenario_profit_factor": scen_metrics["scenario_profit_factor"],
+        },
+        spec.key,
+    )
+
     summary = LongTermValidationSummary(
         horizon_key=spec.key,  # type: ignore[arg-type]
         horizon_weeks=H,
@@ -338,21 +469,49 @@ def run_horizon_walk_forward(
         n_folds=len(folds),
         n_purged_oos_samples=int(len(oof)),
         n_non_overlapping_samples=int(no.size),
-        directional_accuracy=round(directional_accuracy(y, p), 4),
-        non_overlapping_da=round(directional_accuracy(y[no], p[no]), 4),
-        mae_vs_naive_zero=round(_safe_ratio(mae, float(np.mean(np.abs(y)))), 4),
+        directional_accuracy=round(da_all, 4),
+        non_overlapping_da=round(da_no, 4),
+        mae_vs_naive_zero=mae_zero,
         mae_vs_theta=round(_safe_ratio(mae, float(np.mean(np.abs(y - p_theta)))), 4),
         theta_directional_accuracy=round(directional_accuracy(y, p_theta), 4),
-        sharpe_ratio=round(sharpe_hac(strat, spec.annualisation, H - 1), 4),
+        sharpe_ratio=sharpe_unadjusted,
         non_overlapping_sharpe=round(simple_sharpe(strat[no], spec.annualisation), 4),
-        pi80_coverage=round(_coverage(y, q_arr[:, 0], q_arr[:, 4]), 4),
+        pi80_coverage=pi80_cov,
         pi50_coverage=round(_coverage(y, q_arr[:, 1], q_arr[:, 3]), 4),
         pinball_loss_mean=round(pinball_model, 6),
         pinball_skill_vs_empirical=round(1.0 - _safe_ratio(pinball_model, pinball_emp), 4),
         brier_score=round(brier_multiclass(proba, cls), 4),
         brier_score_prior_baseline=round(brier_multiclass(prior, cls), 4),
         regime_accuracy=round(float(np.mean(np.argmax(proba, axis=1) == cls)), 4),
-        quantile_crossing_rate=round(quantile_crossing_rate(q_arr), 6),
+        quantile_crossing_rate=q_cross_rate,
+        sized_sharpe_ratio=round(sized_sharpe, 4),
+        magnitude_ratio=round(mag_ratio, 4),
+        pearson_r=round(pearson_r, 4),
+        madl_skill=round(madl_skill, 4),
+        direction_magnitude_score=round(dir_mag_score, 4),
+        crps_skill=round(crps_sk, 4),
+        winkler_skill=round(wink_sk, 4),
+        cc_p_value=round(cc_p, 4),
+        mz_beta=round(mz_b, 4),
+        pt_p_value=round(pt_p, 4),
+        cw_p_value=round(cw_p, 4),
+        balanced_da=round(bal_da, 4),
+        delta_cer_bps=round(dcer_bps, 2),
+        dsr=round(dsr_val, 4),
+        ccc=round(ccc_val, 4),
+        high_conviction_da=round(hi_conv_da, 4),
+        consensus_active_da=round(cons_active_da, 4),
+        consensus_active_coverage=round(cons_active_cov, 4),
+        real_hit_40=mag_metrics["real_hit_40"],
+        big_real_hit_40=mag_metrics["big_real_hit_40"],
+        tiny_false_hit_rate=mag_metrics["tiny_false_hit_rate"],
+        r2_zero=mag_metrics["r2_zero"],
+        scenario_rh40=scen_metrics["scenario_mid_rh40"],
+        scenario_profit_factor=scen_metrics["scenario_profit_factor"],
+        quality_gate_passed=gate_report.passed,
+        quality_gate_score=gate_report.quality_score,
+        quality_gate_reasons=gate_report.blocking_reasons,
+        quality_gate_warnings=gate_report.warnings,
         folds=folds,
     )
     abs_norm_res = (np.abs(y - p) / oof["sigma_h"].to_numpy())[-156:]
@@ -361,33 +520,25 @@ def run_horizon_walk_forward(
         oof_abs_norm_residuals=abs_norm_res,
         oof_shrinkage_alpha=final_alpha,
         oof_frame=oof,
+        oof_cqr_score=live_cqr_score,
+        oof_cqr_applied=live_cqr_applied,
     )
 
 
 def run_purged_walk_forward_suite(
     panel: pd.DataFrame,
     *,
-    horizons: Iterable[str] = ("20D", "60D", "120D"),
-    n_folds: int = 5,
-    min_train_weeks: Optional[int] = None,
+    n_folds: int = 10,
     params: LongTermModelParams = DEFAULT_PARAMS,
 ) -> dict[str, WalkForwardHorizonResult]:
-    """Run purged expanding-origin walk-forward validation for each requested horizon."""
-    if panel is None or panel.empty:
-        return {}
     theta = compute_theta_components(
         panel["target_log_price"].to_numpy(dtype=np.float64), lookback=params.theta_lookback
     )
-    results: dict[str, WalkForwardHorizonResult] = {}
-    for key in horizons:
-        spec = HORIZONS.get(key)
-        if spec is None or spec.target_col not in panel.columns:
-            continue
+    out: dict[str, WalkForwardHorizonResult] = {}
+    for key, spec in HORIZONS.items():
         features = select_model_features(panel, params, horizon_weeks=spec.weeks)
         frame = build_horizon_frame(panel, spec, features)
-        res = run_horizon_walk_forward(
-            frame, theta, params=params, n_folds=n_folds, min_train_weeks=min_train_weeks
-        )
+        res = run_horizon_walk_forward(frame, theta, params=params, n_folds=n_folds)
         if res is not None:
-            results[key] = res
-    return results
+            out[key] = res
+    return out

@@ -14,7 +14,7 @@ from long_term.schemas import LongTermOutlookResponse
 
 logger = logging.getLogger(__name__)
 
-MODEL_VERSION = "lt_committee_v2"
+MODEL_VERSION = "lt_committee_v5"
 
 
 def generate_long_term_outlook_report(

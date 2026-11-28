@@ -82,7 +82,16 @@ class LongTermEnsembleComponents(BaseModel):
     mlp_plr_return: Optional[float] = None
     tree_weight: Optional[float] = Field(None, ge=0.0, le=1.0)
     mlp_weight: Optional[float] = Field(None, ge=0.0, le=1.0)
-    shrinkage_alpha: Optional[float] = Field(None, ge=0.0, le=1.0)
+    shrinkage_alpha: Optional[float] = Field(None, ge=0.0, le=1.5)
+    tabm_quantile_return: Optional[float] = None
+    tabm_weight: Optional[float] = Field(None, ge=0.0, le=1.0)
+    lgbm_quantile_return: Optional[float] = None
+    lgbm_weight: Optional[float] = Field(None, ge=0.0, le=1.0)
+    sign_magnitude_return: Optional[float] = None
+    sign_magnitude_weight: Optional[float] = Field(None, ge=0.0, le=1.0)
+    cqr_applied: Optional[bool] = None
+    consensus_agreement: Optional[float] = Field(None, ge=0.0, le=1.0)
+    dispersion_scale: Optional[float] = Field(None, ge=0.5, le=2.5)
 
 
 class LongTermHorizonForecast(BaseModel):
@@ -125,6 +134,13 @@ class LongTermHorizonForecast(BaseModel):
     conviction: float = Field(..., ge=0.0, le=1.0)
     conviction_label: Literal["HIGH", "MEDIUM", "LOW"]
     regime_threshold_pct: float = Field(..., ge=0.0)
+    signal_active: Optional[bool] = None
+    scenario_mid_return: Optional[float] = None
+    scenario_mid_price: Optional[float] = None
+    scenario_target_return: Optional[float] = None
+    scenario_target_price: Optional[float] = None
+    invalidation_return: Optional[float] = None
+    invalidation_price: Optional[float] = None
     components: LongTermEnsembleComponents
     key_drivers: list[LongTermDriverItem] = Field(default_factory=list)
 
@@ -176,6 +192,34 @@ class LongTermValidationSummary(BaseModel):
     )
     regime_accuracy: float
     quantile_crossing_rate: float
+    sized_sharpe_ratio: Optional[float] = None
+    magnitude_ratio: Optional[float] = None
+    pearson_r: Optional[float] = None
+    madl_skill: Optional[float] = None
+    direction_magnitude_score: Optional[float] = None
+    crps_skill: Optional[float] = None
+    winkler_skill: Optional[float] = None
+    cc_p_value: Optional[float] = None
+    mz_beta: Optional[float] = None
+    pt_p_value: Optional[float] = None
+    cw_p_value: Optional[float] = None
+    balanced_da: Optional[float] = None
+    delta_cer_bps: Optional[float] = None
+    dsr: Optional[float] = None
+    ccc: Optional[float] = None
+    high_conviction_da: Optional[float] = None
+    consensus_active_da: Optional[float] = None
+    consensus_active_coverage: Optional[float] = None
+    real_hit_40: Optional[float] = None
+    big_real_hit_40: Optional[float] = None
+    tiny_false_hit_rate: Optional[float] = None
+    r2_zero: Optional[float] = None
+    scenario_rh40: Optional[float] = None
+    scenario_profit_factor: Optional[float] = None
+    quality_gate_passed: Optional[bool] = None
+    quality_gate_score: Optional[float] = None
+    quality_gate_reasons: list[str] = Field(default_factory=list)
+    quality_gate_warnings: list[str] = Field(default_factory=list)
     folds: list[LongTermFoldMetrics] = Field(default_factory=list)
 
 

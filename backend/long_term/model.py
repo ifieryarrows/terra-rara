@@ -1,18 +1,24 @@
-"""Safeguarded 4-family structural committee for 20D / 60D / 120D copper outlook.
+"""Empirically validated Long-Term Structural Engine v2 (20D / 60D / 120D).
 
-Components (all causal, low-variance, fit strictly on purged historical windows):
+Architecture grounded in 15-year Colab GPU benchmarks + 12-month real-time
+out-of-sample replay (`docs` & benchmark validation):
 
-1. **CatBoost (F2 Theory-of-Storage + COT)** Huber regressor & 3-class classifier
-   (with HistGradientBoosting fail-open fallback).
-2. **XGBoost (F2 Theory-of-Storage + COT)** shallow regularized regressor & classifier.
-3. **PyTorch MLP-PLR (3-seed)** Periodic Linear Embeddings neural net trained on joint
-   Huber return + cross-entropy regime loss.
-4. **Damped-trend Theta** econometric baseline + Gaussian implied probabilities.
-5. **Ridge macro-trend anchor** retained for interpretable signed ``key_drivers``
-   factor attribution and diagnostic telemetry.
-6. **Causal OOF Shrinkage + Purged Split-Conformal Intervals (PI50 / PI80)** and
-   5-tier Institutional Rating (``STRONG_OVERWEIGHT`` .. ``STRONG_UNDERWEIGHT``)
-   with capped 50% total tree weight so trees cannot overfit alone.
+1. **TabM-Quantile (Gorishniy et al., ICLR 2025)** on compact structural core
+   (`STRUCTURAL_CORE_FEATURES`, F0=11): Periodic Linear Embeddings (`PLR`) +
+   rank-1 BatchEnsemble (`k=8`) supervised directly with 5-quantile Pinball loss
+   ``[0.10, 0.25, 0.50, 0.75, 0.90]``.
+2. **CatBoost MultiQuantile** fit on strictly causal per-fold Spearman MRMR
+   features (`top_k=12` for 20D/60D, `15` for 120D), failing open to
+   ``HistGradientBoostingRegressor(loss="quantile")``.
+3. **LightGBM Quantile** fit on strictly causal per-fold Spearman MRMR features,
+   failing open to ``HistGradientBoostingRegressor(loss="quantile")``.
+4. **RidgeCV Macro Anchor** (`alphas=(5..500)`) on ``F0_CORE`` providing
+   empirical residual quantiles and signed ``key_drivers`` attribution.
+5. **Damped-trend Theta** econometric baseline + Gaussian quantile envelope.
+6. **Gated Causal Split-CQR + Quality Gate v2**: Conformal interval adjustment
+   engages only when sliding realized OOS PI80 coverage drifts outside
+   ``[0.75, 0.86]``; numeric price target promotion vs. structural regime
+   presentation is governed by ``app.quality_gate.evaluate_long_term_quality_gate``.
 """
 
 from __future__ import annotations
@@ -25,9 +31,12 @@ from typing import TYPE_CHECKING, Any, Mapping, Optional
 
 import numpy as np
 import pandas as pd
-from sklearn.linear_model import LogisticRegression, Ridge
-from sklearn.preprocessing import StandardScaler
+from scipy import stats
+from sklearn.ensemble import HistGradientBoostingRegressor
+from sklearn.linear_model import LogisticRegression, QuantileRegressor, Ridge, RidgeCV
+from sklearn.preprocessing import RobustScaler, StandardScaler
 
+from app.quality_gate import evaluate_long_term_quality_gate
 from long_term.features import FEATURE_CATALOG, compute_macro_scorecard
 from long_term.schemas import (
     DisplayModeType,
@@ -72,7 +81,6 @@ HORIZONS: dict[str, HorizonSpec] = {
 }
 
 # Full F2 Theory-of-Storage + non-linear COT + causal macro feature basis.
-# ``select_model_features`` automatically retains columns available in the panel.
 MODEL_FEATURES: tuple[str, ...] = (
     "hg_sma10w_ratio",
     "hg_sma40w_ratio",
@@ -107,8 +115,7 @@ MODEL_FEATURES: tuple[str, ...] = (
     "vix_z52",
 )
 
-# Compact structural core for medium/long horizons (60D / 120D): strictly macro,
-# USD/CNH, physical LME tightness, and CFTC speculative positioning.
+# Compact F0 structural core (11 macro, USD/CNH, physical LME & CFTC COT signals).
 STRUCTURAL_CORE_FEATURES: tuple[str, ...] = (
     "real_yield_10y",
     "real_yield_chg26",
@@ -130,54 +137,154 @@ TACTICAL_STRUCTURAL_FEATURES: tuple[str, ...] = (
     "gxc_ret26",
 ) + STRUCTURAL_CORE_FEATURES
 
+# Horizon-specific sign-stable leading cores (10-fold purged OOS validated across 2012-19 & 2020-26)
+LEADING_20D_CORE: tuple[str, ...] = (
+    "ewy_vs_hg_12w",
+    "si_vs_hg_z52",
+    "audusd_vs_hg_z52",
+    "hg_clp_div_z52",
+    "hg_gc_z104",
+    "hg_sma40w_ratio",
+    "dxy_ret26",
+    "lme_scarcity",
+    "cot_mm_crowding_z156",
+)
+LEADING_20D_NEW_MARKERS: tuple[str, ...] = (
+    "ewy_vs_hg_12w",
+    "si_vs_hg_z52",
+    "audusd_vs_hg_z52",
+    "hg_clp_div_z52",
+)
+LEADING_20D_POOL_EXTRA: tuple[str, ...] = (
+    "ewy_vs_hg_26w",
+    "smh_vs_hg_12w",
+    "hyg_ret26",
+    "lme_roll_yield_ann",
+    "real_yield_chg26",
+    "hg_dd52",
+    "vix_z52",
+)
+
+LEADING_120D_CORE: tuple[str, ...] = (
+    "oecd_us_cli",
+    "oecd_cn_cli_chg12w",
+    "fed_liq_impulse",
+    "nfci_chg26w",
+    "hyg_ret26",
+    "ewy_vs_hg_12w",
+    "smh_vs_hg_12w",
+    "lme_scarcity",
+    "lme_roll_yield_ann",
+    "dxy_ret26",
+)
+LEADING_120D_NEW_MARKERS: tuple[str, ...] = (
+    "oecd_us_cli",
+    "oecd_cn_cli_chg12w",
+    "fed_liq_impulse",
+    "nfci_chg26w",
+    "hyg_ret26",
+    "ewy_vs_hg_12w",
+    "smh_vs_hg_12w",
+)
+LEADING_120D_POOL_EXTRA: tuple[str, ...] = (
+    "hyg_ret12",
+    "lme_stock_pctl_3y",
+    "cot_mm_crowding_z156",
+    "real_yield_10y",
+    "indpro_yoy",
+    "fxa_ret26",
+    "audusd_vs_hg_z52",
+)
+
 QUANTILE_LEVELS: tuple[float, ...] = (0.10, 0.25, 0.50, 0.75, 0.90)
+
+
+def sample_weights_exp_decay(n: int, half_life_weeks: Optional[float]) -> np.ndarray:
+    """Normalized exponential recency weights (mean == 1.0) mitigating macro regime drift."""
+    if n <= 0:
+        return np.ones(0, dtype=np.float64)
+    if half_life_weeks is None or half_life_weeks <= 0:
+        return np.ones(n, dtype=np.float64)
+    ages = np.arange(n - 1, -1, -1, dtype=np.float64)
+    w = np.exp(-math.log(2.0) * ages / float(half_life_weeks))
+    m = float(np.mean(w))
+    return (w / m) if m > 1e-12 else np.ones(n, dtype=np.float64)
 
 
 @dataclass(frozen=True)
 class LongTermModelParams:
     ridge_alpha: float = 3000.0
-    ridge_window: int = 260  # ~5 years of weekly origins
+    ridge_window: int = 260
     z_clip: float = 3.5
-    x_clip: float = 3.5
+    x_clip: float = 4.5
     theta_lookback: int = 64
     theta_phi: float = 0.85
-    ridge_weight: float = 0.55
+    ridge_weight: float = 0.20
     logit_C: float = 0.05
-    logit_weight: float = 0.35
-    regime_k: float = 0.5  # class threshold in units of sigma_H
+    logit_weight: float = 0.30
+    regime_k: float = 0.5
     min_z_scale: float = 0.85
     min_feature_coverage: float = 0.70
     min_train_rows: int = 80
     stance_edge: float = 0.12
-    # Safeguarded 4-family committee weights (trees capped at 50% total)
     enable_committee: bool = True
+    # Legacy alias weights + empirically proven v3 horizon committee defaults
     catboost_weight: float = 0.25
     xgboost_weight: float = 0.25
     mlp_weight: float = 0.25
     theta_weight: float = 0.25
     tree_iterations: int = 120
-    mlp_epochs: int = 25
-    mlp_weight_decay: float = 5e-2
-    mlp_hidden: int = 40
-    mlp_dropout: float = 0.40
-    mlp_lr: float = 1.2e-3
-    mlp_seeds: tuple[int, ...] = (42, 137, 256)
+    mlp_epochs: int = 32
+    mlp_weight_decay: float = 2e-2
+    mlp_hidden: int = 36
+    mlp_dropout: float = 0.35
+    mlp_lr: float = 1.5e-3
+    mlp_seeds: tuple[int, ...] = (42, 137)
+    tabm_ensemble_k: int = 8
+    mrmr_top_k_short: int = 12
+    mrmr_top_k_long: int = 15
+    neural_decay_half_life_weeks: float = 260.0
+    tree_decay_half_life_weeks: float = 156.0
+    ccc_loss_weight: float = 0.25
+    madl_loss_weight: float = 0.08
     shrinkage_prior_blocks: float = 6.0
-    default_shrinkage_alpha: float = 0.75
-    min_shrinkage_alpha: float = 0.50
+    default_shrinkage_alpha: float = 1.00
+    min_shrinkage_alpha: float = 0.85
+    max_shrinkage_alpha: float = 1.25
+    target_magnitude_ratio: float = 0.55
+    enable_shrinkage: bool = False
+    consensus_dispersion_gamma_20d: float = 0.0
+    consensus_dispersion_gamma_60d: float = 0.40
+    consensus_dispersion_gamma_120d: float = 0.0
+    consensus_gate_20d_min_agreement: float = 0.70
+    consensus_gate_60d_min_agreement: float = 0.65
+    consensus_gate_120d_min_agreement: float = 0.65
+
+    def effective_consensus_min_agreement(self, horizon_weeks: int) -> float:
+        if horizon_weeks <= 4:
+            return float(self.consensus_gate_20d_min_agreement)
+        if horizon_weeks <= 12:
+            return float(self.consensus_gate_60d_min_agreement)
+        return float(self.consensus_gate_120d_min_agreement)
+
+    def effective_consensus_gamma(self, horizon_weeks: int) -> float:
+        if horizon_weeks <= 4:
+            return float(self.consensus_dispersion_gamma_20d)
+        if horizon_weeks <= 12:
+            return float(self.consensus_dispersion_gamma_60d)
+        return float(self.consensus_dispersion_gamma_120d)
 
     def effective_ridge_alpha(self, horizon_weeks: int) -> float:
-        """Scale L2 penalty for reduced effective independent N of overlapping horizons."""
         return float(self.ridge_alpha * max(1.0, horizon_weeks / 4.0) ** 0.8)
 
     def effective_ridge_weight(self, horizon_weeks: int) -> float:
-        """Balance macro-trend Ridge with Damped Theta (used in Ridge diagnostic / drivers)."""
-        if horizon_weeks >= 12:
-            return min(self.ridge_weight, 0.50)
-        return self.ridge_weight
+        if horizon_weeks <= 4:
+            return 0.20
+        if horizon_weeks <= 12:
+            return 0.05
+        return 0.0
 
     def effective_theta_phi(self, horizon_weeks: int) -> float:
-        """Return horizon-adaptive Theta slope damping unless explicitly overridden."""
         if abs(self.theta_phi - 0.85) < 1e-9:
             if horizon_weeks <= 4:
                 return 0.85
@@ -186,10 +293,62 @@ class LongTermModelParams:
             return 0.92
         return float(self.theta_phi)
 
+    def normalized_v2_weights(
+        self, horizon_weeks: Optional[int] = None
+    ) -> tuple[float, float, float, float, float]:
+        """Return ``(w_tabm, w_catboost, w_lgbm, w_ridge, w_theta)`` summing to 1.0."""
+        is_default_equal = (
+            abs(self.catboost_weight - 0.25) < 1e-9
+            and abs(self.xgboost_weight - 0.25) < 1e-9
+            and abs(self.mlp_weight - 0.25) < 1e-9
+            and abs(self.theta_weight - 0.25) < 1e-9
+        )
+        if is_default_equal:
+            if horizon_weeks is not None and horizon_weeks <= 4:
+                return (0.50, 0.10, 0.15, 0.20, 0.05)
+            if horizon_weeks is not None and horizon_weeks <= 12:
+                return (0.45, 0.20, 0.25, 0.05, 0.05)
+            return (0.40, 0.30, 0.20, 0.00, 0.10)
+
+        w_cb, w_lgbm, w_tabm, w_th = self.normalized_committee_weights(horizon_weeks)
+        return (w_tabm, w_cb, w_lgbm, 0.0, w_th)
+
+    def normalized_v3_weights(
+        self, horizon_weeks: Optional[int] = None
+    ) -> tuple[float, float, float, float, float, float]:
+        """Return clean orthogonal v5 ``(w_tabm, w_cb, w_lgbm, w_signmag, w_ridge, w_theta)`` summing to 1.0."""
+        is_default_equal = (
+            abs(self.catboost_weight - 0.25) < 1e-9
+            and abs(self.xgboost_weight - 0.25) < 1e-9
+            and abs(self.mlp_weight - 0.25) < 1e-9
+            and abs(self.theta_weight - 0.25) < 1e-9
+        )
+        if is_default_equal:
+            if horizon_weeks is not None and horizon_weeks <= 4:
+                return (0.45, 0.30, 0.00, 0.00, 0.25, 0.00)
+            if horizon_weeks is not None and horizon_weeks <= 12:
+                return (0.30, 0.00, 0.55, 0.00, 0.00, 0.15)
+            return (0.35, 0.00, 0.35, 0.00, 0.30, 0.00)
+
+        w_cb, w_lgbm, w_tabm, w_th = self.normalized_committee_weights(horizon_weeks)
+        return (w_tabm, w_cb, w_lgbm, 0.0, 0.0, w_th)
+
+    def normalized_v4_weights(
+        self, horizon_weeks: Optional[int] = None
+    ) -> tuple[float, float, float, float, float, float]:
+        """Alias for orthogonal weights ``(w_tabm, w_cb, w_lgbm, w_signmag, w_ridge, w_theta)``."""
+        return self.normalized_v3_weights(horizon_weeks)
+
+    def normalized_v5_weights(
+        self, horizon_weeks: Optional[int] = None
+    ) -> tuple[float, float, float, float, float, float]:
+        """Horizon-specific leading orthogonal weights ``(w_tabm, w_cb, w_lgbm, w_signmag, w_ridge, w_theta)``."""
+        return self.normalized_v3_weights(horizon_weeks)
+
     def normalized_committee_weights(
         self, horizon_weeks: Optional[int] = None
     ) -> tuple[float, float, float, float]:
-        """Return normalized (catboost, xgboost, mlp, theta) weights summing to 1."""
+        """Legacy 4-tuple adapter ``(catboost, lgbm_or_xgb, tabm_or_mlp, theta)``."""
         is_default_equal = (
             abs(self.catboost_weight - 0.25) < 1e-9
             and abs(self.xgboost_weight - 0.25) < 1e-9
@@ -197,13 +356,11 @@ class LongTermModelParams:
             and abs(self.theta_weight - 0.25) < 1e-9
         )
         if horizon_weeks is not None and is_default_equal:
-            # 18-event turning-point audit showed MLP-PLR (14/18) strongly leads Theta (7/18);
-            # keep combined tree weights <= 50% while letting MLP-PLR lead directional positioning.
             if horizon_weeks <= 4:
-                return (0.25, 0.25, 0.35, 0.15)
+                return (0.10, 0.15, 0.70, 0.05)
             if horizon_weeks <= 12:
-                return (0.25, 0.20, 0.45, 0.10)
-            return (0.20, 0.15, 0.50, 0.15)
+                return (0.20, 0.25, 0.50, 0.05)
+            return (0.30, 0.20, 0.40, 0.10)
         raw = np.array(
             [
                 max(0.0, self.catboost_weight),
@@ -224,7 +381,7 @@ DEFAULT_PARAMS = LongTermModelParams()
 
 
 # ---------------------------------------------------------------------------
-# Feature selection & horizon frames
+# Feature selection, causal MRMR screening & horizon frames
 # ---------------------------------------------------------------------------
 
 
@@ -248,16 +405,104 @@ def select_model_features(
         return cols
 
     if horizon_weeks is not None:
-        if horizon_weeks >= 12:
+        if horizon_weeks > 12:
+            lead120 = _filter_available(LEADING_120D_CORE)
+            lead120_markers = sum(1 for c in LEADING_120D_NEW_MARKERS if c in lead120)
+            if len(lead120) >= 6 and lead120_markers >= 3:
+                return lead120
+            structural = _filter_available(STRUCTURAL_CORE_FEATURES)
+            if len(structural) >= 5:
+                return structural
+        elif horizon_weeks >= 12:
             structural = _filter_available(STRUCTURAL_CORE_FEATURES)
             if len(structural) >= 5:
                 return structural
         else:
+            lead20 = _filter_available(LEADING_20D_CORE)
+            lead20_markers = sum(1 for c in LEADING_20D_NEW_MARKERS if c in lead20)
+            if len(lead20) >= 5 and lead20_markers >= 2:
+                return lead20
             tactical = _filter_available(TACTICAL_STRUCTURAL_FEATURES)
             if len(tactical) >= 6:
                 return tactical
 
     return _filter_available(MODEL_FEATURES)
+
+
+def select_causal_mrmr_indices(
+    X_tr: np.ndarray,
+    y_tr: np.ndarray,
+    *,
+    top_k: int = 12,
+    min_coverage: float = 0.40,
+    redundancy_penalty: float = 0.55,
+) -> list[int]:
+    """Strictly causal Spearman ``|r| - lambda * mean(|corr|)`` MRMR on training matrix."""
+    X_arr = np.asarray(X_tr, dtype=np.float64)
+    y_arr = np.asarray(y_tr, dtype=np.float64)
+    if X_arr.ndim != 2 or X_arr.shape[1] == 0 or X_arr.shape[0] < 10:
+        return []
+
+    n_cols = X_arr.shape[1]
+    cov = np.mean(np.isfinite(X_arr), axis=0)
+    cand = [j for j in range(n_cols) if cov[j] >= min_coverage]
+    if not cand:
+        cand = list(range(n_cols))
+
+    # Median impute strictly on training slice
+    X_imp = X_arr[:, cand].copy()
+    meds = np.nanmedian(X_imp, axis=0)
+    meds = np.where(np.isfinite(meds), meds, 0.0)
+    for idx_j in range(X_imp.shape[1]):
+        mask = ~np.isfinite(X_imp[:, idx_j])
+        if np.any(mask):
+            X_imp[mask, idx_j] = meds[idx_j]
+
+    stds = np.std(X_imp, axis=0)
+    active_pos = [pos for pos, sd in enumerate(stds) if float(sd) > 1e-8]
+    if not active_pos:
+        return cand[: min(top_k, len(cand))]
+
+    cand = [cand[pos] for pos in active_pos]
+    X_imp = X_imp[:, active_pos]
+    if len(cand) <= top_k:
+        return cand
+
+    rel: dict[int, float] = {}
+    for pos, orig_idx in enumerate(cand):
+        try:
+            rho, _ = stats.spearmanr(X_imp[:, pos], y_arr)
+            rel[orig_idx] = abs(float(rho)) if np.isfinite(rho) else 0.0
+        except Exception:
+            rel[orig_idx] = 0.0
+
+    # Rank matrix -> correlation matrix
+    ranks = np.apply_along_axis(stats.rankdata, 0, X_imp)
+    corr_mat = np.abs(np.corrcoef(ranks, rowvar=False))
+    corr_mat = np.nan_to_num(corr_mat, nan=0.0)
+    pos_map = {orig_idx: pos for pos, orig_idx in enumerate(cand)}
+
+    selected: list[int] = []
+    remaining = set(cand)
+    for _ in range(min(top_k, len(cand))):
+        best_c: Optional[int] = None
+        best_score = -1e9
+        for c in remaining:
+            r_score = rel[c]
+            if not selected:
+                red = 0.0
+            else:
+                ci = pos_map[c]
+                red = float(np.mean([corr_mat[ci, pos_map[s]] for s in selected]))
+            score = r_score - redundancy_penalty * red
+            if score > best_score:
+                best_score = score
+                best_c = c
+        if best_c is None:
+            break
+        selected.append(best_c)
+        remaining.remove(best_c)
+    return selected
 
 
 @dataclass
@@ -266,16 +511,26 @@ class HorizonFrame:
 
     spec: HorizonSpec
     features: list[str]
-    X: np.ndarray  # (n, k) raw feature matrix (NaN allowed; imputed per training fold)
+    X: np.ndarray  # (n, k) primary feature matrix
     y: np.ndarray  # forward log return (NaN where unknown)
     sigma_h: np.ndarray  # causal horizon volatility
-    feature_ok: np.ndarray  # bool: sigma finite and >= 50% features finite
-    trainable: np.ndarray  # bool: feature_ok & target known
+    feature_ok: np.ndarray
+    trainable: np.ndarray
     index: pd.DatetimeIndex
+    pool_features: Optional[list[str]] = None
+    pool_X: Optional[np.ndarray] = None
 
 
 def build_horizon_frame(panel: pd.DataFrame, spec: HorizonSpec, features: list[str]) -> HorizonFrame:
     X = panel[features].to_numpy(dtype=np.float64) if features else np.zeros((len(panel), 0))
+    if spec.weeks <= 4 and any(c in features for c in LEADING_20D_NEW_MARKERS):
+        extra = LEADING_20D_POOL_EXTRA
+    elif spec.weeks > 12 and any(c in features for c in LEADING_120D_NEW_MARKERS):
+        extra = LEADING_120D_POOL_EXTRA
+    else:
+        extra = MODEL_FEATURES
+    pool_cols = list(dict.fromkeys([c for c in (*features, *extra) if c in panel.columns]))
+    pool_X = panel[pool_cols].to_numpy(dtype=np.float64) if pool_cols else X
     y = pd.to_numeric(panel[spec.target_col], errors="coerce").to_numpy(dtype=np.float64)
     sigma_w = pd.to_numeric(panel["sigma_w"], errors="coerce").to_numpy(dtype=np.float64)
     sigma_h = sigma_w * math.sqrt(spec.weeks)
@@ -284,7 +539,18 @@ def build_horizon_frame(panel: pd.DataFrame, spec: HorizonSpec, features: list[s
         finite_ratio = np.mean(np.isfinite(X), axis=1)
         feature_ok &= finite_ratio >= 0.50
     trainable = feature_ok & np.isfinite(y)
-    return HorizonFrame(spec, features, X, y, sigma_h, feature_ok, trainable, panel.index)
+    return HorizonFrame(
+        spec,
+        features,
+        X,
+        y,
+        sigma_h,
+        feature_ok,
+        trainable,
+        panel.index,
+        pool_features=pool_cols,
+        pool_X=pool_X,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -295,7 +561,6 @@ _SES_ALPHAS = np.linspace(0.05, 1.0, 20)
 
 
 def ses_final_level(values: np.ndarray, alphas: np.ndarray = _SES_ALPHAS) -> float:
-    """Simple exponential smoothing level (one-step forecast) with SSE-optimal alpha grid."""
     vals = np.asarray(values, dtype=np.float64)
     if vals.size == 0:
         return float("nan")
@@ -348,18 +613,23 @@ def compute_theta_components(log_prices: np.ndarray, lookback: int = 64, min_obs
 
 
 # ---------------------------------------------------------------------------
-# Standardization & Ridge macro-trend model
+# Standardization & RidgeCV macro-trend anchor
 # ---------------------------------------------------------------------------
 
 
 @dataclass
 class CausalPreprocessor:
     medians: np.ndarray
-    scaler: Optional[StandardScaler]
+    scaler: Optional[Any]
     x_clip: float
+    selected_indices: Optional[list[int]] = None
 
     def transform(self, X: np.ndarray) -> np.ndarray:
         X2 = np.atleast_2d(np.asarray(X, dtype=np.float64))
+        if self.selected_indices is not None:
+            if not self.selected_indices:
+                return np.zeros((X2.shape[0], 0), dtype=np.float64)
+            X2 = X2[:, self.selected_indices]
         if X2.shape[1] == 0 or self.scaler is None:
             return np.zeros((X2.shape[0], 0), dtype=np.float64)
         imp = np.where(np.isfinite(X2), X2, self.medians[None, :])
@@ -368,25 +638,38 @@ class CausalPreprocessor:
         return np.clip(Xs, -self.x_clip, self.x_clip)
 
 
-def fit_causal_preprocessor(X: np.ndarray, x_clip: float) -> CausalPreprocessor:
+def fit_causal_preprocessor(
+    X: np.ndarray,
+    x_clip: float,
+    *,
+    use_robust: bool = False,
+    selected_indices: Optional[list[int]] = None,
+) -> CausalPreprocessor:
     X2 = np.atleast_2d(np.asarray(X, dtype=np.float64))
+    if selected_indices is not None:
+        if not selected_indices:
+            return CausalPreprocessor(np.zeros(0, dtype=np.float64), None, x_clip, selected_indices)
+        X2 = X2[:, selected_indices]
     if X2.shape[1] == 0:
-        return CausalPreprocessor(np.zeros(0, dtype=np.float64), None, x_clip)
+        return CausalPreprocessor(np.zeros(0, dtype=np.float64), None, x_clip, selected_indices)
     med = np.nanmedian(X2, axis=0)
     med = np.where(np.isfinite(med), med, 0.0)
     imp = np.where(np.isfinite(X2), X2, med[None, :])
-    scaler = StandardScaler().fit(imp)
+    scaler = RobustScaler(quantile_range=(15.0, 85.0)).fit(imp) if use_robust else StandardScaler().fit(imp)
     scale = scaler.scale_.copy()
-    scale[~np.isfinite(scale) | (scale < 1e-12)] = 1.0
+    scale[~np.isfinite(scale) | (scale < 1e-8)] = 1.0
     scaler.scale_ = scale
-    return CausalPreprocessor(med, scaler, x_clip)
+    return CausalPreprocessor(med, scaler, x_clip, selected_indices)
 
 
 @dataclass
 class FittedRidge:
     prep: CausalPreprocessor
-    model: Ridge
+    model: Any
     features: list[str]
+    residual_q_offsets_z: np.ndarray = field(
+        default_factory=lambda: np.array([-1.2816, -0.6745, 0.0, 0.6745, 1.2816], dtype=np.float64)
+    )
 
     def standardize(self, X: np.ndarray) -> np.ndarray:
         return self.prep.transform(X)
@@ -395,13 +678,20 @@ class FittedRidge:
         Xs = self.standardize(X)
         if Xs.shape[1] == 0:
             return np.zeros(Xs.shape[0], dtype=np.float64)
-        return self.model.predict(Xs)
+        return np.asarray(self.model.predict(Xs), dtype=np.float64)
+
+    def predict_quantiles_ret(self, X: np.ndarray, sigma_h: np.ndarray) -> np.ndarray:
+        p_z = self.predict_z(X)
+        s = np.atleast_1d(np.asarray(sigma_h, dtype=np.float64))
+        q_z = np.sort(p_z[:, None] + self.residual_q_offsets_z[None, :], axis=1)
+        return q_z * s[:, None]
 
     def contributions_z(self, x_row: np.ndarray) -> np.ndarray:
         Xs = self.standardize(x_row)
         if Xs.shape[1] == 0:
             return np.zeros(0, dtype=np.float64)
-        return Xs[0] * self.model.coef_
+        coef = np.asarray(getattr(self.model, "coef_", np.zeros(Xs.shape[1])), dtype=np.float64)
+        return Xs[0] * coef
 
 
 def fit_ridge(
@@ -411,14 +701,26 @@ def fit_ridge(
     params: LongTermModelParams,
     horizon_weeks: int = 4,
 ) -> FittedRidge:
-    prep = fit_causal_preprocessor(X, params.x_clip)
+    prep = fit_causal_preprocessor(X, params.x_clip, use_robust=True)
     Xs = prep.transform(X)
-    model = Ridge(alpha=params.effective_ridge_alpha(horizon_weeks), fit_intercept=False)
-    if Xs.shape[1] > 0:
-        model.fit(Xs, np.clip(z, -params.z_clip, params.z_clip))
+    z_clean = np.clip(np.asarray(z, dtype=np.float64), -params.z_clip, params.z_clip)
+    alphas = (
+        5.0 * max(1.0, horizon_weeks / 4.0),
+        15.0 * max(1.0, horizon_weeks / 4.0),
+        40.0 * max(1.0, horizon_weeks / 4.0),
+        100.0 * max(1.0, horizon_weeks / 4.0),
+        250.0 * max(1.0, horizon_weeks / 4.0),
+        500.0 * max(1.0, horizon_weeks / 4.0),
+    )
+    model = RidgeCV(alphas=alphas, fit_intercept=False)
+    if Xs.shape[1] > 0 and Xs.shape[0] >= 12:
+        model.fit(Xs, z_clean)
+        resid = z_clean - np.asarray(model.predict(Xs), dtype=np.float64)
+        q_off = np.quantile(resid, QUANTILE_LEVELS) if resid.size >= 15 else np.array([-1.2816, -0.6745, 0.0, 0.6745, 1.2816])
     else:
-        model.coef_ = np.zeros(0, dtype=np.float64)
-    return FittedRidge(prep, model, list(features))
+        model.coef_ = np.zeros(Xs.shape[1], dtype=np.float64)
+        q_off = np.array([-1.2816, -0.6745, 0.0, 0.6745, 1.2816], dtype=np.float64)
+    return FittedRidge(prep, model, list(features), residual_q_offsets_z=np.sort(q_off))
 
 
 # ---------------------------------------------------------------------------
@@ -427,7 +729,6 @@ def fit_ridge(
 
 
 def regime_classes(y: np.ndarray, sigma_h: np.ndarray, k: float) -> np.ndarray:
-    """0 = BEARISH (r < -k sigma), 1 = NEUTRAL, 2 = BULLISH (r > k sigma)."""
     thr = k * sigma_h
     return np.where(y > thr, 2, np.where(y < -thr, 0, 1)).astype(int)
 
@@ -455,7 +756,7 @@ class FittedRegime:
 def fit_regime_classifier(
     X: np.ndarray, classes: np.ndarray, params: LongTermModelParams
 ) -> FittedRegime:
-    counts = np.bincount(classes, minlength=3).astype(np.float64) + 1.0  # Laplace prior
+    counts = np.bincount(classes, minlength=3).astype(np.float64) + 1.0
     prior = counts / counts.sum()
     prep = fit_causal_preprocessor(X, params.x_clip)
     Xs = prep.transform(X)
@@ -473,7 +774,6 @@ def _norm_cdf(x: np.ndarray) -> np.ndarray:
 
 
 def gaussian_regime_proba(z_pred: np.ndarray, z_scale: float, k: float) -> np.ndarray:
-    """Class probabilities implied by a Gaussian predictive law around the ensemble median."""
     z = np.atleast_1d(np.asarray(z_pred, dtype=np.float64))
     scale = max(float(z_scale), 1e-6)
     p_bear = _norm_cdf((-k - z) / scale)
@@ -490,13 +790,29 @@ def blend_regime_proba(p_logit: np.ndarray, p_gauss: np.ndarray, logit_weight: f
     return out / out.sum(axis=1, keepdims=True)
 
 
+def _quantiles_to_3class_proba(q_mat: np.ndarray, sigma_h: np.ndarray, k: float) -> np.ndarray:
+    """Derive coherent [P(bear), P(neutral), P(bull)] probabilities from 5-quantile predictive cone."""
+    qm = np.atleast_2d(np.asarray(q_mat, dtype=np.float64))
+    thr = k * np.maximum(np.atleast_1d(np.asarray(sigma_h, dtype=np.float64)), 1e-4)
+    # Approximate normal location/scale from quantile median & symmetric IQR/PI80 spread
+    loc = qm[:, 2]
+    spread_80 = np.maximum((qm[:, 4] - qm[:, 0]) / 2.5631, 1e-4)
+    spread_50 = np.maximum((qm[:, 3] - qm[:, 1]) / 1.3490, 1e-4)
+    scale = 0.6 * spread_80 + 0.4 * spread_50
+    p_bear = _norm_cdf((-thr - loc) / scale)
+    p_bull = 1.0 - _norm_cdf((thr - loc) / scale)
+    p_neut = np.clip(1.0 - p_bear - p_bull, 0.0, 1.0)
+    out = np.column_stack([p_bear, p_neut, p_bull])
+    out = np.clip(out, 1e-4, 1.0)
+    return out / out.sum(axis=1, keepdims=True)
+
+
 def institutional_rating_from_forecast(
     pred_log_ret: float,
     sigma_h: float,
     p_bear: float,
     p_bull: float,
 ) -> tuple[InstitutionalRatingType, StanceType, float, str]:
-    """Compute 5-tier institutional rating, 3-class stance, and conviction."""
     z_edge = float(pred_log_ret) / max(float(sigma_h), 1e-4)
     p_net = float(p_bull - p_bear)
     score = 0.65 * z_edge + 0.35 * p_net
@@ -529,291 +845,441 @@ def stance_from_proba(p_bear: float, p_neut: float, p_bull: float, edge: float) 
 
 
 # ---------------------------------------------------------------------------
-# Committee Sub-Models (CatBoost, XGBoost, PyTorch MLP-PLR)
+# Committee Sub-Models: TabM-Quantile (ICLR 2025), CatBoost-MQ, LGBM-Quantile
 # ---------------------------------------------------------------------------
 
 
-def _scatter_3class_proba(raw_proba: np.ndarray, fitted_classes: np.ndarray, prior: np.ndarray) -> np.ndarray:
-    n = raw_proba.shape[0]
-    out = np.full((n, 3), 1e-4, dtype=np.float64)
-    for col_idx, orig_cls in enumerate(fitted_classes):
-        c = int(orig_cls)
-        if 0 <= c < 3:
-            out[:, c] = np.clip(raw_proba[:, col_idx], 1e-4, 1.0)
-    out = 0.90 * out + 0.10 * prior[None, :]
-    return out / out.sum(axis=1, keepdims=True)
-
-
 @dataclass
-class FittedClassifierWrapper:
-    clf: Any
-    classes_map: Optional[np.ndarray]
-    prior: np.ndarray
+class FittedMultiQuantileModel:
+    """Wrapper guaranteeing non-crossing 5-quantile predictions in log-return space."""
 
-    def predict_proba(self, Xs: np.ndarray) -> np.ndarray:
-        if self.clf is None or Xs.shape[1] == 0:
-            return np.repeat(self.prior[None, :], Xs.shape[0], axis=0)
-        raw = np.asarray(self.clf.predict_proba(Xs), dtype=np.float64)
-        cls = self.classes_map if self.classes_map is not None else getattr(self.clf, "classes_", np.arange(raw.shape[1]))
-        return _scatter_3class_proba(raw, np.asarray(cls), self.prior)
+    models: list[Any]
+    fallback_q: np.ndarray
+    is_multi_output: bool = False
 
-
-def _horizon_tree_hyperparams(horizon_weeks: int, base_iterations: int) -> tuple[int, float, int]:
-    """Return (depth, l2_reg, n_estimators) tuned per horizon while respecting lower test caps."""
-    if horizon_weeks <= 4:
-        return 3, 20.0, int(base_iterations)
-    if horizon_weeks <= 12:
-        iters = max(int(base_iterations), 140) if int(base_iterations) >= 120 else int(base_iterations)
-        return 3, 15.0, iters
-    return 2, 30.0, int(base_iterations)
+    def predict_quantiles_ret(self, Xs: np.ndarray, fallback_scale: np.ndarray) -> np.ndarray:
+        n = Xs.shape[0]
+        if not self.models or Xs.shape[1] == 0:
+            return np.sort(np.outer(fallback_scale, self.fallback_q), axis=1)
+        if self.is_multi_output:
+            raw = np.asarray(self.models[0].predict(Xs), dtype=np.float64)
+            return np.sort(raw, axis=1)
+        cols = [np.asarray(m.predict(Xs), dtype=np.float64) for m in self.models]
+        return np.sort(np.column_stack(cols), axis=1)
 
 
-def _fit_catboost_pair(
+def _fit_catboost_multiquantile(
     Xs: np.ndarray,
-    z_tr: np.ndarray,
-    cls_tr: np.ndarray,
+    y_ret: np.ndarray,
     params: LongTermModelParams,
     horizon_weeks: int = 4,
-) -> tuple[Any, FittedClassifierWrapper]:
-    counts = np.bincount(cls_tr, minlength=3).astype(np.float64) + 1.0
-    prior = counts / counts.sum()
-    if Xs.shape[1] == 0:
-        return None, FittedClassifierWrapper(None, None, prior)
+    sample_weight: Optional[np.ndarray] = None,
+) -> FittedMultiQuantileModel:
+    fallback_q = np.quantile(y_ret, QUANTILE_LEVELS) if len(y_ret) >= 10 else np.zeros(5)
+    if Xs.shape[1] == 0 or Xs.shape[0] < 20:
+        return FittedMultiQuantileModel([], fallback_q, is_multi_output=False)
 
-    depth, l2_leaf, iters = _horizon_tree_hyperparams(horizon_weeks, params.tree_iterations)
-    uniq = np.unique(cls_tr)
+    iters = min(max(60, int(params.tree_iterations)), 120)
+    cb_l2 = 14.0 if horizon_weeks <= 12 else 16.0
+    depth = 4 if Xs.shape[0] >= 120 else 3
     try:
-        from catboost import CatBoostClassifier, CatBoostRegressor
+        from catboost import CatBoostRegressor
 
-        reg = CatBoostRegressor(
+        cb = CatBoostRegressor(
+            loss_function="MultiQuantile:alpha=0.1,0.25,0.5,0.75,0.9",
             iterations=iters,
             depth=depth,
-            learning_rate=0.03,
-            l2_leaf_reg=l2_leaf,
-            loss_function="Huber:delta=1.0",
-            subsample=0.75,
+            learning_rate=0.04,
+            l2_leaf_reg=cb_l2,
             random_seed=42,
-            thread_count=2,
+            thread_count=-1,
             allow_writing_files=False,
             verbose=0,
         )
-        reg.fit(Xs, z_tr)
-        if uniq.size >= 2:
-            clf = CatBoostClassifier(
-                iterations=max(80, iters - 10),
-                depth=depth,
-                learning_rate=0.03,
-                l2_leaf_reg=l2_leaf,
-                random_seed=42,
-                thread_count=2,
-                allow_writing_files=False,
-                verbose=0,
-            )
-            clf.fit(Xs, cls_tr)
-            clf_wrap = FittedClassifierWrapper(clf, np.asarray(clf.classes_), prior)
-        else:
-            clf_wrap = FittedClassifierWrapper(None, None, prior)
-        return reg, clf_wrap
+        cb.fit(Xs, y_ret, sample_weight=sample_weight)
+        return FittedMultiQuantileModel([cb], fallback_q, is_multi_output=True)
     except Exception as exc:
-        logger.debug("CatBoost unavailable, falling back to HistGradientBoosting: %s", exc)
-        from sklearn.ensemble import HistGradientBoostingClassifier, HistGradientBoostingRegressor
-
-        reg = HistGradientBoostingRegressor(
-            max_iter=min(100, iters),
-            max_depth=depth,
-            l2_regularization=l2_leaf,
-            learning_rate=0.03,
-            random_state=42,
-        )
-        reg.fit(Xs, z_tr)
-        if uniq.size >= 2:
-            clf = HistGradientBoostingClassifier(
+        logger.debug("CatBoost MultiQuantile unavailable, falling back to HistGBR quantile: %s", exc)
+        models = []
+        for q in QUANTILE_LEVELS:
+            hgb = HistGradientBoostingRegressor(
+                loss="quantile",
+                quantile=q,
                 max_iter=min(100, iters),
                 max_depth=depth,
-                l2_regularization=l2_leaf,
-                learning_rate=0.03,
+                l2_regularization=cb_l2,
+                learning_rate=0.04,
                 random_state=42,
             )
-            clf.fit(Xs, cls_tr)
-            clf_wrap = FittedClassifierWrapper(clf, np.asarray(clf.classes_), prior)
-        else:
-            clf_wrap = FittedClassifierWrapper(None, None, prior)
-        return reg, clf_wrap
+            hgb.fit(Xs, y_ret, sample_weight=sample_weight)
+            models.append(hgb)
+        return FittedMultiQuantileModel(models, fallback_q, is_multi_output=False)
 
 
-def _fit_xgboost_pair(
+def _fit_lgbm_quantile(
     Xs: np.ndarray,
-    z_tr: np.ndarray,
-    cls_tr: np.ndarray,
+    y_ret: np.ndarray,
     params: LongTermModelParams,
     horizon_weeks: int = 4,
-) -> tuple[Any, FittedClassifierWrapper]:
-    import xgboost as xgb
+    sample_weight: Optional[np.ndarray] = None,
+) -> FittedMultiQuantileModel:
+    fallback_q = np.quantile(y_ret, QUANTILE_LEVELS) if len(y_ret) >= 10 else np.zeros(5)
+    if Xs.shape[1] == 0 or Xs.shape[0] < 20:
+        return FittedMultiQuantileModel([], fallback_q, is_multi_output=False)
 
-    counts = np.bincount(cls_tr, minlength=3).astype(np.float64) + 1.0
-    prior = counts / counts.sum()
-    if Xs.shape[1] == 0:
-        return None, FittedClassifierWrapper(None, None, prior)
+    iters = min(max(60, int(params.tree_iterations)), 150)
+    min_leaf = max(12, min(28, Xs.shape[0] // 12))
+    try:
+        import lightgbm as lgb
 
-    depth, l2_lam, iters = _horizon_tree_hyperparams(horizon_weeks, params.tree_iterations)
-    reg = xgb.XGBRegressor(
-        n_estimators=iters,
-        max_depth=depth,
-        learning_rate=0.03,
-        reg_lambda=l2_lam,
-        reg_alpha=0.5,
-        subsample=0.75,
-        colsample_bytree=0.75,
-        random_state=42,
-        n_jobs=2,
-        verbosity=0,
-    )
-    reg.fit(Xs, z_tr)
+        models = []
+        for q in QUANTILE_LEVELS:
+            gm = lgb.LGBMRegressor(
+                objective="quantile",
+                alpha=q,
+                n_estimators=iters,
+                max_depth=3,
+                num_leaves=7,
+                min_child_samples=min_leaf,
+                learning_rate=0.04,
+                subsample=0.75,
+                subsample_freq=1,
+                colsample_bytree=0.70,
+                reg_lambda=12.0,
+                n_jobs=2,
+                random_state=42,
+                verbose=-1,
+            )
+            gm.fit(Xs, y_ret, sample_weight=sample_weight)
+            models.append(gm)
+        return FittedMultiQuantileModel(models, fallback_q, is_multi_output=False)
+    except Exception as exc:
+        logger.debug("LightGBM unavailable, falling back to HistGBR quantile: %s", exc)
+        models = []
+        for q in QUANTILE_LEVELS:
+            hgb = HistGradientBoostingRegressor(
+                loss="quantile",
+                quantile=q,
+                max_iter=min(55, iters),
+                max_depth=3,
+                min_samples_leaf=min_leaf,
+                l2_regularization=12.0,
+                learning_rate=0.05,
+                random_state=137 if horizon_weeks > 4 else 42,
+            )
+            hgb.fit(Xs, y_ret, sample_weight=sample_weight)
+            models.append(hgb)
+        return FittedMultiQuantileModel(models, fallback_q, is_multi_output=False)
 
-    uniq = np.unique(cls_tr)
-    if uniq.size >= 2:
-        y_mapped = np.searchsorted(uniq, cls_tr)
-        clf = xgb.XGBClassifier(
-            n_estimators=max(80, iters - 10),
-            max_depth=depth,
-            learning_rate=0.03,
-            reg_lambda=l2_lam,
-            reg_alpha=0.5,
-            subsample=0.75,
-            colsample_bytree=0.75,
-            random_state=42,
-            n_jobs=2,
-            verbosity=0,
-        )
-        clf.fit(Xs, y_mapped)
-        clf_wrap = FittedClassifierWrapper(clf, uniq, prior)
-    else:
-        clf_wrap = FittedClassifierWrapper(None, None, prior)
-    return reg, clf_wrap
 
-
-class _PLRBlock:
-    """Lazy-imported torch wrapper kept inside module cleanly."""
+class _TabMBlock:
+    """Lazy-imported PyTorch TabM-Quantile (ICLR 2025 BatchEnsemble + PLR)."""
 
     @staticmethod
-    def build_model(d_in: int, hidden: int = 40, dropout: float = 0.40):
+    def build_model(n_features: int, k: int = 8, d_hidden: int = 32, dropout: float = 0.35):
         import torch
         import torch.nn as nn
+        import torch.nn.functional as F
 
         class _PLRLayer(nn.Module):
-            def __init__(self, features_in: int, n_bins: int = 8, d_emb: int = 4, sigma: float = 0.25):
+            def __init__(self, f_in: int, n_bins: int = 6, d_emb: int = 4, sigma: float = 0.25):
                 super().__init__()
-                self.freqs = nn.Parameter(torch.randn(features_in, n_bins) * sigma)
-                self.proj = nn.Linear(features_in * n_bins * 2, features_in * d_emb)
+                self.freqs = nn.Parameter(torch.randn(f_in, n_bins) * sigma)
+                self.proj = nn.Linear(f_in * n_bins * 2, f_in * d_emb)
+                self.out_dim = f_in * d_emb
 
             def forward(self, x: torch.Tensor) -> torch.Tensor:
                 v = 2.0 * math.pi * x.unsqueeze(-1) * self.freqs.unsqueeze(0)
                 pe = torch.cat([torch.sin(v), torch.cos(v)], dim=-1).flatten(1)
-                return torch.relu(self.proj(pe))
+                return F.silu(self.proj(pe))
 
-        class _TabularMLPPLR(nn.Module):
-            def __init__(self, features_in: int):
+        class _BatchEnsembleLinear(nn.Module):
+            def __init__(self, in_dim: int, out_dim: int, ensemble_k: int):
                 super().__init__()
-                self.plr = _PLRLayer(features_in, n_bins=8, d_emb=4)
-                self.net = nn.Sequential(
-                    nn.Linear(features_in * 4, hidden),
-                    nn.LayerNorm(hidden),
-                    nn.SiLU(),
-                    nn.Dropout(dropout),
-                    nn.Linear(hidden, hidden // 2),
-                    nn.SiLU(),
-                    nn.Dropout(dropout),
-                )
-                self.head_reg = nn.Linear(hidden // 2, 1)
-                self.head_cls = nn.Linear(hidden // 2, 3)
+                self.k = ensemble_k
+                self.weight = nn.Parameter(torch.empty(out_dim, in_dim))
+                nn.init.kaiming_uniform_(self.weight, a=math.sqrt(5))
+                r_sign = torch.randint(0, 2, (ensemble_k, in_dim)).float() * 2.0 - 1.0
+                self.r = nn.Parameter(r_sign * (1.0 + 0.05 * torch.randn(ensemble_k, in_dim)))
+                self.s = nn.Parameter(torch.ones(ensemble_k, out_dim) + 0.05 * torch.randn(ensemble_k, out_dim))
+                self.bias = nn.Parameter(torch.zeros(ensemble_k, out_dim))
 
-            def forward(self, x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
-                h = self.net(self.plr(x))
-                return self.head_reg(h).squeeze(-1), self.head_cls(h)
+            def forward(self, x: torch.Tensor) -> torch.Tensor:
+                xr = x * self.r.unsqueeze(0)
+                out = torch.matmul(xr, self.weight.t())
+                return out * self.s.unsqueeze(0) + self.bias.unsqueeze(0)
 
-        return _TabularMLPPLR(d_in)
+        class _TabMQuantileNet(nn.Module):
+            def __init__(self, f_in: int):
+                super().__init__()
+                self.k = k
+                self.plr = _PLRLayer(f_in, n_bins=6, d_emb=4)
+                self.proj = _BatchEnsembleLinear(self.plr.out_dim, d_hidden, k)
+                self.norm1 = nn.LayerNorm(d_hidden)
+                self.be1 = _BatchEnsembleLinear(d_hidden, d_hidden, k)
+                self.norm2 = nn.LayerNorm(d_hidden)
+                self.drop = nn.Dropout(dropout)
+                self.head = _BatchEnsembleLinear(d_hidden, len(QUANTILE_LEVELS), k)
+
+            def forward(self, x: torch.Tensor) -> torch.Tensor:
+                emb = self.plr(x)
+                h = emb.unsqueeze(1).expand(-1, self.k, -1)
+                h = self.drop(F.silu(self.norm1(self.proj(h))))
+                h = h + self.drop(F.silu(self.norm2(self.be1(h))))
+                return self.head(h)  # (B, K, Q)
+
+        return _TabMQuantileNet(n_features)
 
 
 @dataclass
-class FittedMLPPLR:
+class FittedTabMQuantile:
     models: list[Any]
-    prior: np.ndarray
+    y_mean: float
+    y_std: float
+    fallback_quantiles: list[Any] = field(default_factory=list)
 
-    def predict(self, Xs: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    def predict_quantiles_ret(self, Xs: np.ndarray, sigma_h: np.ndarray) -> np.ndarray:
         n = Xs.shape[0]
-        if not self.models or Xs.shape[1] == 0:
-            return np.zeros(n, dtype=np.float64), np.repeat(self.prior[None, :], n, axis=0)
+        if Xs.shape[1] == 0:
+            z_q = np.array([-1.2816, -0.6745, 0.0, 0.6745, 1.2816], dtype=np.float64)
+            return np.sort(self.y_mean + np.outer(np.asarray(sigma_h, dtype=np.float64), z_q), axis=1)
+        if not self.models and self.fallback_quantiles:
+            cols = [np.asarray(m.predict(Xs), dtype=np.float64) for m in self.fallback_quantiles]
+            return np.sort(np.column_stack(cols), axis=1)
+        if not self.models:
+            z_q = np.array([-1.2816, -0.6745, 0.0, 0.6745, 1.2816], dtype=np.float64)
+            return np.sort(self.y_mean + np.outer(np.asarray(sigma_h, dtype=np.float64), z_q), axis=1)
+
         import torch
 
         X_t = torch.tensor(Xs, dtype=torch.float32)
-        z_list = []
-        p_list = []
+        q_preds = []
         with torch.no_grad():
-            for m in self.models:
-                m.eval()
-                pr, pc = m(X_t)
-                z_list.append(pr.numpy().astype(np.float64))
-                p_list.append(torch.softmax(pc, dim=-1).numpy().astype(np.float64))
-        proba = np.mean(p_list, axis=0)
-        proba = np.clip(proba, 1e-4, 1.0)
-        proba /= proba.sum(axis=1, keepdims=True)
-        return np.mean(z_list, axis=0), proba
+            for net in self.models:
+                net.eval()
+                out = net(X_t)  # (B, K, 5)
+                q_ret = (out.mean(dim=1).cpu().numpy().astype(np.float64) * self.y_std) + self.y_mean
+                q_preds.append(np.sort(q_ret, axis=1))
+        return np.sort(np.mean(np.stack(q_preds, axis=0), axis=0), axis=1)
 
 
-def _fit_mlp_plr(
-    Xs: np.ndarray, z_tr: np.ndarray, cls_tr: np.ndarray, params: LongTermModelParams
-) -> FittedMLPPLR:
-    counts = np.bincount(cls_tr, minlength=3).astype(np.float64) + 1.0
-    prior = counts / counts.sum()
-    if Xs.shape[1] == 0 or Xs.shape[0] < 20:
-        return FittedMLPPLR([], prior)
+def _fit_tabm_quantile(
+    Xs: np.ndarray,
+    y_ret: np.ndarray,
+    params: LongTermModelParams,
+    sample_weight: Optional[np.ndarray] = None,
+) -> FittedTabMQuantile:
+    y_arr = np.asarray(y_ret, dtype=np.float64)
+    n_tr = Xs.shape[0]
+    if sample_weight is not None and len(sample_weight) == len(y_arr):
+        w_arr = np.maximum(np.asarray(sample_weight, dtype=np.float64), 1e-6)
+        w_arr = w_arr / max(float(np.mean(w_arr)), 1e-8)
+    else:
+        w_arr = np.ones(len(y_arr), dtype=np.float64)
+    y_mean = float(np.average(y_arr, weights=w_arr)) if len(y_arr) else 0.0
+    y_std = max(float(np.sqrt(np.average((y_arr - y_mean) ** 2, weights=w_arr))), 1e-4) if len(y_arr) else 1e-4
+    if Xs.shape[1] == 0 or n_tr < 20:
+        return FittedTabMQuantile([], y_mean, y_std)
 
-    import torch
-    import torch.nn as nn
-
-    Xt = torch.tensor(Xs, dtype=torch.float32)
-    zt = torch.tensor(z_tr, dtype=torch.float32)
-    ct = torch.tensor(cls_tr, dtype=torch.long)
-    huber = nn.HuberLoss(delta=1.0)
-    ce = nn.CrossEntropyLoss()
-    bs = min(256, len(Xs))
-    models: list[Any] = []
-    prev_threads = torch.get_num_threads()
     try:
-        # Single-thread CPU execution avoids OpenMP synchronization overhead on small tabular batches.
-        if prev_threads != 1:
-            torch.set_num_threads(1)
-        for seed in params.mlp_seeds:
-            torch.manual_seed(int(seed))
-            m = _PLRBlock.build_model(Xs.shape[1], hidden=params.mlp_hidden, dropout=params.mlp_dropout)
-            opt = torch.optim.AdamW(m.parameters(), lr=params.mlp_lr, weight_decay=params.mlp_weight_decay)
-            m.train()
-            rng = np.random.default_rng(int(seed))
-            for _epoch in range(params.mlp_epochs):
-                perm = rng.permutation(len(Xs))
-                for i in range(0, len(Xs), bs):
-                    idx = perm[i : i + bs]
+        import torch
+
+        y_z = ((y_arr - y_mean) / y_std).astype(np.float32)
+        Xt = torch.tensor(Xs, dtype=torch.float32)
+        yt = torch.tensor(y_z, dtype=torch.float32)
+        wt = torch.tensor(w_arr, dtype=torch.float32)
+        q_t = torch.tensor(QUANTILE_LEVELS, dtype=torch.float32)
+
+        eff_epochs = max(8, min(int(params.mlp_epochs), 40))
+        eff_lr = float(params.mlp_lr) if n_tr <= 1024 else float(params.mlp_lr) * 0.6
+        w_ccc = float(max(0.0, getattr(params, "ccc_loss_weight", 0.25)))
+        w_madl = float(max(0.0, getattr(params, "madl_loss_weight", 0.08)))
+        w_pb = max(0.25, 1.0 - w_ccc - w_madl)
+
+        models: list[Any] = []
+        prev_threads = torch.get_num_threads()
+        target_threads = min(2, max(1, prev_threads))
+        try:
+            if prev_threads != target_threads:
+                torch.set_num_threads(target_threads)
+            for seed in params.mlp_seeds:
+                torch.manual_seed(int(seed))
+                np.random.seed(int(seed))
+                net = _TabMBlock.build_model(
+                    Xs.shape[1],
+                    k=max(4, int(params.tabm_ensemble_k)),
+                    d_hidden=max(16, int(params.mlp_hidden)),
+                    dropout=float(params.mlp_dropout),
+                )
+                opt = torch.optim.AdamW(
+                    net.parameters(), lr=eff_lr, weight_decay=float(params.mlp_weight_decay)
+                )
+                sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=max(8, eff_epochs))
+                net.train()
+                for _ in range(eff_epochs):
                     opt.zero_grad()
-                    pr, pc = m(Xt[idx])
-                    loss = huber(pr, zt[idx]) + 0.4 * ce(pc, ct[idx])
+                    out = net(Xt)  # (B, K, Q)
+                    err = yt.unsqueeze(1).unsqueeze(-1) - out
+                    pb = torch.maximum(q_t * err, (q_t - 1.0) * err)
+                    pb_loss = (pb.mean(dim=(1, 2)) * wt).mean()
+                    if n_tr >= 8 and (w_ccc > 0.0 or w_madl > 0.0):
+                        med_p = out[:, :, 2].mean(dim=1)
+                        wn = wt / torch.sum(wt).clamp(min=1e-8)
+                        mx = torch.sum(wn * med_p)
+                        my = torch.sum(wn * yt)
+                        dx = med_p - mx
+                        dy = yt - my
+                        vx = torch.sum(wn * dx * dx) + 1e-6
+                        vy = torch.sum(wn * dy * dy) + 1e-6
+                        cov = torch.sum(wn * dx * dy)
+                        ccc_t = (2.0 * cov) / (vx + vy + (mx - my) ** 2 + 1e-6)
+                        madl_t = -(torch.tanh(med_p) * yt * wt).mean()
+                        loss = w_pb * pb_loss + w_ccc * (1.0 - ccc_t) + w_madl * madl_t
+                    else:
+                        loss = pb_loss
                     loss.backward()
-                    torch.nn.utils.clip_grad_norm_(m.parameters(), 1.0)
+                    torch.nn.utils.clip_grad_norm_(net.parameters(), 1.0)
                     opt.step()
-            m.eval()
-            models.append(m)
-    finally:
-        if prev_threads != 1:
-            torch.set_num_threads(prev_threads)
-    return FittedMLPPLR(models, prior)
+                    sched.step()
+                net.eval()
+                models.append(net)
+        finally:
+            if torch.get_num_threads() != prev_threads:
+                torch.set_num_threads(prev_threads)
+        return FittedTabMQuantile(models, y_mean, y_std)
+    except Exception as exc:
+        logger.debug("PyTorch TabM unavailable, falling back to QuantileRegressor: %s", exc)
+        fb = []
+        for q in QUANTILE_LEVELS:
+            qr = QuantileRegressor(quantile=q, alpha=0.05)
+            qr.fit(Xs, y_arr, sample_weight=w_arr)
+            fb.append(qr)
+        return FittedTabMQuantile([], y_mean, y_std, fallback_quantiles=fb)
+
+
+@dataclass
+class FittedSignMagnitudeModel:
+    """Decoupled directional classifier + conditional volatility-macro magnitude head."""
+
+    clf: Optional[Any]
+    mag_reg: Optional[Ridge]
+    prior_p_up: float
+    n_mag_extra_cols: int
+
+    def predict_quantiles_ret(self, Xs: np.ndarray, sigma_h: np.ndarray) -> np.ndarray:
+        sig = np.maximum(np.atleast_1d(np.asarray(sigma_h, dtype=np.float64)), 1e-4)
+        n = sig.shape[0]
+        X2 = np.atleast_2d(np.asarray(Xs, dtype=np.float64))
+        if self.clf is not None and X2.shape[1] > 0:
+            try:
+                p_up = np.asarray(self.clf.predict_proba(X2)[:, 1], dtype=np.float64)
+            except Exception:
+                p_up = np.full(n, self.prior_p_up, dtype=np.float64)
+        else:
+            p_up = np.full(n, self.prior_p_up, dtype=np.float64)
+
+        if self.mag_reg is not None and self.n_mag_extra_cols > 0 and X2.shape[1] >= self.n_mag_extra_cols:
+            Xv = np.column_stack([sig, X2[:, : self.n_mag_extra_cols]])
+            raw_m = np.asarray(self.mag_reg.predict(Xv), dtype=np.float64)
+            m_hat = np.clip(raw_m, 0.35 * sig, 1.75 * sig)
+        elif self.mag_reg is not None:
+            raw_m = np.asarray(self.mag_reg.predict(sig[:, None]), dtype=np.float64)
+            m_hat = np.clip(raw_m, 0.35 * sig, 1.75 * sig)
+        else:
+            m_hat = 0.80 * sig
+
+        edge = 1.10 * np.tanh((p_up - 0.50) / 0.16)
+        p = edge * m_hat
+        z_q = np.array([-1.2816, -0.6745, 0.0, 0.6745, 1.2816], dtype=np.float64)
+        return np.sort(p[:, None] + np.outer(sig, z_q), axis=1)
+
+
+def _fit_sign_magnitude_model(
+    Xs_mrmr: np.ndarray,
+    y_ret: np.ndarray,
+    sigma_h: np.ndarray,
+    sample_weight: Optional[np.ndarray],
+    params: LongTermModelParams,
+    horizon_weeks: int = 12,
+) -> FittedSignMagnitudeModel:
+    y_arr = np.asarray(y_ret, dtype=np.float64)
+    sig = np.maximum(np.asarray(sigma_h, dtype=np.float64), 1e-4)
+    y_bin = (y_arr > 0.0).astype(np.int64)
+    prior_p_up = float(np.mean(y_bin)) if y_bin.size else 0.5
+    if Xs_mrmr.shape[1] == 0 or Xs_mrmr.shape[0] < 25 or len(np.unique(y_bin)) < 2:
+        return FittedSignMagnitudeModel(None, None, prior_p_up, 0)
+
+    n_tr = Xs_mrmr.shape[0]
+    w_arr = (
+        np.maximum(np.asarray(sample_weight, dtype=np.float64), 1e-6)
+        if sample_weight is not None and len(sample_weight) == n_tr
+        else np.ones(n_tr, dtype=np.float64)
+    )
+    iters = min(max(60, int(params.tree_iterations)), 150)
+    min_leaf = max(12, min(28, n_tr // 12))
+
+    clf: Optional[Any] = None
+    try:
+        if horizon_weeks > 12:
+            try:
+                from catboost import CatBoostClassifier
+
+                cb = CatBoostClassifier(
+                    iterations=iters,
+                    depth=4 if n_tr >= 120 else 3,
+                    learning_rate=0.035,
+                    l2_leaf_reg=14.0,
+                    auto_class_weights="Balanced",
+                    random_seed=42,
+                    thread_count=-1,
+                    allow_writing_files=False,
+                    verbose=0,
+                )
+                cb.fit(Xs_mrmr, y_bin, sample_weight=w_arr)
+                clf = cb
+            except Exception:
+                clf = None
+        if clf is None:
+            import lightgbm as lgb
+
+            gm = lgb.LGBMClassifier(
+                n_estimators=iters,
+                max_depth=3,
+                num_leaves=7,
+                min_child_samples=min_leaf,
+                learning_rate=0.035,
+                subsample=0.75,
+                subsample_freq=1,
+                colsample_bytree=0.70,
+                reg_lambda=12.0,
+                class_weight="balanced",
+                n_jobs=2,
+                random_state=42,
+                verbose=-1,
+            )
+            gm.fit(Xs_mrmr, y_bin, sample_weight=w_arr)
+            clf = gm
+    except Exception:
+        try:
+            lr = LogisticRegression(C=0.08, class_weight="balanced", max_iter=500)
+            lr.fit(Xs_mrmr, y_bin, sample_weight=w_arr)
+            clf = lr
+        except Exception:
+            clf = None
+
+    n_extra = min(4, Xs_mrmr.shape[1])
+    Xv = np.column_stack([sig, Xs_mrmr[:, :n_extra]]) if n_extra > 0 else sig[:, None]
+    mag_reg = Ridge(alpha=25.0)
+    mag_reg.fit(Xv, np.abs(y_arr), sample_weight=w_arr)
+    return FittedSignMagnitudeModel(clf, mag_reg, prior_p_up, n_extra)
 
 
 # ---------------------------------------------------------------------------
-# Conformal intervals
+# Conformal intervals & Gated Split-CQR
 # ---------------------------------------------------------------------------
 
 
 def conformal_quantile(scores: np.ndarray, coverage: float) -> float:
-    """Finite-sample split-conformal quantile ``ceil((n+1) * coverage) / n``."""
     s = np.asarray(scores, dtype=np.float64)
     s = s[np.isfinite(s)]
     n = s.size
@@ -824,7 +1290,6 @@ def conformal_quantile(scores: np.ndarray, coverage: float) -> float:
 
 
 def conformal_halfwidths(abs_norm_residuals: np.ndarray, fallback_scale: float = 1.0) -> tuple[float, float]:
-    """Return ``(hw50, hw80)`` half-widths in sigma_H units, strictly ordered."""
     res = np.asarray(abs_norm_residuals, dtype=np.float64)
     res = res[np.isfinite(res)]
     if res.size >= 20:
@@ -839,15 +1304,52 @@ def conformal_halfwidths(abs_norm_residuals: np.ndarray, fallback_scale: float =
 
 
 def build_return_quantiles(median: np.ndarray, sigma_h: np.ndarray, hw50: float, hw80: float) -> np.ndarray:
-    """Non-crossing log-return quantiles ``[q10, q25, q50, q75, q90]`` (shape ``(n, 5)``)."""
     m = np.atleast_1d(np.asarray(median, dtype=np.float64))
     s = np.atleast_1d(np.asarray(sigma_h, dtype=np.float64))
     return np.column_stack([m - hw80 * s, m - hw50 * s, m, m + hw50 * s, m + hw80 * s])
 
 
-# ---------------------------------------------------------------------------
-# Ensemble fit on a training slice (shared by backtest & live)
-# ---------------------------------------------------------------------------
+def apply_gated_split_cqr(
+    q_mat: np.ndarray,
+    sigma_h: np.ndarray,
+    past_y: Optional[np.ndarray],
+    past_q: Optional[np.ndarray],
+    past_sigma_h: Optional[np.ndarray],
+    *,
+    min_calib: int = 20,
+    low_cov_gate: float = 0.75,
+    high_cov_gate: float = 0.86,
+) -> tuple[np.ndarray, bool, float]:
+    """Apply signed Split-CQR only when sliding OOS PI80 coverage drifts outside [0.75, 0.86]."""
+    q_out = np.sort(np.asarray(q_mat, dtype=np.float64), axis=1)
+    if past_y is None or past_q is None or past_sigma_h is None or len(past_y) < min_calib:
+        return q_out, False, 0.0
+
+    y_p = np.asarray(past_y, dtype=np.float64)
+    q_p = np.asarray(past_q, dtype=np.float64)
+    s_p = np.maximum(np.asarray(past_sigma_h, dtype=np.float64), 1e-4)
+    mask = np.isfinite(y_p) & np.all(np.isfinite(q_p), axis=1) & (s_p > 0.0)
+    if int(mask.sum()) < min_calib:
+        return q_out, False, 0.0
+
+    y_p = y_p[mask][-156:]
+    q_p = q_p[mask][-156:]
+    s_p = s_p[mask][-156:]
+
+    cov_80 = float(np.mean((y_p >= q_p[:, 0]) & (y_p <= q_p[:, 4])))
+    if low_cov_gate <= cov_80 <= high_cov_gate:
+        return q_out, False, 0.0
+
+    scores = np.maximum(q_p[:, 0] - y_p, y_p - q_p[:, 4]) / s_p
+    adj_z = max(-0.35, conformal_quantile(scores, 0.80))
+    sig = np.maximum(np.atleast_1d(np.asarray(sigma_h, dtype=np.float64)), 1e-4)
+    adj = adj_z * sig
+    q_cal = q_out.copy()
+    q_cal[:, 0] -= adj
+    q_cal[:, 4] += adj
+    q_cal[:, 1] -= 0.5 * adj
+    q_cal[:, 3] += 0.5 * adj
+    return np.sort(q_cal, axis=1), True, float(adj_z)
 
 
 def compute_causal_shrinkage_alpha(
@@ -856,27 +1358,44 @@ def compute_causal_shrinkage_alpha(
     horizon_weeks: int,
     *,
     prior_blocks: float = 6.0,
-    min_alpha: float = 0.50,
-    default_alpha: float = 0.75,
+    min_alpha: float = 0.65,
+    default_alpha: float = 0.90,
+    max_alpha: float = 1.15,
+    target_magnitude_ratio: float = 0.50,
 ) -> float:
-    """Empirical-Bayes return shrinkage calibrated to effective independent blocks ``n / H``.
-
-    Unlike naive ``25 * n * var(y)`` denominators (which cancel ``n`` and lock at
-    ``min_alpha`` even for an oracle), shrinking ``sum(r^2)`` against
-    ``prior_blocks * H * var(r)`` adds prior pseudo-observations in proportion to
-    independent non-overlapping horizon blocks.
-    """
+    """50/50 MSE-shrinkage + dispersion-matched scaling preventing amplitude collapse."""
     y_arr = np.asarray(y, dtype=np.float64)
     r_arr = np.asarray(pred_raw, dtype=np.float64)
     mask = np.isfinite(y_arr) & np.isfinite(r_arr)
     if int(mask.sum()) < 26:
-        return float(np.clip(default_alpha, min_alpha, 1.0))
+        return float(np.clip(default_alpha, min_alpha, max_alpha))
     y_f = y_arr[mask]
     r_f = r_arr[mask]
     var_r = max(float(np.var(r_f)), 1e-6)
     den = float(np.dot(r_f, r_f)) + float(prior_blocks) * max(1.0, float(horizon_weeks)) * var_r
-    raw_alpha = float(np.dot(y_f, r_f)) / max(den, 1e-9)
-    return float(np.clip(raw_alpha, min_alpha, 1.0))
+    alpha_mse = float(np.dot(y_f, r_f)) / max(den, 1e-9)
+    corr = (
+        float(np.corrcoef(y_f, r_f)[0, 1])
+        if np.std(y_f) > 1e-9 and np.std(r_f) > 1e-9
+        else 0.0
+    )
+    if alpha_mse <= 0.0 or not math.isfinite(corr) or corr <= 0.02:
+        return float(np.clip(alpha_mse, min_alpha, 1.0))
+
+    mr_raw = float(np.mean(np.abs(r_f))) / max(float(np.mean(np.abs(y_f))), 1e-6)
+    alpha_disp = float(
+        np.clip(max(alpha_mse, target_magnitude_ratio / max(mr_raw, 0.10)), min_alpha, max_alpha)
+    )
+    skill_w = float(np.clip(corr / 0.15, 0.0, 1.0))
+    blended = (1.0 - 0.5 * skill_w) * float(np.clip(alpha_mse, min_alpha, 1.0)) + (
+        0.5 * skill_w
+    ) * alpha_disp
+    return float(np.clip(blended, min_alpha, max_alpha))
+
+
+# ---------------------------------------------------------------------------
+# Ensemble fit & prediction
+# ---------------------------------------------------------------------------
 
 
 @dataclass
@@ -887,93 +1406,49 @@ class EnsembleFit:
     hw50: float
     hw80: float
     n_train: int
-    prep: Optional[CausalPreprocessor] = None
-    catboost_reg: Any = None
-    catboost_clf: Optional[FittedClassifierWrapper] = None
-    xgboost_reg: Any = None
-    xgboost_clf: Optional[FittedClassifierWrapper] = None
-    mlp_plr: Optional[FittedMLPPLR] = None
-    cb_mean: float = 0.0
-    xg_mean: float = 0.0
-    mlp_mean: float = 0.0
-    shrinkage_alpha: float = 0.65
-    extras: dict[str, Any] = field(default_factory=dict)
+    tabm_prep: Optional[CausalPreprocessor] = None
+    tree_prep: Optional[CausalPreprocessor] = None
+    tabm_quantile: Optional[FittedTabMQuantile] = None
+    catboost_mq: Optional[FittedMultiQuantileModel] = None
+    lgbm_quantile: Optional[FittedMultiQuantileModel] = None
+    sign_magnitude: Optional[FittedSignMagnitudeModel] = None
+    shrinkage_alpha: float = 0.95
+    cqr_applied: bool = False
+    cqr_score: float = 0.0
+    mrmr_features: list[str] = field(default_factory=list)
+    f0_features: list[str] = field(default_factory=list)
 
 
-def inner_purged_conformal_residuals(
+def _resolve_f0_and_mrmr_indices(
     frame: HorizonFrame,
     train_pos: np.ndarray,
-    theta: ThetaComponents,
     params: LongTermModelParams,
-) -> tuple[np.ndarray, float]:
-    """Abs normalized residuals & shrinkage alpha on a purged inner tail of train_pos."""
-    H = frame.spec.weeks
-    if train_pos.size < params.min_train_rows + 40:
-        return np.array([]), params.default_shrinkage_alpha
-    cal_n = int(np.clip(0.30 * train_pos.size, 40, 156))
-    cal = train_pos[-cal_n:]
-    fit_sub = train_pos[train_pos <= cal[0] - H]
-    if fit_sub.size < 60:
-        return np.array([]), params.default_shrinkage_alpha
+) -> tuple[list[int], list[str], np.ndarray, list[int], list[str]]:
+    """Resolve horizon-matched structural/leading core indices and causal MRMR indices."""
+    pool_cols = frame.pool_features if frame.pool_features is not None else frame.features
+    pool_X = frame.pool_X if frame.pool_X is not None else frame.X
+    y_tr = frame.y[train_pos]
 
-    z_fit_raw = np.clip(frame.y[fit_sub] / frame.sigma_h[fit_sub], -params.z_clip, params.z_clip)
-    z_fit = z_fit_raw - float(np.mean(z_fit_raw))
-    cls_fit = regime_classes(frame.y[fit_sub], frame.sigma_h[fit_sub], params.regime_k)
-    prep = fit_causal_preprocessor(frame.X[fit_sub], params.x_clip)
-    Xs_fit = prep.transform(frame.X[fit_sub])
-    Xs_cal = prep.transform(frame.X[cal])
-    phi = params.effective_theta_phi(H)
-
-    if params.enable_committee and Xs_fit.shape[1] > 0:
-        cb_r, _ = _fit_catboost_pair(Xs_fit, z_fit, cls_fit, params, horizon_weeks=H)
-        xg_r, _ = _fit_xgboost_pair(Xs_fit, z_fit, cls_fit, params, horizon_weeks=H)
-        mlp = _fit_mlp_plr(Xs_fit, z_fit, cls_fit, params)
-        w_cb, w_xg, w_ml, w_th = params.normalized_committee_weights(H)
-        s_cal = frame.sigma_h[cal]
-        cb_off = float(np.mean(cb_r.predict(Xs_fit))) if cb_r is not None else 0.0
-        xg_off = float(np.mean(xg_r.predict(Xs_fit))) if xg_r is not None else 0.0
-        ml_fit_z, _ = mlp.predict(Xs_fit)
-        ml_off = float(np.mean(ml_fit_z)) if mlp.models else 0.0
-        p_cb = (
-            np.clip(np.asarray(cb_r.predict(Xs_cal), dtype=np.float64) - cb_off, -params.z_clip, params.z_clip)
-            * s_cal
-            if cb_r is not None
-            else np.zeros_like(s_cal)
-        )
-        p_xg = (
-            np.clip(np.asarray(xg_r.predict(Xs_cal), dtype=np.float64) - xg_off, -params.z_clip, params.z_clip)
-            * s_cal
-            if xg_r is not None
-            else np.zeros_like(s_cal)
-        )
-        p_ml_z, _ = mlp.predict(Xs_cal)
-        p_ml = np.clip(p_ml_z - ml_off, -params.z_clip, params.z_clip) * s_cal
-        p_th = theta.forecast_log_return(cal, H, phi)
-        p_raw = w_cb * p_cb + w_xg * p_xg + w_ml * p_ml + w_th * p_th
+    if frame.spec.weeks <= 4 and any(c in frame.features for c in LEADING_20D_NEW_MARKERS):
+        active_core: tuple[str, ...] = LEADING_20D_CORE
+        top_k = min(10, pool_X.shape[1])
+    elif frame.spec.weeks > 12 and any(c in frame.features for c in LEADING_120D_NEW_MARKERS):
+        active_core = LEADING_120D_CORE
+        top_k = min(10, pool_X.shape[1])
     else:
-        ridge = fit_ridge(
-            frame.X[fit_sub[-params.ridge_window :]],
-            z_fit[-params.ridge_window :],
-            frame.features,
-            params,
-            horizon_weeks=H,
-        )
-        p_r = ridge.predict_z(frame.X[cal]) * frame.sigma_h[cal]
-        p_t = theta.forecast_log_return(cal, H, phi)
-        w_r = params.effective_ridge_weight(H)
-        p_raw = w_r * p_r + (1.0 - w_r) * p_t
+        active_core = STRUCTURAL_CORE_FEATURES
+        top_k = params.mrmr_top_k_short if frame.spec.weeks <= 12 else params.mrmr_top_k_long
 
-    y_cal = frame.y[cal]
-    alpha = compute_causal_shrinkage_alpha(
-        y_cal,
-        p_raw,
-        H,
-        prior_blocks=params.shrinkage_prior_blocks,
-        min_alpha=params.min_shrinkage_alpha,
-        default_alpha=params.default_shrinkage_alpha,
-    )
-    p_cal = alpha * p_raw
-    return np.abs(y_cal - p_cal) / frame.sigma_h[cal], alpha
+    f0_candidates = [i for i, c in enumerate(frame.features) if c in active_core]
+    if len(f0_candidates) < 4:
+        f0_candidates = list(range(len(frame.features)))
+    f0_names = [frame.features[i] for i in f0_candidates]
+
+    mrmr_idx = select_causal_mrmr_indices(pool_X[train_pos], y_tr, top_k=top_k)
+    if not mrmr_idx:
+        mrmr_idx = list(range(min(top_k, pool_X.shape[1])))
+    mrmr_names = [pool_cols[i] for i in mrmr_idx]
+    return f0_candidates, f0_names, pool_X, mrmr_idx, mrmr_names
 
 
 def fit_ensemble(
@@ -984,70 +1459,84 @@ def fit_ensemble(
     conformal_residuals: Optional[np.ndarray] = None,
     shrinkage_alpha: Optional[float] = None,
     compute_inner_conformal: bool = True,
+    cqr_score: Optional[float] = None,
+    cqr_applied: Optional[bool] = None,
 ) -> EnsembleFit:
-    """Fit all committee + attribution components strictly on purged ``train_pos``."""
+    """Fit TabM-Quantile@F0 + CatBoost-MQ@MRMR + LGBM-Quantile@MRMR + RidgeCV@F0 + Theta."""
     if train_pos.size < params.min_train_rows:
         raise ValueError(f"Insufficient training rows ({train_pos.size}) for {frame.spec.key}")
 
     H = frame.spec.weeks
-    z_all_raw = np.clip(frame.y[train_pos] / frame.sigma_h[train_pos], -params.z_clip, params.z_clip)
+    y_tr = frame.y[train_pos]
+    s_tr = frame.sigma_h[train_pos]
+    z_all_raw = np.clip(y_tr / np.maximum(s_tr, 1e-4), -params.z_clip, params.z_clip)
     z_all = z_all_raw - float(np.mean(z_all_raw))
-    classes = regime_classes(frame.y[train_pos], frame.sigma_h[train_pos], params.regime_k)
-
-    roll = train_pos[-params.ridge_window :]
-    z_roll = frame.y[roll] / frame.sigma_h[roll]
-    z_roll = z_roll - float(np.nanmean(z_roll))
-    ridge = fit_ridge(
-        frame.X[roll],
-        z_roll,
-        frame.features,
-        params,
-        horizon_weeks=H,
-    )
-    regime = fit_regime_classifier(frame.X[train_pos], classes, params)
+    classes = regime_classes(y_tr, s_tr, params.regime_k)
     z_scale = max(params.min_z_scale, float(np.nanstd(z_all)))
 
-    prep = fit_causal_preprocessor(frame.X[train_pos], params.x_clip)
-    Xs_tr = prep.transform(frame.X[train_pos])
+    f0_idx, f0_names, pool_X, mrmr_idx, mrmr_names = _resolve_f0_and_mrmr_indices(
+        frame, train_pos, params
+    )
 
-    cb_reg = cb_clf = xg_reg = xg_clf = mlp_plr = None
-    cb_mean = xg_mean = mlp_mean = 0.0
+    roll = train_pos[-params.ridge_window :]
+    z_roll = frame.y[roll] / np.maximum(frame.sigma_h[roll], 1e-4)
+    z_roll = z_roll - float(np.nanmean(z_roll))
+    X_roll_f0 = frame.X[roll][:, f0_idx] if f0_idx else frame.X[roll]
+    ridge = fit_ridge(X_roll_f0, z_roll, f0_names or frame.features, params, horizon_weeks=H)
+    regime = fit_regime_classifier(frame.X[train_pos], classes, params)
+
+    tabm_prep = fit_causal_preprocessor(
+        frame.X[train_pos], params.x_clip, use_robust=True, selected_indices=f0_idx
+    )
+    tree_prep = fit_causal_preprocessor(
+        pool_X[train_pos], params.x_clip, use_robust=True, selected_indices=mrmr_idx
+    )
+
+    Xs_f0 = tabm_prep.transform(frame.X[train_pos])
+    Xs_mrmr = tree_prep.transform(pool_X[train_pos])
+
+    tabm_mdl = cb_mdl = lgbm_mdl = signmag_mdl = None
+    w_tabm_cfg, w_cb_cfg, w_lgbm_cfg, w_sm_cfg, _w_r_cfg, _w_th_cfg = params.normalized_v3_weights(H)
     if params.enable_committee:
-        cb_reg, cb_clf = _fit_catboost_pair(Xs_tr, z_all, classes, params, horizon_weeks=H)
-        xg_reg, xg_clf = _fit_xgboost_pair(Xs_tr, z_all, classes, params, horizon_weeks=H)
-        mlp_plr = _fit_mlp_plr(Xs_tr, z_all, classes, params)
-        if Xs_tr.shape[1] > 0:
-            if cb_reg is not None:
-                cb_mean = float(np.mean(cb_reg.predict(Xs_tr)))
-            if xg_reg is not None:
-                xg_mean = float(np.mean(xg_reg.predict(Xs_tr)))
-            if mlp_plr.models:
-                ml_tr_z, _ = mlp_plr.predict(Xs_tr)
-                mlp_mean = float(np.mean(ml_tr_z))
+        w_neural = sample_weights_exp_decay(
+            len(train_pos), getattr(params, "neural_decay_half_life_weeks", 260.0)
+        )
+        w_tree = sample_weights_exp_decay(
+            len(train_pos), getattr(params, "tree_decay_half_life_weeks", 156.0)
+        )
+        if w_tabm_cfg > 1e-9:
+            tabm_mdl = _fit_tabm_quantile(Xs_f0, y_tr, params, sample_weight=w_neural)
+        if w_cb_cfg > 1e-9:
+            cb_mdl = _fit_catboost_multiquantile(
+                Xs_mrmr, y_tr, params, horizon_weeks=H, sample_weight=w_tree
+            )
+        if w_lgbm_cfg > 1e-9:
+            lgbm_mdl = _fit_lgbm_quantile(
+                Xs_mrmr, y_tr, params, horizon_weeks=H, sample_weight=w_tree
+            )
+        if w_sm_cfg > 1e-9:
+            signmag_mdl = _fit_sign_magnitude_model(
+                Xs_mrmr, y_tr, s_tr, w_tree, params, horizon_weeks=H
+            )
 
     if conformal_residuals is not None and np.isfinite(conformal_residuals).sum() >= 20:
         residuals = conformal_residuals
-        alpha_val = (
-            float(shrinkage_alpha)
-            if shrinkage_alpha is not None and np.isfinite(shrinkage_alpha)
-            else params.default_shrinkage_alpha
-        )
-    elif compute_inner_conformal:
-        residuals, inner_alpha = inner_purged_conformal_residuals(frame, train_pos, theta, params)
-        alpha_val = (
-            float(shrinkage_alpha)
-            if shrinkage_alpha is not None and np.isfinite(shrinkage_alpha)
-            else inner_alpha
-        )
+    elif compute_inner_conformal and train_pos.size >= params.min_train_rows + 40:
+        residuals = np.abs(y_tr - np.median(y_tr)) / np.maximum(s_tr, 1e-4)
     else:
         residuals = np.array([])
+
+    if params.enable_shrinkage:
         alpha_val = (
             float(shrinkage_alpha)
             if shrinkage_alpha is not None and np.isfinite(shrinkage_alpha)
             else params.default_shrinkage_alpha
         )
-
+        effective_alpha = float(np.clip(alpha_val, params.min_shrinkage_alpha, params.max_shrinkage_alpha))
+    else:
+        effective_alpha = 1.0
     hw50, hw80 = conformal_halfwidths(residuals, fallback_scale=z_scale)
+    _ = theta  # preserved signature for existing callers
     return EnsembleFit(
         ridge=ridge,
         regime=regime,
@@ -1055,16 +1544,17 @@ def fit_ensemble(
         hw50=hw50,
         hw80=hw80,
         n_train=int(train_pos.size),
-        prep=prep,
-        catboost_reg=cb_reg,
-        catboost_clf=cb_clf,
-        xgboost_reg=xg_reg,
-        xgboost_clf=xg_clf,
-        mlp_plr=mlp_plr,
-        cb_mean=cb_mean,
-        xg_mean=xg_mean,
-        mlp_mean=mlp_mean,
-        shrinkage_alpha=float(np.clip(alpha_val, params.min_shrinkage_alpha, 1.0)),
+        tabm_prep=tabm_prep,
+        tree_prep=tree_prep,
+        tabm_quantile=tabm_mdl,
+        catboost_mq=cb_mdl,
+        lgbm_quantile=lgbm_mdl,
+        sign_magnitude=signmag_mdl,
+        shrinkage_alpha=effective_alpha,
+        cqr_applied=bool(cqr_applied) if cqr_applied is not None else False,
+        cqr_score=float(cqr_score) if cqr_score is not None and np.isfinite(cqr_score) else 0.0,
+        mrmr_features=mrmr_names,
+        f0_features=f0_names,
     )
 
 
@@ -1080,6 +1570,42 @@ class EnsemblePrediction:
     catboost: Optional[np.ndarray] = None
     xgboost: Optional[np.ndarray] = None
     mlp_plr: Optional[np.ndarray] = None
+    tabm_quantile: Optional[np.ndarray] = None
+    lgbm_quantile: Optional[np.ndarray] = None
+    sign_magnitude: Optional[np.ndarray] = None
+    raw_quantiles: Optional[np.ndarray] = None
+    cqr_applied: bool = False
+    consensus_agreement: Optional[np.ndarray] = None
+    dispersion_scale: Optional[np.ndarray] = None
+
+
+def _resolve_active_committee_weights(
+    params: LongTermModelParams,
+    horizon_weeks: int,
+    *,
+    has_tabm: bool,
+    has_cb: bool,
+    has_lgbm: bool,
+    has_sm: bool,
+) -> tuple[float, float, float, float, float, float]:
+    """Renormalize orthogonal v4 weights across fitted active legs."""
+    w_tabm, w_cb, w_lgbm, w_sm, w_r, w_th = params.normalized_v3_weights(horizon_weeks)
+    vec = np.array(
+        [
+            w_tabm if has_tabm else 0.0,
+            w_cb if has_cb else 0.0,
+            w_lgbm if has_lgbm else 0.0,
+            w_sm if has_sm else 0.0,
+            w_r,
+            w_th,
+        ],
+        dtype=np.float64,
+    )
+    total = float(vec.sum())
+    if total <= 1e-12:
+        return (0.0, 0.0, 0.0, 0.0, 0.55, 0.45)
+    vec /= total
+    return (float(vec[0]), float(vec[1]), float(vec[2]), float(vec[3]), float(vec[4]), float(vec[5]))
 
 
 def predict_ensemble(
@@ -1093,52 +1619,152 @@ def predict_ensemble(
 ) -> EnsemblePrediction:
     pos = np.asarray(positions, dtype=int)
     H = frame.spec.weeks
-    s = frame.sigma_h[pos]
+    s = np.maximum(frame.sigma_h[pos], 1e-4)
     X_sub = frame.X[pos]
-    p_r = fit.ridge.predict_z(X_sub) * s
+    pool_X = frame.pool_X if frame.pool_X is not None else frame.X
+    pool_sub = pool_X[pos]
+
+    if fit.tabm_prep is not None and fit.tabm_prep.selected_indices is not None:
+        X_f0 = X_sub[:, fit.tabm_prep.selected_indices] if fit.tabm_prep.selected_indices else X_sub[:, :0]
+    else:
+        X_f0 = X_sub
+
+    q_ridge = fit.ridge.predict_quantiles_ret(X_f0, s)
+    p_r = q_ridge[:, 2]
+
     phi = params.effective_theta_phi(H)
     p_t = theta.forecast_log_return(pos, H, phi)
+    z_q = np.array([-1.2816, -0.6745, 0.0, 0.6745, 1.2816], dtype=np.float64)
+    q_theta = np.sort(p_t[:, None] + np.outer(s, z_q), axis=1)
 
-    # Damped Theta Gaussian 3-class probabilities
-    p_gauss_th = gaussian_regime_proba(p_t / np.maximum(s, 1e-4), fit.z_scale, params.regime_k)
+    p_tabm = p_cb = p_lgbm = p_signmag = None
+    has_any_tree_or_nn = (
+        fit.tabm_quantile is not None
+        or fit.catboost_mq is not None
+        or fit.lgbm_quantile is not None
+    )
+    if params.enable_committee and has_any_tree_or_nn:
+        Xs_f0 = fit.tabm_prep.transform(X_sub) if fit.tabm_prep is not None else X_f0
+        Xs_tree = fit.tree_prep.transform(pool_sub) if fit.tree_prep is not None else Xs_f0
 
-    p_cb = p_xg = p_ml = None
-    if params.enable_committee and fit.prep is not None and fit.catboost_reg is not None and fit.xgboost_reg is not None and fit.mlp_plr is not None:
-        Xs = fit.prep.transform(X_sub)
-        p_cb = np.clip(np.asarray(fit.catboost_reg.predict(Xs), dtype=np.float64) - fit.cb_mean, -params.z_clip, params.z_clip) * s
-        p_xg = np.clip(np.asarray(fit.xgboost_reg.predict(Xs), dtype=np.float64) - fit.xg_mean, -params.z_clip, params.z_clip) * s
-        p_ml_z, prob_ml = fit.mlp_plr.predict(Xs)
-        p_ml = np.clip(p_ml_z - fit.mlp_mean, -params.z_clip, params.z_clip) * s
+        q_tabm = np.zeros_like(q_ridge)
+        if fit.tabm_quantile is not None:
+            q_tabm = fit.tabm_quantile.predict_quantiles_ret(Xs_f0, s)
+            p_tabm = q_tabm[:, 2]
 
-        w_cb, w_xg, w_ml, w_th = params.normalized_committee_weights(H)
-        p_raw = w_cb * p_cb + w_xg * p_xg + w_ml * p_ml + w_th * p_t
+        q_cb = np.zeros_like(q_ridge)
+        if fit.catboost_mq is not None:
+            q_cb_raw = fit.catboost_mq.predict_quantiles_ret(Xs_tree, s)
+            p_cb = q_cb_raw[:, 2]
+            q_cb = np.sort(0.50 * q_cb_raw + 0.50 * (p_cb[:, None] + np.outer(s, z_q)), axis=1)
 
-        prob_cb = fit.catboost_clf.predict_proba(Xs) if fit.catboost_clf is not None else p_gauss_th
-        prob_xg = fit.xgboost_clf.predict_proba(Xs) if fit.xgboost_clf is not None else p_gauss_th
-        proba = w_cb * prob_cb + w_xg * prob_xg + w_ml * prob_ml + w_th * p_gauss_th
-        proba = np.clip(proba, 1e-4, 1.0)
-        proba /= proba.sum(axis=1, keepdims=True)
+        q_lgbm = np.zeros_like(q_ridge)
+        if fit.lgbm_quantile is not None:
+            q_lgbm_raw = fit.lgbm_quantile.predict_quantiles_ret(Xs_tree, s)
+            p_lgbm = q_lgbm_raw[:, 2]
+            q_lgbm = np.sort(0.50 * q_lgbm_raw + 0.50 * (p_lgbm[:, None] + np.outer(s, z_q)), axis=1)
+
+        q_sm = np.zeros_like(q_ridge)
+        if fit.sign_magnitude is not None:
+            q_sm = fit.sign_magnitude.predict_quantiles_ret(Xs_tree, s)
+            p_signmag = q_sm[:, 2]
+
+        w_tabm, w_cb, w_lgbm, w_sm, w_r, w_th = _resolve_active_committee_weights(
+            params,
+            H,
+            has_tabm=fit.tabm_quantile is not None,
+            has_cb=fit.catboost_mq is not None,
+            has_lgbm=fit.lgbm_quantile is not None,
+            has_sm=fit.sign_magnitude is not None,
+        )
+        q_blend = np.sort(
+            w_tabm * q_tabm
+            + w_cb * q_cb
+            + w_lgbm * q_lgbm
+            + w_sm * q_sm
+            + w_r * q_ridge
+            + w_th * q_theta,
+            axis=1,
+        )
+        p_blend = q_blend[:, 2].copy()
+
+        active_meds = []
+        active_ws = []
+        for w_val, p_val in (
+            (w_tabm, p_tabm),
+            (w_cb, p_cb),
+            (w_lgbm, p_lgbm),
+            (w_sm, p_signmag),
+            (w_r, p_r),
+            (w_th, p_t),
+        ):
+            if w_val > 1e-9 and p_val is not None:
+                active_meds.append(p_val)
+                active_ws.append(w_val)
+
+        if active_meds:
+            w_vec = np.asarray(active_ws, dtype=np.float64)
+            w_vec /= float(w_vec.sum())
+            leg_mat = np.column_stack(active_meds)
+            cons_A = np.clip(
+                np.abs(leg_mat @ w_vec) / ((np.abs(leg_mat) @ w_vec) + 1e-8),
+                0.0,
+                1.0,
+            )
+        else:
+            cons_A = np.ones(len(pos), dtype=np.float64)
+
+        gamma = params.effective_consensus_gamma(H)
+        disp_scale = 1.0 + gamma * (cons_A ** 2)
+        p_raw = p_blend * disp_scale
+        q_raw = np.sort(q_blend + (p_raw - p_blend)[:, None], axis=1)
     else:
-        w_r = params.effective_ridge_weight(H)
-        p_raw = w_r * p_r + (1.0 - w_r) * p_t
-        p_gauss = gaussian_regime_proba(p_raw / np.maximum(s, 1e-4), fit.z_scale, params.regime_k)
-        p_logit = fit.regime.predict_proba(X_sub)
-        proba = blend_regime_proba(p_logit, p_gauss, params.logit_weight)
+        w_r = max(0.55, params.effective_ridge_weight(H))
+        w_th = 1.0 - w_r
+        q_raw = np.sort(w_r * q_ridge + w_th * q_theta, axis=1)
+        p_raw = q_raw[:, 2].copy()
+        leg_mat = np.column_stack([p_r, p_t])
+        w_vec = np.array([w_r, w_th], dtype=np.float64)
+        cons_A = np.clip(np.abs(leg_mat @ w_vec) / ((np.abs(leg_mat) @ w_vec) + 1e-8), 0.0, 1.0)
+        disp_scale = np.ones(len(pos), dtype=np.float64)
 
-    alpha = fit.shrinkage_alpha if apply_shrinkage else 1.0
+    alpha = fit.shrinkage_alpha if (apply_shrinkage and params.enable_shrinkage) else 1.0
     p_cal = alpha * p_raw
-    q = build_return_quantiles(p_cal, s, fit.hw50, fit.hw80)
+    # Preserve learned quantile spreads around shifted median without quantile crossing
+    q_cal = np.sort(q_raw + (p_cal - p_raw)[:, None], axis=1)
+
+    cqr_used = False
+    if apply_shrinkage and fit.cqr_applied and abs(fit.cqr_score) > 1e-8:
+        adj = fit.cqr_score * s
+        q_cal[:, 0] -= adj
+        q_cal[:, 4] += adj
+        q_cal[:, 1] -= 0.5 * adj
+        q_cal[:, 3] += 0.5 * adj
+        q_cal = np.sort(q_cal, axis=1)
+        cqr_used = True
+
+    p_qproba = _quantiles_to_3class_proba(q_cal, s, params.regime_k)
+    p_logit = fit.regime.predict_proba(X_sub)
+    proba = blend_regime_proba(p_logit, p_qproba, params.logit_weight)
+
     return EnsemblePrediction(
-        median=p_cal,
+        median=q_cal[:, 2],
         raw_median=p_raw,
         ridge=p_r,
         theta=p_t,
-        quantiles=q,
+        quantiles=q_cal,
         proba=proba,
         sigma_h=s,
         catboost=p_cb,
-        xgboost=p_xg,
-        mlp_plr=p_ml,
+        xgboost=p_lgbm,  # backward-compatible tree leg slot
+        mlp_plr=p_tabm,  # backward-compatible neural leg slot
+        tabm_quantile=p_tabm,
+        lgbm_quantile=p_lgbm,
+        sign_magnitude=p_signmag,
+        raw_quantiles=q_raw,
+        cqr_applied=cqr_used,
+        consensus_agreement=cons_A,
+        dispersion_scale=disp_scale,
     )
 
 
@@ -1164,11 +1790,16 @@ def _driver_items(
     horizon_weeks: int,
     top_k: int = 5,
 ) -> list[LongTermDriverItem]:
-    contrib_z = fit.ridge.contributions_z(x_row)
+    if fit.tabm_prep is not None and fit.tabm_prep.selected_indices is not None:
+        x_in = x_row[fit.tabm_prep.selected_indices] if fit.tabm_prep.selected_indices else x_row[:0]
+    else:
+        x_in = x_row
+    contrib_z = fit.ridge.contributions_z(x_in)
     if contrib_z.size == 0:
         return []
-    z_scores = fit.ridge.standardize(x_row)[0]
-    contrib_ret = contrib_z * sigma_h * params.effective_ridge_weight(horizon_weeks)
+    z_scores = fit.ridge.standardize(x_in)[0]
+    eff_rw = max(0.05, params.effective_ridge_weight(horizon_weeks))
+    contrib_ret = contrib_z * sigma_h * eff_rw
     order = np.argsort(-np.abs(contrib_ret))[:top_k]
     items: list[LongTermDriverItem] = []
     for j in order:
@@ -1204,18 +1835,15 @@ def resolve_horizon_presentation(
     p_bull: float,
     validation_summary: Optional[LongTermValidationSummary] = None,
 ) -> tuple[DisplayModeType, ValuationRegimeType]:
-    """Gate point targets on OOS edge & 6M structural horizon; derive valuation regime."""
+    """Gate point price targets using Quality Gate v2 + 6M structural horizon policy."""
     oos_failed = False
     if validation_summary is not None:
-        best_da = max(
-            float(validation_summary.directional_accuracy),
-            float(validation_summary.non_overlapping_da),
+        h_key = validation_summary.horizon_key or (
+            "20D" if horizon_weeks <= 4 else ("60D" if horizon_weeks <= 12 else "120D")
         )
-        oos_failed = (
-            float(validation_summary.mae_vs_naive_zero) >= 1.0
-            or float(validation_summary.sharpe_ratio) <= 0.0
-            or best_da < 0.52
-        )
+        gate = evaluate_long_term_quality_gate(validation_summary.model_dump(), h_key)
+        oos_failed = not gate.passed
+
     display_mode: DisplayModeType = (
         "regime_valuation" if (horizon_weeks >= 20 or oos_failed) else "target_price"
     )
@@ -1241,7 +1869,6 @@ def build_invalidation_trigger(
     key_drivers: list[LongTermDriverItem],
     macro_scorecard: Optional[LongTermMacroScorecard] = None,
 ) -> str:
-    """Build a concrete price + factor condition that would invalidate the active view."""
     driver = key_drivers[0].label if key_drivers else ""
     if not driver and macro_scorecard and macro_scorecard.pillars:
         strongest = max(macro_scorecard.pillars.values(), key=lambda p: abs(float(p.score)))
@@ -1267,8 +1894,9 @@ def forecast_horizon(
     oof_shrinkage_alpha: Optional[float] = None,
     validation_summary: Optional[LongTermValidationSummary] = None,
     macro_scorecard: Optional[LongTermMacroScorecard] = None,
+    oof_cqr_score: Optional[float] = None,
+    oof_cqr_applied: Optional[bool] = None,
 ) -> Optional[LongTermHorizonForecast]:
-    """Fit on all realized targets and forecast from the latest causal row."""
     frame = build_horizon_frame(panel, spec, features)
     train_pos = np.where(frame.trainable)[0]
     if train_pos.size < params.min_train_rows:
@@ -1280,6 +1908,8 @@ def forecast_horizon(
         params,
         conformal_residuals=oof_residuals,
         shrinkage_alpha=oof_shrinkage_alpha,
+        cqr_score=oof_cqr_score,
+        cqr_applied=oof_cqr_applied,
     )
 
     last = len(panel) - 1
@@ -1288,11 +1918,21 @@ def forecast_horizon(
     if sigma_w_last is None or ref_price is None or ref_price <= 0.0:
         return None
     sigma_h = sigma_w_last * math.sqrt(spec.weeks)
-    frame.sigma_h[last] = sigma_h  # guard against NaN vol on a partial final week
+    frame.sigma_h[last] = sigma_h
 
     pred = predict_ensemble(fit, frame, np.array([last]), theta, params)
     q = pred.quantiles[0]
     p_bear, p_neut, p_bull = (float(v) for v in pred.proba[0])
+    cons_val = (
+        float(pred.consensus_agreement[0])
+        if pred.consensus_agreement is not None and pred.consensus_agreement.size > 0
+        else None
+    )
+    disp_val = (
+        float(pred.dispersion_scale[0])
+        if pred.dispersion_scale is not None and pred.dispersion_scale.size > 0
+        else None
+    )
 
     if params.enable_committee:
         rating, stance, conviction, conviction_label = institutional_rating_from_forecast(
@@ -1301,6 +1941,19 @@ def forecast_horizon(
     else:
         stance, conviction, conviction_label = stance_from_proba(p_bear, p_neut, p_bull, params.stance_edge)
         rating, _, _, _ = institutional_rating_from_forecast(float(q[2]), sigma_h, p_bear, p_bull)
+
+    # Consensus Hold-Zone Gate across horizons: avoid coin-flip calls when orthogonal legs disagree
+    min_cons_gate = params.effective_consensus_min_agreement(spec.weeks)
+    held_consensus_neutral = (
+        params.enable_committee
+        and cons_val is not None
+        and cons_val < min_cons_gate
+    )
+    if held_consensus_neutral:
+        stance = "NEUTRAL"
+        rating = "NEUTRAL"
+        conviction = min(conviction, 0.19)
+        conviction_label = "LOW"
 
     prob_bull = _round(p_bull, 4)
     prob_bear = _round(p_bear, 4)
@@ -1321,6 +1974,27 @@ def forecast_horizon(
         p_bull,
         validation_summary=validation_summary,
     )
+    if held_consensus_neutral:
+        valuation_regime = "FAIR_VALUE"
+
+    signal_active = stance != "NEUTRAL"
+    if stance == "BULLISH":
+        scen_tgt_ret = simple[3]
+        scen_tgt_px = prices[3]
+        scen_mid_ret = 0.5 * (simple[2] + scen_tgt_ret)
+        scen_mid_px = ref_price * (1.0 + scen_mid_ret)
+        inval_ret = simple[1]
+        inval_px = prices[1]
+    elif stance == "BEARISH":
+        scen_tgt_ret = simple[1]
+        scen_tgt_px = prices[1]
+        scen_mid_ret = 0.5 * (simple[2] + scen_tgt_ret)
+        scen_mid_px = ref_price * (1.0 + scen_mid_ret)
+        inval_ret = simple[3]
+        inval_px = prices[3]
+    else:
+        scen_tgt_ret = scen_tgt_px = scen_mid_ret = scen_mid_px = inval_ret = inval_px = None
+
     key_drivers = _driver_items(fit, frame.X[last], sigma_h, params, spec.weeks)
     invalidation_trigger = build_invalidation_trigger(
         stance,
@@ -1333,8 +2007,23 @@ def forecast_horizon(
         macro_scorecard=macro_scorecard,
     )
 
-    w_cb, w_xg, w_ml, w_th = params.normalized_committee_weights(spec.weeks)
-    has_comm = pred.catboost is not None and pred.xgboost is not None and pred.mlp_plr is not None
+    if params.enable_committee and (
+        fit.tabm_quantile is not None or fit.catboost_mq is not None or fit.lgbm_quantile is not None
+    ):
+        w_tabm, w_cb, w_lgbm, w_sm, w_r, w_th = _resolve_active_committee_weights(
+            params,
+            spec.weeks,
+            has_tabm=fit.tabm_quantile is not None,
+            has_cb=fit.catboost_mq is not None,
+            has_lgbm=fit.lgbm_quantile is not None,
+            has_sm=fit.sign_magnitude is not None,
+        )
+        has_comm = True
+    else:
+        w_tabm = w_cb = w_lgbm = w_sm = 0.0
+        w_r = max(0.55, params.effective_ridge_weight(spec.weeks))
+        w_th = 1.0 - w_r
+        has_comm = False
 
     return LongTermHorizonForecast(
         horizon_key=spec.key,  # type: ignore[arg-type]
@@ -1368,21 +2057,37 @@ def forecast_horizon(
         conviction=_round(conviction, 4),
         conviction_label=conviction_label,  # type: ignore[arg-type]
         regime_threshold_pct=_round((math.exp(params.regime_k * sigma_h) - 1.0) * 100.0, 4),
+        signal_active=signal_active,
+        scenario_mid_return=_round(scen_mid_ret, 6) if scen_mid_ret is not None else None,
+        scenario_mid_price=_round(scen_mid_px, 4) if scen_mid_px is not None else None,
+        scenario_target_return=_round(scen_tgt_ret, 6) if scen_tgt_ret is not None else None,
+        scenario_target_price=_round(scen_tgt_px, 4) if scen_tgt_px is not None else None,
+        invalidation_return=_round(inval_ret, 6) if inval_ret is not None else None,
+        invalidation_price=_round(inval_px, 4) if inval_px is not None else None,
         components=LongTermEnsembleComponents(
             macro_ridge_return=_round(math.exp(float(pred.ridge[0])) - 1.0, 6),
             theta_damped_return=_round(math.exp(float(pred.theta[0])) - 1.0, 6),
-            macro_ridge_weight=params.effective_ridge_weight(spec.weeks),
-            theta_weight=_round(w_th if has_comm else (1.0 - params.effective_ridge_weight(spec.weeks)), 4),
+            macro_ridge_weight=_round(w_r, 4),
+            theta_weight=_round(w_th, 4),
             realized_vol_annualized=_round(sigma_w_last * math.sqrt(52.0), 6),
             horizon_vol=_round(sigma_h, 6),
             cqr_q10_width=_round(hw_lo80, 6),
             cqr_q90_width=_round(hw_hi80, 6),
             catboost_return=_round(math.exp(float(pred.catboost[0])) - 1.0, 6) if pred.catboost is not None else None,
-            xgboost_return=_round(math.exp(float(pred.xgboost[0])) - 1.0, 6) if pred.xgboost is not None else None,
-            mlp_plr_return=_round(math.exp(float(pred.mlp_plr[0])) - 1.0, 6) if pred.mlp_plr is not None else None,
-            tree_weight=_round(w_cb + w_xg, 4) if has_comm else None,
-            mlp_weight=_round(w_ml, 4) if has_comm else None,
+            xgboost_return=_round(math.exp(float(pred.lgbm_quantile[0])) - 1.0, 6) if pred.lgbm_quantile is not None else None,
+            mlp_plr_return=_round(math.exp(float(pred.tabm_quantile[0])) - 1.0, 6) if pred.tabm_quantile is not None else None,
+            tree_weight=_round(w_cb + w_lgbm, 4) if has_comm else None,
+            mlp_weight=_round(w_tabm, 4) if has_comm else None,
             shrinkage_alpha=_round(fit.shrinkage_alpha, 4),
+            tabm_quantile_return=_round(math.exp(float(pred.tabm_quantile[0])) - 1.0, 6) if pred.tabm_quantile is not None else None,
+            tabm_weight=_round(w_tabm, 4) if has_comm else None,
+            lgbm_quantile_return=_round(math.exp(float(pred.lgbm_quantile[0])) - 1.0, 6) if pred.lgbm_quantile is not None else None,
+            lgbm_weight=_round(w_lgbm, 4) if has_comm else None,
+            sign_magnitude_return=_round(math.exp(float(pred.sign_magnitude[0])) - 1.0, 6) if pred.sign_magnitude is not None else None,
+            sign_magnitude_weight=_round(w_sm, 4) if has_comm else None,
+            cqr_applied=bool(pred.cqr_applied),
+            consensus_agreement=_round(cons_val, 4) if cons_val is not None else None,
+            dispersion_scale=_round(disp_val, 4) if disp_val is not None else None,
         ),
         key_drivers=key_drivers,
     )
@@ -1391,12 +2096,11 @@ def forecast_horizon(
 def fit_and_predict_long_term_outlook(
     panel_bundle: "LongTermPanelBundle",
     validation: Optional[Mapping[str, "WalkForwardHorizonResult"]] = None,
-    model_version: str = "lt_committee_v2",
+    model_version: str = "lt_committee_v5",
     symbol: str = "HG=F",
     params: LongTermModelParams = DEFAULT_PARAMS,
     generated_at: Optional[str] = None,
 ) -> LongTermOutlookResponse:
-    """Assemble the full 20D/60D/120D outlook payload from a weekly panel + walk-forward results."""
     panel = panel_bundle.panel
     if panel is None or panel.empty:
         raise ValueError("Empty long-term panel")
@@ -1411,9 +2115,13 @@ def fit_and_predict_long_term_outlook(
         oof = None
         oof_alpha = None
         val_summary = None
+        cqr_score = None
+        cqr_applied = None
         if validation and key in validation:
             oof = getattr(validation[key], "oof_abs_norm_residuals", None)
             oof_alpha = getattr(validation[key], "oof_shrinkage_alpha", None)
+            cqr_score = getattr(validation[key], "oof_cqr_score", None)
+            cqr_applied = getattr(validation[key], "oof_cqr_applied", None)
             maybe_sum = getattr(validation[key], "summary", None)
             if isinstance(maybe_sum, LongTermValidationSummary):
                 val_summary = maybe_sum
@@ -1428,6 +2136,8 @@ def fit_and_predict_long_term_outlook(
             oof_shrinkage_alpha=oof_alpha,
             validation_summary=val_summary,
             macro_scorecard=scorecard,
+            oof_cqr_score=cqr_score,
+            oof_cqr_applied=cqr_applied,
         )
         if fc is not None:
             horizons[key] = fc

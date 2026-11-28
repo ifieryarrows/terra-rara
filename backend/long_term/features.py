@@ -42,6 +42,12 @@ LONG_TERM_SYMBOLS: tuple[str, ...] = (
     "CNY=X",
     "GC=F",
     "^VIX",
+    "EWY",
+    "SMH",
+    "SI=F",
+    "AUDUSD=X",
+    "CLP=X",
+    "HYG",
 )
 
 MINER_SYMBOLS: tuple[str, ...] = ("FCX", "SCCO", "RIO", "BHP")
@@ -52,6 +58,10 @@ FRED_SERIES_LAG_DAYS: dict[str, int] = {
     "DTWEXBGS": 7,
     "T10Y2Y": 2,
     "INDPRO": 21,
+    "NFCI": 7,
+    "WALCL": 7,
+    "CHNLOLITONOSTSAM": 45,
+    "USALOLITONOSTSAM": 45,
 }
 
 # Feature catalog mapping column name -> human-readable metadata and economic pillar.
@@ -109,6 +119,21 @@ FEATURE_CATALOG: dict[str, dict[str, str]] = {
     "cot_mm_crowding_z156": {"label": "CFTC Speculative Crowding (3Y Z)", "pillar": "physical_positioning"},
     "cot_mm_crowding_convex": {"label": "CFTC Extreme Crowding Convexity", "pillar": "physical_positioning"},
     "cot_spec_vs_prod_div": {"label": "CFTC Speculator vs Producer Divergence", "pillar": "physical_positioning"},
+    "ewy_vs_hg_12w": {"label": "Korea Exports (EWY) vs Copper 12W", "pillar": "china_industrial_demand"},
+    "ewy_vs_hg_26w": {"label": "Korea Exports (EWY) vs Copper 26W", "pillar": "china_industrial_demand"},
+    "ewy_vs_hg_z52": {"label": "Korea Exports (EWY) vs Copper 52W Z", "pillar": "china_industrial_demand"},
+    "smh_vs_hg_12w": {"label": "Semis / AI CapEx (SMH) vs Copper 12W", "pillar": "china_industrial_demand"},
+    "smh_vs_hg_26w": {"label": "Semis / AI CapEx (SMH) vs Copper 26W", "pillar": "china_industrial_demand"},
+    "si_vs_hg_z52": {"label": "Silver vs Copper 52W Divergence", "pillar": "cross_asset_confirmation"},
+    "audusd_vs_hg_26w": {"label": "AUD/USD vs Copper 26W Divergence", "pillar": "cross_asset_confirmation"},
+    "audusd_vs_hg_z52": {"label": "AUD/USD vs Copper 52W Z", "pillar": "cross_asset_confirmation"},
+    "hg_clp_div_z52": {"label": "Copper vs Chilean Peso (CLP) 52W Z", "pillar": "cross_asset_confirmation"},
+    "hyg_ret12": {"label": "US High-Yield Credit (HYG) 12W", "pillar": "usd_macro"},
+    "hyg_ret26": {"label": "US High-Yield Credit (HYG) 26W", "pillar": "usd_macro"},
+    "nfci_chg26w": {"label": "Chicago Fed Financial Cond 26W Chg", "pillar": "usd_macro"},
+    "fed_liq_impulse": {"label": "Fed Balance Sheet Liquidity Impulse", "pillar": "usd_macro"},
+    "oecd_cn_cli_chg12w": {"label": "OECD China Leading Indicator 12W Chg", "pillar": "china_industrial_demand"},
+    "oecd_us_cli": {"label": "OECD US Composite Leading Indicator", "pillar": "usd_macro"},
 }
 
 
@@ -496,7 +521,8 @@ def _align_fred_to_weekly(
             ser.index = ser.index.tz_localize(None)
         ser.index = ser.index.normalize()
         ser = ser[~ser.index.duplicated(keep="last")].sort_index()
-        w_ser = ser.resample("W-FRI").last().reindex(weekly_index).ffill(limit=2)
+        ffill_limit = 6 if lag_days >= 20 else 2
+        w_ser = ser.resample("W-FRI").last().reindex(weekly_index).ffill(limit=ffill_limit)
         aligned[series_id] = w_ser
 
     return pd.DataFrame(aligned, index=weekly_index)
@@ -797,6 +823,63 @@ def build_long_term_feature_panel(
                     features["cot_prod_net_pct_oi"] = pm_net
                     features["cot_spec_vs_prod_div"] = mm_net - pm_net
             cot_enabled = True
+
+    # Pillar 6: Peer-Reviewed Cross-Asset & Macro-Cycle Leading Feeds (strictly causal)
+    if not fred_df.empty:
+        if "NFCI" in fred_df.columns:
+            nfci = fred_df["NFCI"]
+            if nfci.notna().sum() >= 52:
+                features["nfci_chg26w"] = nfci - nfci.shift(26)
+                fred_enabled = True
+        if "WALCL" in fred_df.columns:
+            walcl = fred_df["WALCL"].where(lambda s: s > 0.0)
+            if walcl.notna().sum() >= 78:
+                features["fed_liq_impulse"] = _safe_log_ret(walcl, 26) - _safe_log_ret(walcl, 26).shift(26)
+                fred_enabled = True
+        if "CHNLOLITONOSTSAM" in fred_df.columns:
+            cn_cli = fred_df["CHNLOLITONOSTSAM"]
+            if cn_cli.notna().sum() >= 52:
+                features["oecd_cn_cli_chg12w"] = cn_cli - cn_cli.shift(12)
+                fred_enabled = True
+        if "USALOLITONOSTSAM" in fred_df.columns:
+            us_cli = fred_df["USALOLITONOSTSAM"]
+            if us_cli.notna().sum() >= 52:
+                features["oecd_us_cli"] = us_cli
+                fred_enabled = True
+
+    log_hg = np.log(hg)
+    if "EWY" in weekly.columns:
+        ewy = pd.to_numeric(weekly["EWY"], errors="coerce").where(lambda s: s > 0.0)
+        if ewy.notna().sum() >= 52:
+            rel_ewy = np.log(ewy) - log_hg
+            features["ewy_vs_hg_12w"] = rel_ewy - rel_ewy.shift(12)
+            features["ewy_vs_hg_26w"] = rel_ewy - rel_ewy.shift(26)
+            features["ewy_vs_hg_z52"] = _rolling_z(rel_ewy, window=52, min_periods=26, min_std=0.02)
+    if "SMH" in weekly.columns:
+        smh = pd.to_numeric(weekly["SMH"], errors="coerce").where(lambda s: s > 0.0)
+        if smh.notna().sum() >= 52:
+            rel_smh = np.log(smh) - log_hg
+            features["smh_vs_hg_12w"] = rel_smh - rel_smh.shift(12)
+            features["smh_vs_hg_26w"] = rel_smh - rel_smh.shift(26)
+    if "SI=F" in weekly.columns:
+        si = pd.to_numeric(weekly["SI=F"], errors="coerce").where(lambda s: s > 0.0)
+        if si.notna().sum() >= 52:
+            features["si_vs_hg_z52"] = _rolling_z(np.log(si) - log_hg, window=52, min_periods=26, min_std=0.02)
+    if "AUDUSD=X" in weekly.columns:
+        aud = pd.to_numeric(weekly["AUDUSD=X"], errors="coerce").where(lambda s: s > 0.0)
+        if aud.notna().sum() >= 52:
+            rel_aud = np.log(aud) - log_hg
+            features["audusd_vs_hg_26w"] = rel_aud - rel_aud.shift(26)
+            features["audusd_vs_hg_z52"] = _rolling_z(rel_aud, window=52, min_periods=26, min_std=0.02)
+    if "CLP=X" in weekly.columns:
+        clp = pd.to_numeric(weekly["CLP=X"], errors="coerce").where(lambda s: s > 0.0)
+        if clp.notna().sum() >= 52:
+            features["hg_clp_div_z52"] = _rolling_z(log_hg + np.log(clp), window=52, min_periods=26, min_std=0.02)
+    if "HYG" in weekly.columns:
+        hyg = pd.to_numeric(weekly["HYG"], errors="coerce").where(lambda s: s > 0.0)
+        if hyg.notna().sum() >= 52:
+            features["hyg_ret12"] = _safe_log_ret(hyg, 12)
+            features["hyg_ret26"] = _safe_log_ret(hyg, 26)
 
     panel = pd.DataFrame(features, index=weekly.index)
     feature_columns = list(panel.columns)

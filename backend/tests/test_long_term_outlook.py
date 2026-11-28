@@ -64,19 +64,25 @@ def _make_synthetic_daily_panel(
         "CNY=X": 7.1,
         "GC=F": 2400.0,
         "^VIX": 18.0,
+        "EWY": 64.0,
+        "SMH": 180.0,
+        "SI=F": 28.0,
+        "AUDUSD=X": 0.67,
+        "CLP=X": 910.0,
+        "HYG": 78.0,
     }
     for sym in LONG_TERM_SYMBOLS:
         if sym == "HG=F":
             r = hg_ret
         elif sym == "DX-Y.NYB":
             r = dxy_ret
-        elif sym in ("USDCNH=X", "CNY=X"):
+        elif sym in ("USDCNH=X", "CNY=X", "CLP=X"):
             r = -0.35 * china_ret + 0.30 * dxy_ret + rng.normal(0.0, 0.003, size=n_bdays)
         elif sym == "^VIX":
             r = -1.5 * china_ret + rng.normal(0.0, 0.04, size=n_bdays)
-        elif sym == "GC=F":
+        elif sym in ("GC=F", "SI=F"):
             r = -0.25 * dxy_ret + rng.normal(0.0001, 0.008, size=n_bdays)
-        elif sym in ("GXC", "FXA"):
+        elif sym in ("GXC", "FXA", "AUDUSD=X", "EWY", "SMH", "HYG"):
             r = china_ret + rng.normal(0.0, 0.005, size=n_bdays)
         elif sym == "CL=F":
             r = 0.25 * china_ret + rng.normal(0.0001, 0.016, size=n_bdays)
@@ -94,10 +100,18 @@ def _make_synthetic_fred(dates: pd.DatetimeIndex, seed: int = 7) -> dict[str, pd
     dgs10 = 3.5 + np.cumsum(rng.normal(0.0, 0.03, size=n))
     t10yie = 2.2 + np.cumsum(rng.normal(0.0, 0.015, size=n))
     dtwex = 115.0 * np.exp(np.cumsum(rng.normal(0.0, 0.003, size=n)))
+    nfci = np.cumsum(rng.normal(0.0, 0.03, size=n))
+    walcl = 7.5e6 * np.exp(np.cumsum(rng.normal(0.0002, 0.002, size=n)))
+    cn_cli = 100.0 + np.cumsum(rng.normal(0.0, 0.08, size=n))
+    us_cli = 100.0 + np.cumsum(rng.normal(0.0, 0.06, size=n))
     return {
         "DGS10": pd.DataFrame({"date": dates, "value": np.clip(dgs10, 0.5, 8.0)}),
         "T10YIE": pd.DataFrame({"date": dates, "value": np.clip(t10yie, 0.5, 5.0)}),
         "DTWEXBGS": pd.DataFrame({"date": dates, "value": dtwex}),
+        "NFCI": pd.DataFrame({"date": dates, "value": nfci}),
+        "WALCL": pd.DataFrame({"date": dates, "value": walcl}),
+        "CHNLOLITONOSTSAM": pd.DataFrame({"date": dates, "value": cn_cli}),
+        "USALOLITONOSTSAM": pd.DataFrame({"date": dates, "value": us_cli}),
     }
 
 
@@ -137,9 +151,11 @@ def test_weekly_causal_feature_alignment_and_zero_future_leakage():
     mutated_fred = {}
     for k, df in fred.items():
         copy_df = df.copy()
-        # For DTWEXBGS (7-day lag), even a mutation 2 days BEFORE cutoff_friday must not leak into cutoff_friday!
-        if k == "DTWEXBGS":
+        # Verify strict publication lag causal boundaries (7d for DTWEXBGS/NFCI/WALCL, 45d for OECD CLI)
+        if k in ("DTWEXBGS", "NFCI", "WALCL"):
             copy_df.loc[copy_df["date"] >= cutoff_friday - pd.Timedelta(days=3), "value"] *= 3.0
+        elif k in ("CHNLOLITONOSTSAM", "USALOLITONOSTSAM"):
+            copy_df.loc[copy_df["date"] >= cutoff_friday - pd.Timedelta(days=35), "value"] += 25.0
         else:
             copy_df.loc[copy_df["date"] > cutoff_friday, "value"] += 15.0
         mutated_fred[k] = copy_df
@@ -193,7 +209,7 @@ def test_ensemble_outputs_non_crossing_quantiles_and_calibrated_probs():
         assert resp.data_window.fred_macro_enabled is use_fred
         assert set(resp.horizons.keys()) == {"20D", "60D", "120D"}
         assert resp.default_horizon == "60D"
-        assert resp.model_version == "lt_committee_v2"
+        assert resp.model_version == "lt_committee_v5"
 
         for h_key, exp_weeks, exp_ann in (("20D", 4, 12.0), ("60D", 12, 4.0), ("120D", 26, 2.0)):
             fc = resp.horizons[h_key]
@@ -235,15 +251,37 @@ def test_ensemble_outputs_non_crossing_quantiles_and_calibrated_probs():
                 assert fc.display_mode == "regime_valuation"
             assert fc.valuation_regime in {"UNDERVALUED", "FAIR_VALUE", "OVERVALUED"}
             assert fc.invalidation_trigger and len(fc.invalidation_trigger) > 10
-            assert fc.components.catboost_return is not None
-            assert fc.components.xgboost_return is not None
+            assert fc.signal_active is (fc.stance != "NEUTRAL")
+            if fc.signal_active:
+                assert fc.scenario_mid_price is not None
+                assert fc.scenario_target_price is not None
+                assert fc.invalidation_price is not None
+            assert fc.components.tabm_quantile_return is not None
             assert fc.components.mlp_plr_return is not None
-            assert fc.components.tree_weight is not None and fc.components.tree_weight <= 0.5 + 1e-4
-            assert fc.components.mlp_weight is not None and fc.components.mlp_weight >= 0.35 - 1e-4
+            if h_key == "20D":
+                assert fc.components.catboost_return is not None
+                assert fc.components.lgbm_quantile_return is None
+                assert fc.components.xgboost_return is None
+                assert fc.components.theta_weight == pytest.approx(0.0, abs=1e-6)
+            else:
+                assert fc.components.catboost_return is None
+                assert fc.components.lgbm_quantile_return is not None
+                assert fc.components.xgboost_return is not None
+            assert fc.components.sign_magnitude_return is None
+            assert fc.components.sign_magnitude_weight == pytest.approx(0.0, abs=1e-6)
+            assert fc.components.tree_weight is not None and fc.components.tree_weight <= 0.65 + 1e-4
+            assert fc.components.mlp_weight is not None and fc.components.mlp_weight >= 0.25 - 1e-4
+            assert fc.components.theta_weight <= 0.20 + 1e-4
+            assert fc.components.consensus_agreement is not None and 0.0 <= fc.components.consensus_agreement <= 1.0
+            assert fc.components.dispersion_scale is not None and fc.components.dispersion_scale >= 1.0
             assert (
-                fc.components.tree_weight + fc.components.mlp_weight + fc.components.theta_weight
+                fc.components.tree_weight
+                + fc.components.mlp_weight
+                + (fc.components.sign_magnitude_weight or 0.0)
+                + fc.components.macro_ridge_weight
+                + fc.components.theta_weight
             ) == pytest.approx(1.0, abs=1e-3)
-            assert fc.components.shrinkage_alpha is not None and 0.50 <= fc.components.shrinkage_alpha <= 1.0
+            assert fc.components.shrinkage_alpha == pytest.approx(1.0, abs=1e-6)
             assert len(fc.key_drivers) > 0
 
             val = resp.validation[h_key]
@@ -252,8 +290,25 @@ def test_ensemble_outputs_non_crossing_quantiles_and_calibrated_probs():
             assert val.quantile_crossing_rate == 0.0
             assert val.n_folds >= 4
             assert val.n_non_overlapping_samples > 0
+            assert val.ccc is not None and -1.0 <= val.ccc <= 1.0
+            assert val.high_conviction_da is not None and 0.0 <= val.high_conviction_da <= 1.0
+            assert val.consensus_active_da is not None and 0.0 <= val.consensus_active_da <= 1.0
+            assert val.consensus_active_coverage is not None and 0.0 <= val.consensus_active_coverage <= 1.0
+            assert val.real_hit_40 is not None and 0.0 <= val.real_hit_40 <= 1.0
+            assert val.scenario_rh40 is not None and 0.0 <= val.scenario_rh40 <= 1.0
+            assert val.scenario_profit_factor is not None and val.scenario_profit_factor >= 0.0
             assert 0.0 <= val.pi80_coverage <= 1.0
             assert val.brier_score >= 0.0
+            assert val.sized_sharpe_ratio is not None and np.isfinite(val.sized_sharpe_ratio)
+            assert val.magnitude_ratio is not None and val.magnitude_ratio >= 0.0
+            assert val.pearson_r is not None and -1.0 <= val.pearson_r <= 1.0
+            assert val.madl_skill is not None and np.isfinite(val.madl_skill)
+            assert val.direction_magnitude_score is not None and 0.0 <= val.direction_magnitude_score <= 1.0
+            assert val.crps_skill is not None and np.isfinite(val.crps_skill)
+            assert val.winkler_skill is not None and np.isfinite(val.winkler_skill)
+            assert val.cc_p_value is not None and 0.0 <= val.cc_p_value <= 1.0
+            assert val.quality_gate_passed in {True, False}
+            assert val.quality_gate_score is not None and 0.0 <= val.quality_gate_score <= 100.0
 
         assert resp.macro_scorecard is not None
         assert set(resp.macro_scorecard.pillars.keys()) == {
@@ -578,17 +633,62 @@ def test_causal_shrinkage_alpha_uses_effective_sample_size_not_n_lock():
 
     rng = np.random.default_rng(123)
     y = rng.normal(0.0, 0.08, size=200)
-    # Oracle predictor: must NOT collapse to min_alpha (was broken by 25 * n * var_y)
-    alpha_oracle = compute_causal_shrinkage_alpha(y, y, horizon_weeks=12, prior_blocks=6.0, min_alpha=0.50)
+    # Oracle predictor: must NOT collapse to min_alpha
+    alpha_oracle = compute_causal_shrinkage_alpha(y, y, horizon_weeks=12, prior_blocks=6.0, min_alpha=0.55)
     assert alpha_oracle > 0.70
 
-    # Pure orthogonal / anti-correlated noise: shrinks down to floor min_alpha=0.50
-    alpha_anti = compute_causal_shrinkage_alpha(y, -y, horizon_weeks=12, prior_blocks=6.0, min_alpha=0.50)
-    assert alpha_anti == pytest.approx(0.50, abs=1e-9)
+    # Zero / anti-correlated noise shrinks down to floor min_alpha=0.55 and never amplifies
+    alpha_anti = compute_causal_shrinkage_alpha(y, -y, horizon_weeks=12, prior_blocks=6.0, min_alpha=0.55)
+    assert alpha_anti == pytest.approx(0.55, abs=1e-9)
+
+    # Attenuated positive-skill predictor restores amplitude instead of locking at min_alpha
+    attenuated_r = 0.25 * y + rng.normal(0.0, 0.015, size=200)
+    alpha_restored = compute_causal_shrinkage_alpha(
+        y, attenuated_r, horizon_weeks=12, prior_blocks=6.0, min_alpha=0.55, max_alpha=1.20, target_magnitude_ratio=0.50
+    )
+    assert alpha_restored > 0.70
+
+
+def test_causal_mrmr_zero_leakage_and_gated_split_cqr():
+    from long_term.model import apply_gated_split_cqr, select_causal_mrmr_indices
+
+    rng = np.random.default_rng(77)
+    X = rng.normal(0.0, 1.0, size=(120, 8))
+    y = 0.6 * X[:, 2] - 0.3 * X[:, 5] + rng.normal(0.0, 0.2, size=120)
+    idx_a = select_causal_mrmr_indices(X[:80], y[:80], top_k=4)
+    # Mutate future rows strictly after train slice -> must yield identical indices
+    X_mut = X.copy()
+    X_mut[80:] *= 99.0
+    y_mut = y.copy()
+    y_mut[80:] *= -50.0
+    idx_b = select_causal_mrmr_indices(X_mut[:80], y_mut[:80], top_k=4)
+    assert idx_a == idx_b
+    assert len(idx_a) == 4 and 2 in idx_a
+
+    # Gated Split-CQR: well-calibrated ~80% past coverage passes through unmodified
+    n_past = 60
+    s_past = np.full(n_past, 0.05)
+    y_past_ok = np.concatenate([rng.normal(0.0, 0.02, 48), np.full(12, 0.20)])  # 80% inside [-0.064, 0.064]
+    q_past_ok = np.repeat(np.array([[-0.064, -0.032, 0.0, 0.032, 0.064]]), n_past, axis=0)
+    q_live = np.array([[-0.064, -0.032, 0.0, 0.032, 0.064]])
+    q_pass, applied_pass, _ = apply_gated_split_cqr(q_live, np.array([0.05]), y_past_ok, q_past_ok, s_past)
+    assert applied_pass is False
+    np.testing.assert_allclose(q_pass, q_live)
+
+    # Under-covered ~50% past coverage activates Split-CQR and widens intervals
+    y_past_bad = np.concatenate([rng.normal(0.0, 0.01, 30), np.full(30, 0.15)])
+    q_wide, applied_wide, adj_z = apply_gated_split_cqr(q_live, np.array([0.05]), y_past_bad, q_past_ok, s_past)
+    assert applied_wide is True
+    assert adj_z > 0.5
+    assert (q_wide[0, 4] - q_wide[0, 0]) > (q_live[0, 4] - q_live[0, 0])
 
 
 def test_select_model_features_prefers_structural_core_when_available_and_fails_open():
     from long_term.model import (
+        LEADING_20D_CORE,
+        LEADING_120D_CORE,
+        LEADING_20D_NEW_MARKERS,
+        LEADING_120D_NEW_MARKERS,
         MODEL_FEATURES,
         STRUCTURAL_CORE_FEATURES,
         TACTICAL_STRUCTURAL_FEATURES,
@@ -603,18 +703,24 @@ def test_select_model_features_prefers_structural_core_when_available_and_fails_
     f60 = select_model_features(bundle.panel, horizon_weeks=12)
     assert len(f60) >= 6
 
-    # When full structural core (incl. LME/COT/INDPRO) exists, 60D/120D strictly uses compact core
+    # Enriched panel: 20D uses LEADING_20D_CORE, 60D uses STRUCTURAL_CORE_FEATURES, 120D uses LEADING_120D_CORE
     enriched = bundle.panel.copy()
-    for col in STRUCTURAL_CORE_FEATURES:
+    for col in (*STRUCTURAL_CORE_FEATURES, *LEADING_20D_CORE, *LEADING_120D_CORE):
         if col not in enriched.columns:
             enriched[col] = np.linspace(-1.0, 1.0, len(enriched))
-    f120_enriched = select_model_features(enriched, horizon_weeks=26)
-    assert f120_enriched == list(STRUCTURAL_CORE_FEATURES)
-    f20_enriched = select_model_features(enriched, horizon_weeks=4)
-    assert f20_enriched == list(TACTICAL_STRUCTURAL_FEATURES)
+    assert select_model_features(enriched, horizon_weeks=26) == list(LEADING_120D_CORE)
+    assert select_model_features(enriched, horizon_weeks=12) == list(STRUCTURAL_CORE_FEATURES)
+    assert select_model_features(enriched, horizon_weeks=4) == list(LEADING_20D_CORE)
+
+    # Legacy panel without new leading feeds fails open cleanly to STRUCTURAL_CORE / TACTICAL_STRUCTURAL
+    legacy_panel = enriched.drop(
+        columns=[c for c in (*LEADING_20D_NEW_MARKERS, *LEADING_120D_NEW_MARKERS) if c in enriched.columns]
+    )
+    assert select_model_features(legacy_panel, horizon_weeks=26) == list(STRUCTURAL_CORE_FEATURES)
+    assert select_model_features(legacy_panel, horizon_weeks=4) == list(TACTICAL_STRUCTURAL_FEATURES)
     # Unspecified horizon preserves full MODEL_FEATURES selection
     f_all = select_model_features(enriched)
-    assert len(f_all) > len(f120_enriched)
+    assert len(f_all) > len(STRUCTURAL_CORE_FEATURES)
     assert set(f_all).issubset(set(MODEL_FEATURES))
 
 
@@ -622,7 +728,14 @@ def test_horizon_presentation_edge_gate_and_valuation_regime():
     from long_term.model import build_invalidation_trigger, resolve_horizon_presentation
     from long_term.schemas import LongTermDriverItem, LongTermValidationSummary
 
-    def _summary(mae0: float, sharpe: float, da: float = 0.54, noda: float = 0.56) -> LongTermValidationSummary:
+    def _summary(
+        mae0: float,
+        sharpe: float,
+        da: float = 0.54,
+        noda: float = 0.56,
+        mag_ratio: Optional[float] = 0.48,
+        sized_sharpe: Optional[float] = None,
+    ) -> LongTermValidationSummary:
         return LongTermValidationSummary(
             horizon_key="60D",
             horizon_weeks=12,
@@ -645,18 +758,33 @@ def test_horizon_presentation_edge_gate_and_valuation_regime():
             brier_score=0.65,
             regime_accuracy=0.45,
             quantile_crossing_rate=0.0,
+            magnitude_ratio=mag_ratio,
+            sized_sharpe_ratio=sized_sharpe,
             folds=[],
         )
 
-    # 1. Passing 60D OOS edge keeps point target + Core Band
-    dm_ok, vr_bull = resolve_horizon_presentation(12, 0.04, 0.10, 0.20, 0.45, _summary(0.97, 0.13))
+    # 1. Passing 60D OOS edge (including MAE/0 <= 1.08 with healthy magnitude_ratio >= 0.25) keeps point target
+    dm_ok, vr_bull = resolve_horizon_presentation(12, 0.04, 0.10, 0.20, 0.45, _summary(1.03, 0.13, mag_ratio=0.48))
     assert dm_ok == "target_price"
     assert vr_bull == "UNDERVALUED"
 
-    # 2. Failing OOS MAE >= 1.0 or Sharpe <= 0 gates 60D automatically into regime valuation
-    dm_mae, vr_bear = resolve_horizon_presentation(12, -0.04, 0.10, 0.45, 0.20, _summary(1.03, 0.10))
+    # 2. Failing OOS MAE > 1.05, negative Sharpe without CRPS edge, or collapsed benchmaxxing MagR < 0.08 gates 60D into regime valuation
+    dm_mae, vr_bear = resolve_horizon_presentation(12, -0.04, 0.10, 0.45, 0.20, _summary(1.12, 0.10))
     assert dm_mae == "regime_valuation"
     assert vr_bear == "OVERVALUED"
+
+    dm_collapsed, _ = resolve_horizon_presentation(12, 0.01, 0.10, 0.30, 0.35, _summary(0.98, 0.15, mag_ratio=0.05))
+    assert dm_collapsed == "regime_valuation"
+
+    dm_bad_crps, _ = resolve_horizon_presentation(
+        12,
+        0.02,
+        0.10,
+        0.25,
+        0.40,
+        _summary(0.98, 0.15, mag_ratio=0.30).model_copy(update={"crps_skill": -0.06}),
+    )
+    assert dm_bad_crps == "regime_valuation"
 
     dm_sh, vr_flat = resolve_horizon_presentation(12, 0.002, 0.10, 0.25, 0.26, _summary(0.98, -0.05))
     assert dm_sh == "regime_valuation"
@@ -679,3 +807,78 @@ def test_horizon_presentation_edge_gate_and_valuation_regime():
     assert "$5.82" in trig
     assert "+4.0%" in trig
     assert "LME Scarcity Index" in trig
+
+
+def test_20d_consensus_hold_zone_gate_and_dispersion_preservation(monkeypatch):
+    from long_term.model import (
+        EnsemblePrediction,
+        HORIZONS,
+        LongTermModelParams,
+        build_horizon_frame,
+        compute_theta_components,
+        forecast_horizon,
+        select_model_features,
+    )
+
+    daily = _make_synthetic_daily_panel(n_bdays=900, seed=41)
+    bundle = build_long_term_feature_panel(daily, target_symbol="HG=F", fred_frames=None)
+    panel = bundle.panel
+    spec = HORIZONS["20D"]
+    features = select_model_features(panel, horizon_weeks=spec.weeks)
+    theta = compute_theta_components(panel["target_log_price"].to_numpy(dtype=np.float64), lookback=64)
+    params = LongTermModelParams(
+        tree_iterations=60, mlp_epochs=8, mlp_seeds=(42,), consensus_gate_20d_min_agreement=0.70
+    )
+
+    # Low consensus (< 0.70) must force 20D into an honest NEUTRAL Hold Zone even with bullish point tilt
+    def _mock_predict_low(*_args, **_kwargs):
+        return EnsemblePrediction(
+            median=np.array([0.025]),
+            raw_median=np.array([0.025]),
+            ridge=np.array([0.04]),
+            theta=np.array([-0.03]),
+            quantiles=np.array([[-0.03, -0.005, 0.025, 0.055, 0.085]]),
+            proba=np.array([[0.15, 0.25, 0.60]]),
+            sigma_h=np.array([0.05]),
+            catboost=np.array([0.02]),
+            tabm_quantile=np.array([0.03]),
+            consensus_agreement=np.array([0.48]),
+            dispersion_scale=np.array([1.0]),
+        )
+
+    import long_term.model as lt_model
+
+    monkeypatch.setattr(lt_model, "predict_ensemble", _mock_predict_low)
+    fc_low = forecast_horizon(panel, spec, features, theta, bundle.as_of_date, params=params)
+    assert fc_low is not None
+    assert fc_low.stance == "NEUTRAL"
+    assert fc_low.institutional_rating == "NEUTRAL"
+    assert fc_low.valuation_regime == "FAIR_VALUE"
+    assert fc_low.conviction <= 0.19 + 1e-6
+    assert fc_low.conviction_label == "LOW"
+    assert fc_low.components.consensus_agreement == pytest.approx(0.48, abs=1e-4)
+
+    # High consensus (>= 0.70) preserves directional BULLISH call
+    def _mock_predict_high(*_args, **_kwargs):
+        return EnsemblePrediction(
+            median=np.array([0.035]),
+            raw_median=np.array([0.035]),
+            ridge=np.array([0.03]),
+            theta=np.array([0.025]),
+            quantiles=np.array([[-0.02, 0.005, 0.035, 0.065, 0.095]]),
+            proba=np.array([[0.12, 0.22, 0.66]]),
+            sigma_h=np.array([0.05]),
+            catboost=np.array([0.03]),
+            tabm_quantile=np.array([0.04]),
+            consensus_agreement=np.array([0.92]),
+            dispersion_scale=np.array([1.0]),
+        )
+
+    monkeypatch.setattr(lt_model, "predict_ensemble", _mock_predict_high)
+    fc_high = forecast_horizon(panel, spec, features, theta, bundle.as_of_date, params=params)
+    assert fc_high is not None
+    assert fc_high.stance == "BULLISH"
+    assert fc_high.institutional_rating == "STRONG_OVERWEIGHT"
+    assert fc_high.components.consensus_agreement == pytest.approx(0.92, abs=1e-4)
+    # Keep unused build_horizon_frame import explicitly referenced for static analyzers
+    assert build_horizon_frame(panel, spec, features).spec.key == "20D"
