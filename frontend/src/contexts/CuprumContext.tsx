@@ -11,6 +11,7 @@ import {
 import type {
   CommentaryResponse,
   ExplainResponse,
+  LongTermOutlookResponse,
   TFTAnalysisResponse,
 } from '../types';
 
@@ -81,6 +82,7 @@ export interface CuprumFeedInput extends CuprumTelemetry {
   commentary?: CommentaryResponse | null;
   explain?: ExplainResponse | null;
   tftAnalysis?: TFTAnalysisResponse | null;
+  longTermOutlook?: LongTermOutlookResponse | null;
   loading?: boolean;
   error?: string | null;
 }
@@ -89,6 +91,7 @@ export interface CuprumFeedState extends CuprumFeedInput {
   commentary: CommentaryResponse | null;
   explain: ExplainResponse | null;
   tftAnalysis: TFTAnalysisResponse | null;
+  longTermOutlook: LongTermOutlookResponse | null;
   loading: boolean;
   error: string | null;
   activeSymbol: string | null;
@@ -150,6 +153,7 @@ export const INITIAL_CUPRUM_FEED: CuprumFeedState = {
   commentary: null,
   explain: null,
   tftAnalysis: null,
+  longTermOutlook: null,
   loading: false,
   error: null,
   activeSymbol: null,
@@ -302,6 +306,7 @@ function mergeFeedState(prev: CuprumFeedState, next: Partial<CuprumFeedInput>): 
         : next.forecast !== undefined && isTftAnalysisPayload(next.forecast)
           ? next.forecast
           : prev.tftAnalysis,
+    longTermOutlook: next.longTermOutlook !== undefined ? next.longTermOutlook : prev.longTermOutlook,
     loading: next.loading !== undefined ? next.loading : prev.loading,
     error: next.error !== undefined ? next.error : prev.error,
     activeSymbol: next.activeSymbol !== undefined ? next.activeSymbol : prev.activeSymbol,

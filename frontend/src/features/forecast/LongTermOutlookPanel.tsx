@@ -9,6 +9,7 @@ import type {
   LongTermStance,
 } from '../../types';
 import { DEFAULT_COPPER_SYMBOL } from '../../config/instruments';
+import { useCuprumFeed } from '../../contexts/CuprumContext';
 import { useLongTermOutlook } from '../../hooks/useQueries';
 import { SegmentedTabs, type SegmentedTabOption } from '../../components/ui/SegmentedTabs';
 import { ViewState } from '../../components/ui/ViewState';
@@ -788,6 +789,8 @@ export function ConnectedLongTermOutlookPanel({
   symbol?: string;
 }) {
   const { data, isLoading, isError, isFetching, refetch } = useLongTermOutlook(symbol);
+  const ltFeed = useMemo(() => ({ longTermOutlook: data ?? null }), [data]);
+  useCuprumFeed(ltFeed);
   return (
     <LongTermOutlookPanel
       data={data}

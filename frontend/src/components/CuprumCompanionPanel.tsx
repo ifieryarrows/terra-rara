@@ -29,9 +29,11 @@ import {
   type CuprumSize,
   type CuprumViewport,
 } from '../contexts/CuprumContext';
+import type { SentimentSummary } from '../api';
 import type {
   CommentaryResponse,
   ExplainResponse,
+  LongTermOutlookResponse,
   TFTAnalysisResponse,
 } from '../types';
 import {
@@ -68,6 +70,8 @@ export interface CuprumCompanionPanelProps {
   commentary?: CommentaryResponse | null;
   explain?: ExplainResponse | null;
   tftAnalysis?: TFTAnalysisResponse | null;
+  longTermOutlook?: LongTermOutlookResponse | null;
+  sentiment?: SentimentSummary | Record<string, unknown> | object | null;
   loading?: boolean;
   error?: string;
 }
@@ -360,6 +364,8 @@ export function CuprumCompanionPanel({
   commentary,
   explain,
   tftAnalysis,
+  longTermOutlook,
+  sentiment,
   loading,
   error,
 }: CuprumCompanionPanelProps) {
@@ -373,6 +379,8 @@ export function CuprumCompanionPanel({
   const propCommentary = commentary;
   const propExplain = explain;
   const propTftAnalysis = tftAnalysis;
+  const propLongTermOutlook = longTermOutlook;
+  const propSentiment = sentiment;
   const propLoading = loading;
   const propError = error;
 
@@ -380,6 +388,10 @@ export function CuprumCompanionPanel({
     propExplain !== undefined ? propExplain : (feed?.explain ?? null);
   const effectiveTftAnalysis =
     propTftAnalysis !== undefined ? propTftAnalysis : (feed?.tftAnalysis ?? null);
+  const effectiveLongTerm =
+    propLongTermOutlook !== undefined ? propLongTermOutlook : (feed?.longTermOutlook ?? null);
+  const effectiveSentiment =
+    propSentiment !== undefined ? propSentiment : (feed?.sentiment ?? null);
   const effectiveLoading =
     propLoading !== undefined ? propLoading : (feed?.loading ?? false);
   const effectiveError =
@@ -389,36 +401,40 @@ export function CuprumCompanionPanel({
         (feed?.hasError ? 'Market feed unavailable' : undefined)) ?? undefined;
 
   const telemetry = useMemo<CuprumTelemetrySnapshot | null>(() => {
-    if (!feed) return null;
+    if (!feed && !effectiveLongTerm && !effectiveSentiment) return null;
     const quotePct =
-      typeof feed.quote?.change_pct === 'number' && Number.isFinite(feed.quote.change_pct)
+      typeof feed?.quote?.change_pct === 'number' && Number.isFinite(feed.quote.change_pct)
         ? feed.quote.change_pct
         : null;
     const trendPct =
-      typeof feed.trendPct === 'number' && Number.isFinite(feed.trendPct)
+      typeof feed?.trendPct === 'number' && Number.isFinite(feed.trendPct)
         ? feed.trendPct
         : quotePct;
     const hasSignal =
-      feed.activeSymbol != null ||
+      feed?.activeSymbol != null ||
       trendPct != null ||
-      feed.conviction != null ||
-      feed.confidenceScore != null ||
-      feed.sentimentScore != null ||
-      feed.regime != null ||
-      feed.isStale ||
-      feed.hasError;
+      feed?.conviction != null ||
+      feed?.confidenceScore != null ||
+      feed?.sentimentScore != null ||
+      feed?.regime != null ||
+      feed?.isStale ||
+      feed?.hasError ||
+      effectiveLongTerm != null ||
+      effectiveSentiment != null;
     if (!hasSignal) return null;
     return {
-      activeSymbol: feed.activeSymbol ?? null,
+      activeSymbol: feed?.activeSymbol ?? null,
       trendPct,
-      conviction: feed.conviction ?? null,
-      confidenceScore: feed.confidenceScore ?? null,
-      sentimentScore: feed.sentimentScore ?? null,
-      regime: feed.regime ?? null,
-      isStale: Boolean(feed.isStale),
-      hasError: Boolean(feed.hasError),
+      conviction: feed?.conviction ?? null,
+      confidenceScore: feed?.confidenceScore ?? null,
+      sentimentScore: feed?.sentimentScore ?? null,
+      regime: feed?.regime ?? null,
+      isStale: Boolean(feed?.isStale),
+      hasError: Boolean(feed?.hasError),
+      longTermOutlook: effectiveLongTerm,
+      sentiment: effectiveSentiment,
     };
-  }, [feed]);
+  }, [feed, effectiveLongTerm, effectiveSentiment]);
 
   const rawCommentary =
     propCommentary !== undefined ? propCommentary : (feed?.commentary ?? null);
@@ -677,12 +693,16 @@ export function CuprumCompanionPanel({
       effectiveTftAnalysis,
       effectiveLoading,
       effectiveError,
+      effectiveLongTerm,
+      effectiveSentiment,
     );
     const briefing = buildCuprumBriefing(
       effectiveCommentary,
       effectiveExplain,
       effectiveTftAnalysis,
       telemetry,
+      effectiveLongTerm,
+      effectiveSentiment,
     );
     return {
       ...built,
@@ -695,6 +715,8 @@ export function CuprumCompanionPanel({
     effectiveTftAnalysis,
     effectiveLoading,
     effectiveError,
+    effectiveLongTerm,
+    effectiveSentiment,
     telemetry,
   ]);
   const moodMeta = MOOD_META[ctx.mood];

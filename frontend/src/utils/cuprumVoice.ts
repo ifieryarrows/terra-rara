@@ -1,9 +1,11 @@
+import type { SentimentSummary } from '../api';
 import type {
   CommentaryResponse,
   CuprumDailyDialogue,
   ExplainFeatureEntry,
   ExplainRecent,
   ExplainResponse,
+  LongTermOutlookResponse,
   TFTAnalysisResponse,
 } from '../types';
 
@@ -62,6 +64,28 @@ export interface CuprumBriefing {
   horizon: string | null;
   /** The horizon in words, e.g. "the next five sessions". */
   horizonPhrase: string | null;
+  /** Normalized HAR-GJR volatility stress & 80% cone skew summary. */
+  volStress?: {
+    regime: string;
+    riskBudgetMult: number | null;
+    coneSkewLabel: string | null;
+  } | null;
+  /** Compact summary of 20D/60D/120D lt_committee_v5 consensus & top macro driver. */
+  longTerm?: {
+    stances: Record<string, string>;
+    activeHorizons: string[];
+    holdHorizons: string[];
+    topDriver: string | null;
+    consensusAgreement: number | null;
+  } | null;
+  /** Physical Catalyst Radar & sentiment crowding summary. */
+  catalyst?: {
+    status: string;
+    clusterLabel: string | null;
+    clusterDirection: string | null;
+    crowdingRegime: string | null;
+    contrarianCaution: boolean;
+  } | null;
 }
 
 export interface CuprumTelemetrySnapshot {
@@ -73,6 +97,8 @@ export interface CuprumTelemetrySnapshot {
   regime?: string | null;
   isStale?: boolean;
   hasError?: boolean;
+  longTermOutlook?: LongTermOutlookResponse | null;
+  sentiment?: SentimentSummary | Record<string, unknown> | object | null;
 }
 
 /** The slice of dialogue state the local voice needs. */
@@ -109,7 +135,9 @@ export type CuprumIntent =
   | 'risk'
   | 'opportunity'
   | 'board-read'
-  | 'wires';
+  | 'wires'
+  | 'long-term'
+  | 'catalyst';
 
 const MONTHS = [
   'January',
@@ -280,6 +308,8 @@ export function buildCuprumBriefing(
   explain: ExplainResponse | null,
   tftAnalysis: TFTAnalysisResponse | null,
   telemetry: CuprumTelemetrySnapshot | null = null,
+  longTermArg: LongTermOutlookResponse | null = null,
+  sentimentArg: SentimentSummary | Record<string, unknown> | object | null = null,
 ): CuprumBriefing {
   const companion = commentary?.companion_state ?? null;
   const highlights = companion?.xai_highlights ?? null;
@@ -315,6 +345,65 @@ export function buildCuprumBriefing(
     tftAnalysis?.primary_horizon ??
     null;
   const narrative = sections?.synthesis?.trim() || explain?.notes?.trim() || '';
+
+  const vs =
+    tftAnalysis?.volatility_stress ??
+    tftAnalysis?.weekly_forecast?.volatility_stress ??
+    tftAnalysis?.prediction?.volatility_stress ??
+    null;
+  const coneSkewLabel =
+    tftAnalysis?.cone_skew_label ?? tftAnalysis?.weekly_forecast?.cone_skew_label ?? null;
+  const volStress =
+    vs?.enabled && vs.regime
+      ? {
+          regime: String(vs.regime).toUpperCase(),
+          riskBudgetMult: typeof vs.risk_budget_mult === 'number' ? vs.risk_budget_mult : null,
+          coneSkewLabel,
+        }
+      : coneSkewLabel
+        ? { regime: 'CALM', riskBudgetMult: null, coneSkewLabel }
+        : null;
+
+  const lt = longTermArg ?? telemetry?.longTermOutlook ?? null;
+  let longTerm: CuprumBriefing['longTerm'] = null;
+  if (lt && lt.status === 'ok' && lt.horizons) {
+    const stances: Record<string, string> = {};
+    const activeHorizons: string[] = [];
+    const holdHorizons: string[] = [];
+    let topDriver: string | null = null;
+    let consensusAgreement: number | null = null;
+    for (const hk of ['20D', '60D', '120D'] as const) {
+      const h = lt.horizons[hk];
+      if (!h) continue;
+      stances[hk] = h.stance;
+      const isAct = h.signal_active ?? h.stance !== 'NEUTRAL';
+      if (isAct) activeHorizons.push(hk);
+      else holdHorizons.push(hk);
+      if (!topDriver && h.key_drivers?.[0]?.label) {
+        topDriver = h.key_drivers[0].label;
+      }
+      if (consensusAgreement == null && typeof h.components?.consensus_agreement === 'number') {
+        consensusAgreement = h.components.consensus_agreement;
+      }
+    }
+    if (Object.keys(stances).length > 0) {
+      longTerm = { stances, activeHorizons, holdHorizons, topDriver, consensusAgreement };
+    }
+  }
+
+  const sentObj = (sentimentArg ?? telemetry?.sentiment ?? null) as Partial<SentimentSummary> | null;
+  const radar = sentObj?.catalyst_radar ?? null;
+  const sigCtx = sentObj?.signal_context ?? null;
+  let catalyst: CuprumBriefing['catalyst'] = null;
+  if (radar || sigCtx) {
+    catalyst = {
+      status: String(radar?.status ?? 'QUIET').toUpperCase(),
+      clusterLabel: radar?.dominant_cluster?.label ?? null,
+      clusterDirection: radar?.dominant_cluster?.direction ?? null,
+      crowdingRegime: sigCtx?.crowding_regime ?? null,
+      contrarianCaution: Boolean(sigCtx?.contrarian_caution),
+    };
+  }
 
   return {
     driver: driverPhrase
@@ -358,6 +447,9 @@ export function buildCuprumBriefing(
     anomaly: Boolean(tftAnalysis?.prediction?.anomaly_detected),
     horizon,
     horizonPhrase: horizonPhrase(horizon),
+    volStress,
+    longTerm,
+    catalyst,
   };
 }
 
@@ -407,21 +499,40 @@ export function composeCuprumReply(
       if (ctx.cuprumDaily?.worry_reply) {
         return ctx.cuprumDaily.worry_reply;
       }
-      const knot = briefing.risks[0] ? ` ${capitalize(briefing.risks[0])}.` : '';
+      const knot = briefing.risks[0] ? `${capitalize(briefing.risks[0])}.` : '';
+      const stressNote =
+        briefing.volStress?.regime === 'HIGH_STRESS'
+          ? 'The storm gauge is high, so keep positions light.'
+          : briefing.catalyst?.contrarianCaution
+            ? 'Everyone is leaning one way, which invites snapbacks.'
+            : '';
       if (ctx.confidence === 'high') {
-        let speech = `I'd say it out loud: the metal is leaning, not promising. Leaning is not a promise.${knot}`;
-        if (briefing.anomaly) speech += ' One of the gauges is blinking out of rhythm.';
-        if (briefing.biasWarning) speech += " And there's a footnote in the air.";
-        return speech;
+        const parts = ['I\'d say it out loud: the metal is leaning, not promising.'];
+        if (knot) parts.push(knot);
+        if (stressNote) parts.push(stressNote);
+        if (briefing.anomaly) parts.push('One of the gauges is blinking out of rhythm.');
+        if (briefing.biasWarning) parts.push("And there's a footnote in the air.");
+        return joinWithin(parts);
       }
       if (ctx.confidence === 'low') {
         const stale =
           briefing.freshness === 'stale'
-            ? ' The wires are a little stale, so I am holding this loosely.'
+            ? 'The wires are a little stale, so I am holding this loosely.'
             : '';
-        return `I'd whisper it. The wires are still deciding, and I don't like to interrupt.${stale}`;
+        return joinWithin(
+          [
+            "I'd whisper it. The wires are still deciding, and I don't like to interrupt.",
+            stressNote || stale,
+          ].filter(Boolean),
+        );
       }
-      return `I'd say it with one eye open. The metal is leaning. It hasn't picked a direction to fall.${knot}`;
+      return joinWithin(
+        [
+          "I'd say it with one eye open. The metal is leaning. It hasn't picked a direction to fall.",
+          knot,
+          stressNote,
+        ].filter(Boolean),
+      );
     }
     case 'weight': {
       if (briefing.driver?.phrase === 'the paper weather') {
@@ -591,6 +702,58 @@ export function composeCuprumReply(
       }
       if (third) {
         parts.push(`And ${third.label} sits at ${third.weightPct.toFixed(1)}%. The scales are steady.`);
+      }
+      return joinWithin(parts);
+    }
+    case 'long-term': {
+      if (ctx.cuprumDaily?.long_term_reply) {
+        return joinWithin([ctx.cuprumDaily.long_term_reply]);
+      }
+      const lt = briefing.longTerm;
+      if (!lt) {
+        return "I can feel the five-day hum, though the long structural tide hasn't arrived on my wires yet.";
+      }
+      const bearCount = Object.values(lt.stances).filter((s) => s === 'BEARISH').length;
+      const bullCount = Object.values(lt.stances).filter((s) => s === 'BULLISH').length;
+      const tideLine =
+        bearCount > bullCount
+          ? `Deep under the five-day static, the long tide leans cool across ${lt.activeHorizons.join(' & ') || 'the committee'}.`
+          : bullCount > bearCount
+            ? `Deep under the surface, the structural committee leans warm across ${lt.activeHorizons.join(' & ') || 'the long book'}.`
+            : 'Across the long horizons, the committee is mostly in a patient Hold Zone.';
+      const parts = [tideLine];
+      if (lt.holdHorizons.length > 0 && lt.activeHorizons.length > 0) {
+        parts.push(`${lt.holdHorizons.join(', ')} stays in a Hold Zone.`);
+      }
+      if (lt.topDriver) {
+        parts.push(`${lt.topDriver} is doing the heavy steering.`);
+      }
+      return joinWithin(parts);
+    }
+    case 'catalyst': {
+      if (ctx.cuprumDaily?.catalyst_reply) {
+        return joinWithin([ctx.cuprumDaily.catalyst_reply]);
+      }
+      const cat = briefing.catalyst;
+      if (!cat) {
+        return 'The catalyst wires are still quiet on my end. No physical mine or inventory shocks flagged yet.';
+      }
+      const parts: string[] = [];
+      if (cat.clusterLabel) {
+        const lean =
+          cat.clusterDirection === 'BULLISH'
+            ? 'supporting the metal'
+            : cat.clusterDirection === 'BEARISH'
+              ? 'weighing on demand'
+              : 'tugging both ways';
+        parts.push(`The radar is picking up ${cat.clusterLabel.toLowerCase()}, ${lean}.`);
+      } else {
+        parts.push('The physical wire is mostly quiet, with scattered chatter rather than one shock.');
+      }
+      if (cat.contrarianCaution) {
+        parts.push('Sentiment looks crowded, so sharp whipsaws can catch late hands.');
+      } else if (briefing.volStress?.regime === 'HIGH_STRESS') {
+        parts.push('Short-term storm pressure is running hot, so keep sizing modest.');
       }
       return joinWithin(parts);
     }

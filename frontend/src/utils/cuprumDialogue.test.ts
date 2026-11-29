@@ -646,4 +646,40 @@ describe('cuprumDialogue', () => {
       'The whole board is humming with forward momentum.',
     );
   });
+
+  it('resolves long-term and catalyst nodes, cuprum_daily overrides, and HIGH_STRESS volatile energy', () => {
+    const commentaryWithReplies: CommentaryResponse = {
+      ...COMMENTARY,
+      companion_state: {
+        character: 'Cuprum',
+        mood: 'molten_bull',
+        stance: 'BULLISH',
+        energy: undefined as unknown as string,
+        confidence_band: 'high',
+        headline_quote: 'Warm coil.',
+        cuprum_daily: {
+          long_term_reply: 'The 20D structural tide leans warm while 60D holds.',
+          catalyst_reply: 'Chilean smelter slowdown shows up on the physical radar.',
+        },
+      },
+    };
+    const tftHighStress = {
+      symbol: 'HG=F',
+      direction: 'BULLISH',
+      volatility_stress: { enabled: true, regime: 'HIGH_STRESS', risk_budget_mult: 0.65 },
+    } as unknown as import('../types').TFTAnalysisResponse;
+
+    const ctx = buildCuprumContext(commentaryWithReplies, null, tftHighStress, false, undefined, null, {
+      catalyst_radar: { status: 'CATALYST_ACTIVE' },
+    });
+    expect(ctx.energy).toBe('volatile');
+
+    const ltNode = resolveCuprumNode('long-term', ctx, createCuprumRuntime());
+    expect(ltNode?.speech).toBe('The 20D structural tide leans warm while 60D holds.');
+    expect(ltNode?.choices).toHaveLength(3);
+
+    const catNode = resolveCuprumNode('catalyst', ctx, createCuprumRuntime());
+    expect(catNode?.speech).toBe('Chilean smelter slowdown shows up on the physical radar.');
+    expect(catNode?.choices).toHaveLength(3);
+  });
 });

@@ -115,6 +115,8 @@ export interface CuprumDailyDialogue {
   outlook_reply?: string | null;
   worry_reply?: string | null;
   board_read_reply?: string | null;
+  long_term_reply?: string | null;
+  catalyst_reply?: string | null;
   headline?: string | null;
 }
 

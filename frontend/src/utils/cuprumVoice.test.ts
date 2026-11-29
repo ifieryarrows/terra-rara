@@ -510,4 +510,98 @@ describe('cuprumVoice driver cast', () => {
     expect(cleanFeatureLabel('', 'DX_Y_NYB_ret1')).toBe('US Dollar Index');
     expect(cleanFeatureLabel('', 'FCX_vol_10')).toBe('Freeport-McMoRan (10-day volatility)');
   });
+
+  it('extracts and composes Cuprum 2.0 long-term tide, catalyst radar, and vol stress replies within budget', () => {
+    const tftWithStress: TFTAnalysisResponse = {
+      symbol: 'HG=F',
+      cone_skew_label: 'UPSIDE_SKEW',
+      volatility_stress: {
+        enabled: true,
+        regime: 'HIGH_STRESS',
+        risk_budget_mult: 0.65,
+      },
+    } as unknown as TFTAnalysisResponse;
+
+    const longTerm = {
+      status: 'ok',
+      symbol: 'HG=F',
+      available_horizons: ['20D', '60D', '120D'],
+      default_horizon: '20D',
+      horizons: {
+        '20D': {
+          stance: 'BULLISH',
+          signal_active: true,
+          components: { consensus_agreement: 0.8 },
+          key_drivers: [{ label: 'US Dollar Index' }],
+        },
+        '60D': {
+          stance: 'NEUTRAL',
+          signal_active: false,
+          components: { consensus_agreement: 0.5 },
+          key_drivers: [],
+        },
+      },
+      validation: {},
+    } as unknown as import('../types').LongTermOutlookResponse;
+
+    const sentiment = {
+      catalyst_radar: {
+        status: 'CATALYST_ACTIVE',
+        dominant_cluster: {
+          label: 'Chilean Mine Disruption',
+          direction: 'BULLISH',
+        },
+      },
+      signal_context: {
+        crowding_regime: 'CROWDED_BULL',
+        contrarian_caution: true,
+      },
+    };
+
+    const briefing = buildCuprumBriefing(COMMENTARY, null, tftWithStress, null, longTerm, sentiment);
+    expect(briefing.volStress).toEqual({
+      regime: 'HIGH_STRESS',
+      riskBudgetMult: 0.65,
+      coneSkewLabel: 'UPSIDE_SKEW',
+    });
+    expect(briefing.longTerm?.activeHorizons).toEqual(['20D']);
+    expect(briefing.longTerm?.holdHorizons).toEqual(['60D']);
+    expect(briefing.catalyst?.clusterLabel).toBe('Chilean Mine Disruption');
+    expect(briefing.catalyst?.contrarianCaution).toBe(true);
+
+    const ctx: CuprumVoiceContext = {
+      mood: 'molten_bull',
+      energy: 'volatile',
+      confidence: 'high',
+      dataState: 'ready',
+      riskCount: 1,
+      opportunityCount: 1,
+      briefing,
+      cuprumDaily: null,
+      telemetry: null,
+    };
+    const runtime: CuprumVoiceRuntime = { bond: 1, turn: 1, freshData: false };
+
+    const ltReply = composeCuprumReply('long-term', ctx, runtime);
+    expect(ltReply).toContain('20D');
+    expect(ltReply).toContain('Hold Zone');
+    expect(ltReply.length).toBeLessThanOrEqual(220);
+
+    const catReply = composeCuprumReply('catalyst', ctx, runtime);
+    expect(catReply.toLowerCase()).toContain('chilean mine disruption');
+    expect(catReply).toContain('crowded');
+    expect(catReply.length).toBeLessThanOrEqual(220);
+
+    const worryReply = composeCuprumReply('sense-worry', ctx, runtime);
+    expect(worryReply).toContain('storm gauge is high');
+    expect(worryReply.length).toBeLessThanOrEqual(220);
+
+    // Fallback when long-term / catalyst telemetry is absent
+    const emptyCtx: CuprumVoiceContext = {
+      ...ctx,
+      briefing: buildCuprumBriefing(COMMENTARY, null, null),
+    };
+    expect(composeCuprumReply('long-term', emptyCtx, runtime)).toContain('structural tide');
+    expect(composeCuprumReply('catalyst', emptyCtx, runtime)).toContain('quiet on my end');
+  });
 });

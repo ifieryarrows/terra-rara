@@ -1,6 +1,8 @@
+import type { SentimentSummary } from '../api';
 import type {
   CommentaryResponse,
   ExplainResponse,
+  LongTermOutlookResponse,
   TFTAnalysisResponse,
 } from '../types';
 import {
@@ -393,7 +395,7 @@ export const CUPRUM_NODES: Record<string, CuprumNode> = {
     },
     choices: [
       { id: 'wires-worry', label: 'Should I worry?', next: 'sense-worry', effect: 'curious' },
-      askAgainChoice(),
+      { id: 'wires-long-term', label: 'What about the longer tide?', next: 'long-term', effect: 'curious' },
       leaveChoice(),
     ],
   },
@@ -497,9 +499,11 @@ export const CUPRUM_NODES: Record<string, CuprumNode> = {
     choices: (ctx) => [
       { id: 'sense-more', label: 'Tell me more.', next: 'sense-more', effect: 'curious' },
       { id: 'sense-worry', label: 'Should I worry?', next: 'sense-worry', effect: 'curious' },
-      ctx.dataState === 'ready' && ctx.briefing.drivers.length > 0
-        ? { id: 'sense-drivers', label: "What's pulling at the wires?", next: 'drivers', effect: 'curious' }
-        : askAgainChoice(),
+      ctx.dataState !== 'ready'
+        ? askAgainChoice()
+        : ctx.briefing.drivers.length > 0
+          ? { id: 'sense-drivers', label: "What's pulling at the wires?", next: 'drivers', effect: 'curious' }
+          : { id: 'sense-catalyst', label: 'Any shocks on the radar?', next: 'catalyst', effect: 'curious' },
     ],
   },
   drivers: {
@@ -575,7 +579,27 @@ export const CUPRUM_NODES: Record<string, CuprumNode> = {
     action: 'Its eyes move across the board like it is reading something small.',
     choices: [
       { id: 'read-worry', label: 'Should I worry?', next: 'sense-worry', effect: 'curious' },
-      { id: 'read-change', label: 'What changed?', next: 'change', effect: 'curious' },
+      { id: 'read-long-term', label: 'What about the longer tide?', next: 'long-term', effect: 'curious' },
+      { id: 'read-catalyst', label: 'Any shocks on the radar?', next: 'catalyst', effect: 'curious' },
+    ],
+  },
+  'long-term': {
+    id: 'long-term',
+    speech: (ctx, runtime) => composeCuprumReply('long-term', ctx, runtime),
+    action: 'Its eyes narrow toward the deeper horizon lines beneath the daily tape.',
+    choices: [
+      { id: 'lt-catalyst', label: 'Any shocks on the radar?', next: 'catalyst', effect: 'curious' },
+      { id: 'lt-worry', label: 'Should I worry?', next: 'sense-worry', effect: 'curious' },
+      leaveChoice(),
+    ],
+  },
+  catalyst: {
+    id: 'catalyst',
+    speech: (ctx, runtime) => composeCuprumReply('catalyst', ctx, runtime),
+    action: 'One ear cocks toward the physical smelter and port wires.',
+    choices: [
+      { id: 'cat-long-term', label: 'What about the longer tide?', next: 'long-term', effect: 'curious' },
+      { id: 'cat-worry', label: 'Should I worry?', next: 'sense-worry', effect: 'curious' },
       leaveChoice(),
     ],
   },
@@ -815,14 +839,27 @@ export function buildCuprumContext(
   tftAnalysis: TFTAnalysisResponse | null,
   loading = false,
   error?: string,
+  longTermOutlook: LongTermOutlookResponse | null = null,
+  sentiment: SentimentSummary | Record<string, unknown> | object | null = null,
 ): CuprumContext {
   const companion = commentary?.companion_state ?? null;
   const stance = normalizeStance(
     companion?.stance ?? commentary?.ai_stance ?? tftAnalysis?.direction,
   );
   const mood = normalizeMood(companion?.mood, stance);
+  const volStressRegime = (
+    tftAnalysis?.volatility_stress?.regime ??
+    tftAnalysis?.weekly_forecast?.volatility_stress?.regime ??
+    tftAnalysis?.prediction?.volatility_stress?.regime ??
+    ''
+  ).toUpperCase();
   const energy = normalizeEnergy(
-    companion?.energy ?? riskLevelToEnergy(tftAnalysis?.risk_level),
+    companion?.energy ??
+      (volStressRegime === 'HIGH_STRESS'
+        ? 'volatile'
+        : volStressRegime === 'ELEVATED'
+          ? 'charged'
+          : riskLevelToEnergy(tftAnalysis?.risk_level)),
   );
   const confidence =
     normalizeConfidence(companion?.confidence_band) ?? inferConfidence(commentary, explain);
@@ -832,7 +869,14 @@ export function buildCuprumContext(
     null;
   const sections = commentary?.sections ?? null;
   const cuprumDaily = companion?.cuprum_daily ?? sections?.cuprum_daily ?? null;
-  const briefing = buildCuprumBriefing(commentary, explain, tftAnalysis);
+  const briefing = buildCuprumBriefing(
+    commentary,
+    explain,
+    tftAnalysis,
+    null,
+    longTermOutlook,
+    sentiment,
+  );
 
   return {
     mood,
@@ -849,7 +893,7 @@ export function buildCuprumContext(
       ? 'error'
       : loading
         ? 'loading'
-        : !commentary && !explain && !tftAnalysis
+        : !commentary && !explain && !tftAnalysis && !longTermOutlook
           ? 'empty'
           : 'ready',
     updatedAt: commentary?.generated_at ?? null,
