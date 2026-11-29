@@ -518,3 +518,171 @@ class TestHonestLowSignalAndVolatilityFraming:
         assert conservative["neutral_band_pct"] == pytest.approx(0.30)
         assert conservative["direction"] == "NEUTRAL"
         assert conservative["signal_state"] == "NO_EDGE"
+
+
+class TestCuprum2MultiHorizonAndCatalystContext:
+    def test_build_long_term_prompt_block_formats_zones_agreement_and_drivers(self) -> None:
+        assert commentary_module._build_long_term_prompt_block(None) == ""
+        assert commentary_module._build_long_term_prompt_block({"horizons": {}}) == ""
+
+        block = commentary_module._build_long_term_prompt_block(
+            {
+                "model_version": "lt_committee_v5",
+                "as_of_date": "2026-11-28",
+                "horizons": {
+                    "20D": {
+                        "stance": "BULLISH",
+                        "signal_active": True,
+                        "scenario_mid_return": 0.03,
+                        "scenario_target_return": 0.075,
+                        "consensus_agreement": 0.78,
+                        "top_drivers": ["US Dollar Index", "China PMI"],
+                    },
+                    "60D": {
+                        "stance": "NEUTRAL",
+                        "signal_active": False,
+                        "consensus_agreement": 0.50,
+                    },
+                    "120D": {
+                        "stance": "BULLISH",
+                        "signal_active": False,
+                        "valuation_regime": "UNDERVALUED",
+                        "top_drivers": ["Inventory Tightness"],
+                    },
+                },
+            }
+        )
+        assert "LONG-TERM STRUCTURAL COMMITTEE (lt_committee_v5, as of 2026-11-28" in block
+        assert "20D: BULLISH — active scenario zone +3.0% to +7.5%, committee agreement 78%; top drivers: US Dollar Index, China PMI." in block
+        assert "60D: NEUTRAL — Hold Zone (split committee — wait for breakout), committee agreement 50%." in block
+        assert "120D: BULLISH (UNDERVALUED) — directional regime bias; top drivers: Inventory Tightness." in block
+
+    def test_build_catalyst_prompt_block_formats_radar_and_sentiment_crowding(self) -> None:
+        assert commentary_module._build_catalyst_prompt_block(None, None) == ""
+
+        block = commentary_module._build_catalyst_prompt_block(
+            {
+                "status": "CATALYST_ACTIVE",
+                "net_shock_balance": 0.65,
+                "dominant_cluster": {
+                    "label": "Chilean Mine Disruption",
+                    "direction": "BULLISH",
+                    "distinct_sources": 4,
+                    "severity_score": 0.88,
+                    "top_headlines": [{"title": "Escondida output slowed by maintenance"}],
+                },
+            },
+            {
+                "crowding_regime": "CROWDED_BULL",
+                "contrarian_caution": True,
+                "sentiment_momentum_5d": 0.42,
+            },
+        )
+        assert "PHYSICAL CATALYST RADAR & SENTIMENT CROWDING:" in block
+        assert "Catalyst Radar status CATALYST_ACTIVE, net shock balance +0.65: dominant Chilean Mine Disruption (BULLISH, 4 sources, severity 0.88)." in block
+        assert 'Lead physical/macro wire headline: "Escondida output slowed by maintenance"' in block
+        assert "Sentiment regime context: crowding CROWDED_BULL, contrarian caution ACTIVE, 5d sentiment momentum +0.42." in block
+
+    def test_tft_xai_prompt_block_includes_cone_skew_when_present(self) -> None:
+        summary = _tft_summary() | {"cone_skew_ratio": 1.54, "cone_skew_label": "UPSIDE_SKEW"}
+        block = commentary_module._build_tft_xai_prompt_block(summary, None)
+        assert "80% cone tail asymmetry: UPSIDE_SKEW (1.54x upside/downside tail)." in block
+
+    def test_parse_commentary_payload_preserves_long_term_and_catalyst_replies(self) -> None:
+        import json
+
+        payload = json.dumps(
+            {
+                "stance": "BULLISH",
+                "headline": "Copper tightens on mine news.",
+                "commentary": "**5-Day Outlook**: Constructive copper tone.",
+                "cuprum_daily": {
+                    "mood": "molten_bull",
+                    "greeting": "The forge is warm today.",
+                    "drivers_reply": "Dollar softness helps.",
+                    "outlook_reply": "Five-day cone skews upward.",
+                    "worry_reply": "Watch smelter restocking.",
+                    "board_read_reply": "Tight spreads across the board.",
+                    "long_term_reply": "The 20D structural tide leans warm while 60D waits in a Hold Zone.",
+                    "catalyst_reply": "Chilean mine maintenance is lighting up the physical radar.",
+                },
+            }
+        )
+        stance, text, cuprum_daily = commentary_module._parse_commentary_payload(payload)
+        assert stance == "BULLISH"
+        assert "Constructive copper tone" in text
+        assert cuprum_daily is not None
+        assert cuprum_daily["long_term_reply"] == "The 20D structural tide leans warm while 60D waits in a Hold Zone."
+        assert cuprum_daily["catalyst_reply"] == "Chilean mine maintenance is lighting up the physical radar."
+
+        extracted = commentary_module._extract_fields_regex(
+            '{"stance": "NEUTRAL", "long_term_reply": "Long tide in Hold Zone.", "catalyst_reply": "Radar is quiet."}'
+        )
+        assert extracted["cuprum_daily"]["long_term_reply"] == "Long tide in Hold Zone."
+        assert extracted["cuprum_daily"]["catalyst_reply"] == "Radar is quiet."
+
+    def test_generate_commentary_and_stance_injects_long_term_and_catalyst_context(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        captured: dict = {}
+        settings = SimpleNamespace(
+            openrouter_api_key="test-key",
+            resolved_commentary_model="test/model",
+            openrouter_max_retries=1,
+            openrouter_rpm=18,
+            openrouter_fallback_models_list=[],
+        )
+        monkeypatch.setattr(commentary_module, "get_settings", lambda: settings)
+
+        async def _fake_chat(**kwargs):
+            captured["messages"] = kwargs["messages"]
+            return {
+                "choices": [
+                    {
+                        "message": {
+                            "content": (
+                                '{"stance": "NEUTRAL", "headline": "Balanced.", '
+                                '"commentary": "Steady five-day coil.", '
+                                '"cuprum_daily": {"mood": "tempered_neutral", '
+                                '"greeting": "Embers hold steady.", "drivers_reply": "Dollar steady.", '
+                                '"outlook_reply": "Quiet five-day tape.", "worry_reply": "Manage size.", '
+                                '"board_read_reply": "Sideways pulse.", '
+                                '"long_term_reply": "Committee splits across 60D Hold Zone.", '
+                                '"catalyst_reply": "No major physical shock yet."}}'
+                            )
+                        }
+                    }
+                ]
+            }
+
+        monkeypatch.setattr(commentary_module, "create_chat_completion", _fake_chat)
+
+        result = asyncio.run(
+            commentary_module._generate_commentary_and_stance(
+                current_price=5.12,
+                baseline_price=5.10,
+                predicted_price=5.14,
+                predicted_return=0.0078,
+                sentiment_index=0.02,
+                sentiment_label="Neutral",
+                top_influencers=[],
+                news_count=42,
+                tft_summary=_tft_summary() | {"cone_skew_ratio": 1.32, "cone_skew_label": "UPSIDE_SKEW"},
+                long_term_summary={
+                    "model_version": "lt_committee_v5",
+                    "as_of_date": "2026-11-28",
+                    "horizons": {"60D": {"stance": "NEUTRAL", "signal_active": False}},
+                },
+                catalyst_summary={"status": "CATALYST_ACTIVE", "net_shock_balance": -0.4},
+                sentiment_context={"crowding_regime": "CROWDED_BEAR", "contrarian_caution": True},
+            )
+        )
+        assert result.stance == "NEUTRAL"
+        assert "Steady five-day coil" in result.commentary
+        assert result.cuprum_daily is not None
+        assert result.cuprum_daily["long_term_reply"] == "Committee splits across 60D Hold Zone."
+        assert result.cuprum_daily["catalyst_reply"] == "No major physical shock yet."
+        prompt_text = captured["messages"][1]["content"]
+        assert "LONG-TERM STRUCTURAL COMMITTEE (lt_committee_v5" in prompt_text
+        assert "PHYSICAL CATALYST RADAR & SENTIMENT CROWDING:" in prompt_text
+        assert "80% cone tail asymmetry: UPSIDE_SKEW (1.32x upside/downside tail)." in prompt_text

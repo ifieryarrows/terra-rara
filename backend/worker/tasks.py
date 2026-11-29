@@ -933,6 +933,8 @@ async def _execute_pipeline_stages_v2(
                         "signal_state": tft_report.get("signal_state"),
                         "has_directional_edge": tft_report.get("has_directional_edge"),
                         "neutral_band_pct": tft_report.get("neutral_band_pct"),
+                        "cone_skew_ratio": tft_report.get("cone_skew_ratio"),
+                        "cone_skew_label": tft_report.get("cone_skew_label"),
                         "risk_level": tft_report.get("risk_level"),
                         "reference_price_date": (
                             prediction_block.get("reference_price_date")
@@ -1090,6 +1092,83 @@ async def _execute_pipeline_stages_v2(
             news_count = int(news_count or 0)
             # -------------------------------------------------------------
 
+            # --- Gather fail-open multi-horizon, catalyst & crowding context for Cuprum 2.0 ---
+            long_term_summary: Optional[dict] = None
+            try:
+                from app.long_term_models import LongTermOutlookSnapshot
+
+                lt_row = (
+                    session.query(LongTermOutlookSnapshot)
+                    .filter(LongTermOutlookSnapshot.symbol == "HG=F")
+                    .order_by(LongTermOutlookSnapshot.generated_at.desc())
+                    .first()
+                )
+                if lt_row is not None and isinstance(lt_row.payload_json, dict):
+                    lt_payload = lt_row.payload_json
+                    raw_horizons = lt_payload.get("horizons") or {}
+                    compact_horizons: dict[str, dict] = {}
+                    for hk in ("20D", "60D", "120D"):
+                        h_obj = raw_horizons.get(hk)
+                        if not isinstance(h_obj, dict):
+                            continue
+                        comp = h_obj.get("components") or {}
+                        drivers = [
+                            d.get("label")
+                            for d in (h_obj.get("key_drivers") or [])[:3]
+                            if isinstance(d, dict) and d.get("label")
+                        ]
+                        compact_horizons[hk] = {
+                            "stance": h_obj.get("stance"),
+                            "signal_active": h_obj.get("signal_active"),
+                            "valuation_regime": h_obj.get("valuation_regime"),
+                            "scenario_mid_return": h_obj.get("scenario_mid_return"),
+                            "scenario_target_return": h_obj.get("scenario_target_return"),
+                            "consensus_agreement": comp.get("consensus_agreement"),
+                            "top_drivers": drivers,
+                        }
+                    if compact_horizons:
+                        long_term_summary = {
+                            "model_version": lt_row.model_version or lt_payload.get("model_version"),
+                            "as_of_date": lt_row.as_of_date or lt_payload.get("as_of_date"),
+                            "horizons": compact_horizons,
+                        }
+            except Exception as lt_ctx_exc:
+                logger.debug(f"[run_id={run_id}] Stage 6 long-term context unavailable: {lt_ctx_exc}")
+
+            catalyst_summary: Optional[dict] = None
+            try:
+                from app.catalyst_radar import build_catalyst_radar
+
+                catalyst_summary = build_catalyst_radar(session)
+            except Exception as cat_exc:
+                logger.debug(f"[run_id={run_id}] Stage 6 catalyst radar unavailable: {cat_exc}")
+
+            sentiment_context: Optional[dict] = None
+            try:
+                from app.models import DailySentimentV2
+
+                v2_recent = (
+                    session.query(DailySentimentV2)
+                    .order_by(DailySentimentV2.date.desc())
+                    .limit(6)
+                    .all()
+                )
+                mom5 = None
+                if len(v2_recent) >= 2 and v2_recent[0].sentiment_index is not None and v2_recent[-1].sentiment_index is not None:
+                    mom5 = round(float(v2_recent[0].sentiment_index) - float(v2_recent[-1].sentiment_index), 4)
+                crowding = (
+                    "CROWDED_BULLISH"
+                    if sentiment_index >= 0.30
+                    else ("CROWDED_BEARISH" if sentiment_index <= -0.30 else "BALANCED")
+                )
+                sentiment_context = {
+                    "crowding_regime": crowding,
+                    "contrarian_caution": bool(abs(sentiment_index) >= 0.30),
+                    "sentiment_momentum_5d": mom5,
+                }
+            except Exception as sent_ctx_exc:
+                logger.debug(f"[run_id={run_id}] Stage 6 sentiment crowding unavailable: {sent_ctx_exc}")
+
             await generate_and_save_commentary(
                 session=session,
                 symbol="HG=F",
@@ -1106,6 +1185,9 @@ async def _execute_pipeline_stages_v2(
                 model_status_note=model_status_note,
                 tft_explain=tft_explain_payload,
                 tft_summary=tft_commentary_summary,
+                long_term_summary=long_term_summary,
+                catalyst_summary=catalyst_summary,
+                sentiment_context=sentiment_context,
             )
             session.commit()
 
