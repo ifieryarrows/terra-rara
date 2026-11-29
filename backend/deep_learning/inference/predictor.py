@@ -1383,6 +1383,87 @@ def reset_cached_predictor() -> None:
     _predictor = None
 
 
+def _resolve_weekly_signal_bands(
+    cfg_forecast: Any,
+    metadata: Optional[dict[str, Any]],
+) -> tuple[float, float]:
+    """Scale 5D neutral/strong signal thresholds by promoted model magnitude ratio.
+
+    Attenuated high-DA models (e.g. Chronos-2 + TFT blends with OOS DA >= 53%
+    and magnitude_ratio < 0.50) produce realistic small medians whose genuine
+    directional signal would otherwise be silenced by a fixed +/-0.30% gate.
+    """
+    import math
+
+    base_neutral = float(getattr(cfg_forecast, "weekly_direction_threshold", 0.003))
+    base_strong = float(getattr(cfg_forecast, "weekly_strong_direction_threshold", 0.0085))
+    min_neutral = float(getattr(cfg_forecast, "weekly_min_adaptive_threshold", 0.0012))
+    min_strong = float(getattr(cfg_forecast, "weekly_strong_min_adaptive_threshold", 0.0040))
+    min_oos_da = float(getattr(cfg_forecast, "weekly_adaptive_min_oos_da", 0.53))
+
+    if not isinstance(metadata, dict):
+        return base_neutral, base_strong
+    metrics = metadata.get("metrics") or metadata.get("test_metrics") or {}
+    if not isinstance(metrics, dict):
+        return base_neutral, base_strong
+
+    raw_mag = metrics.get("weekly_magnitude_ratio")
+    raw_da = metrics.get("weekly_directional_accuracy")
+    try:
+        mag_ratio = float(raw_mag) if raw_mag is not None else None
+    except (TypeError, ValueError):
+        mag_ratio = None
+    try:
+        oos_da = float(raw_da) if raw_da is not None else None
+    except (TypeError, ValueError):
+        oos_da = None
+
+    if (
+        mag_ratio is None
+        or not math.isfinite(mag_ratio)
+        or mag_ratio <= 0.0
+        or mag_ratio >= 0.50
+    ):
+        return base_neutral, base_strong
+    if oos_da is not None and math.isfinite(oos_da) and oos_da < min_oos_da:
+        return base_neutral, base_strong
+
+    scale = max(0.40, min(1.0, mag_ratio / 0.50))
+    neutral_band = max(min_neutral, round(base_neutral * scale, 5))
+    strong_band = max(min_strong, round(base_strong * scale, 5))
+    return neutral_band, strong_band
+
+
+def _compute_cone_skew(
+    q10: Optional[float],
+    q90: Optional[float],
+) -> tuple[Optional[float], Optional[str]]:
+    """Compute calibrated 80% tail asymmetry ratio ``max(q90, 0) / max(-q10, 0)``."""
+    import math
+
+    try:
+        f_q10 = float(q10) if q10 is not None else None
+        f_q90 = float(q90) if q90 is not None else None
+    except (TypeError, ValueError):
+        return None, None
+    if f_q10 is None or f_q90 is None or not (math.isfinite(f_q10) and math.isfinite(f_q90)):
+        return None, None
+
+    up_tail = max(f_q90, 0.0)
+    down_tail = max(-f_q10, 0.0)
+    if up_tail <= 1e-4 or down_tail <= 1e-4:
+        return None, None
+
+    ratio = round(up_tail / down_tail, 2)
+    if ratio >= 1.15:
+        label = "UPSIDE_SKEW"
+    elif ratio <= 0.87:
+        label = "DOWNSIDE_SKEW"
+    else:
+        label = "BALANCED"
+    return ratio, label
+
+
 def generate_tft_analysis(
     session,
     symbol: str = TARGET_SYMBOL,
@@ -1410,10 +1491,11 @@ def generate_tft_analysis(
 
     weekly_ret = prediction.get("weekly_return", 0.0)
     t1_ret = prediction.get("predicted_return_median", 0.0)
+    neutral_band, strong_band = _resolve_weekly_signal_bands(predictor.cfg.forecast, metadata)
 
-    if weekly_ret > predictor.cfg.forecast.weekly_direction_threshold:
+    if weekly_ret > neutral_band:
         direction = "BULLISH"
-    elif weekly_ret < -predictor.cfg.forecast.weekly_direction_threshold:
+    elif weekly_ret < -neutral_band:
         direction = "BEARISH"
     else:
         direction = "NEUTRAL"
@@ -1450,6 +1532,7 @@ def generate_tft_analysis(
 
     weekly_q10 = prediction.get("weekly_return_q10_calibrated")
     weekly_q90 = prediction.get("weekly_return_q90_calibrated")
+    cone_skew_ratio, cone_skew_label = _compute_cone_skew(weekly_q10, weekly_q90)
     width_5d = (
         float(weekly_q90) - float(weekly_q10)
         if weekly_q10 is not None and weekly_q90 is not None
@@ -1476,10 +1559,6 @@ def generate_tft_analysis(
         weekly_regime = "neutral_range"
 
     volatility_stress = prediction.get("volatility_stress")
-    neutral_band = float(predictor.cfg.forecast.weekly_direction_threshold)
-    strong_band = float(
-        getattr(predictor.cfg.forecast, "weekly_strong_direction_threshold", 0.0085)
-    )
     neutral_band_pct = round(neutral_band * 100.0, 2)
     has_directional_edge = direction != "NEUTRAL"
     abs_weekly_ret = abs(float(weekly_ret or 0.0))
@@ -1510,6 +1589,8 @@ def generate_tft_analysis(
         "signal_state": signal_state,
         "has_directional_edge": has_directional_edge,
         "neutral_band_pct": neutral_band_pct,
+        "cone_skew_ratio": cone_skew_ratio,
+        "cone_skew_label": cone_skew_label,
         "primary_horizon": "5D",
         "primary_forecast_return": weekly_ret,
         "primary_forecast_q10": weekly_q10,
@@ -1527,6 +1608,8 @@ def generate_tft_analysis(
             "signal_state": signal_state,
             "has_directional_edge": has_directional_edge,
             "neutral_band_pct": neutral_band_pct,
+            "cone_skew_ratio": cone_skew_ratio,
+            "cone_skew_label": cone_skew_label,
             "t1_impulse": t1_impulse,
             "t1_return": t1_ret,
             "regime": weekly_regime,

@@ -828,6 +828,7 @@ describe('OverviewPage unboxed workspace streams, horizon separation & Cuprum in
 
     expect(await screen.findByText('NO CLEAR EDGE')).toBeInTheDocument();
     expect(screen.getByTestId('tft-5d-bias-headline')).toHaveTextContent('RANGE-BOUND');
+    expect(screen.getByTestId('tft-5d-cone-skew')).toHaveTextContent('Upside Skew 6.37×');
     expect(screen.queryByText('SLIGHT BULLISH')).not.toBeInTheDocument();
     expect(screen.getByText(/Inside ±0\.3% 5D noise band/i)).toBeInTheDocument();
     expect(screen.getAllByText(/±2\.8% 1σ/i).length).toBeGreaterThanOrEqual(2);

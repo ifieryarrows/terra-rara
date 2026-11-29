@@ -98,6 +98,9 @@ class ForecastContractConfig:
     material_move_vol_multiple: float = 0.75
     weekly_direction_threshold: float = 0.003
     weekly_strong_direction_threshold: float = 0.0085
+    weekly_min_adaptive_threshold: float = 0.0012
+    weekly_strong_min_adaptive_threshold: float = 0.0040
+    weekly_adaptive_min_oos_da: float = 0.53
     t1_direction_threshold: float = 0.002
 
 

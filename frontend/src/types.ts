@@ -65,6 +65,8 @@ export interface WeeklyForecastBlock {
   signal_state?: 'NO_EDGE' | 'SLIGHT_BULLISH' | 'STRONG_BULLISH' | 'SLIGHT_BEARISH' | 'STRONG_BEARISH' | string | null;
   has_directional_edge?: boolean | null;
   neutral_band_pct?: number | null;
+  cone_skew_ratio?: number | null;
+  cone_skew_label?: 'UPSIDE_SKEW' | 'DOWNSIDE_SKEW' | 'BALANCED' | string | null;
   t1_impulse?: "BULLISH" | "BEARISH" | "NEUTRAL" | string;
   t1_return?: number | null;
   regime?: string | null;
@@ -283,6 +285,8 @@ export interface TFTAnalysisResponse {
   signal_state?: 'NO_EDGE' | 'SLIGHT_BULLISH' | 'STRONG_BULLISH' | 'SLIGHT_BEARISH' | 'STRONG_BEARISH' | string;
   has_directional_edge?: boolean;
   neutral_band_pct?: number;
+  cone_skew_ratio?: number | null;
+  cone_skew_label?: 'UPSIDE_SKEW' | 'DOWNSIDE_SKEW' | 'BALANCED' | string | null;
   primary_horizon?: string | null;
   primary_forecast_return?: number | null;
   primary_forecast_q10?: number | null;

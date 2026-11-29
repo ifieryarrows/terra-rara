@@ -446,3 +446,75 @@ class TestHonestLowSignalAndVolatilityFraming:
         assert strong_bear["direction"] == "BEARISH"
         assert strong_bear["signal_state"] == "STRONG_BEARISH"
         assert strong_bear["has_directional_edge"] is True
+
+    def test_generate_tft_analysis_adapts_band_for_attenuated_high_da_model_and_computes_skew(self, monkeypatch):
+        from deep_learning.config import get_tft_config
+        from deep_learning.inference import predictor as pred_mod
+
+        cfg = get_tft_config()
+
+        def _run(weekly_ret: float, q10: float, q90: float, meta: dict | None) -> dict:
+            fake_pred = {
+                "weekly_return": weekly_ret,
+                "predicted_return_median": weekly_ret / 5.0,
+                "volatility_estimate": 0.016,
+                "weekly_return_q10_calibrated": q10,
+                "weekly_return_q90_calibrated": q90,
+                "is_forecast_healthy": True,
+                "is_stale": False,
+                "baseline_staleness_days": 0,
+            }
+
+            class _FakePredictor:
+                def __init__(self):
+                    self.cfg = cfg
+
+                def predict(self, *_a, **_k):
+                    return dict(fake_pred)
+
+                def get_model_metadata(self, *_a, **_k):
+                    return meta
+
+            monkeypatch.setattr(pred_mod, "get_tft_predictor", lambda: _FakePredictor())
+            return pred_mod.generate_tft_analysis(session=None)
+
+        high_da_meta = {
+            "metrics": {
+                "weekly_magnitude_ratio": 0.193,
+                "weekly_directional_accuracy": 0.621,
+            }
+        }
+        # -0.18% exceeds the adaptive 0.12% noise floor on an attenuated 62.1%-DA blend
+        tilt = _run(-0.0018, -0.082, 0.083, high_da_meta)
+        assert tilt["neutral_band_pct"] == pytest.approx(0.12)
+        assert tilt["direction"] == "BEARISH"
+        assert tilt["signal_state"] == "SLIGHT_BEARISH"
+        assert tilt["has_directional_edge"] is True
+        assert tilt["cone_skew_ratio"] == pytest.approx(1.01)
+        assert tilt["cone_skew_label"] == "BALANCED"
+
+        # Near-zero return still stays inside the 0.12% floor
+        flat = _run(-0.0005, -0.039, 0.060, high_da_meta)
+        assert flat["direction"] == "NEUTRAL"
+        assert flat["signal_state"] == "NO_EDGE"
+        assert flat["cone_skew_ratio"] == pytest.approx(1.54)
+        assert flat["cone_skew_label"] == "UPSIDE_SKEW"
+
+        # +0.76% exceeds adaptive strong threshold (0.40%) -> STRONG_BULLISH
+        strong = _run(0.0076, -0.060, 0.035, high_da_meta)
+        assert strong["direction"] == "BULLISH"
+        assert strong["signal_state"] == "STRONG_BULLISH"
+        assert strong["cone_skew_ratio"] == pytest.approx(0.58)
+        assert strong["cone_skew_label"] == "DOWNSIDE_SKEW"
+
+        # Low-DA model does NOT relax the conservative 0.30% band
+        low_da_meta = {
+            "metrics": {
+                "weekly_magnitude_ratio": 0.193,
+                "weekly_directional_accuracy": 0.48,
+            }
+        }
+        conservative = _run(-0.0018, -0.04, 0.04, low_da_meta)
+        assert conservative["neutral_band_pct"] == pytest.approx(0.30)
+        assert conservative["direction"] == "NEUTRAL"
+        assert conservative["signal_state"] == "NO_EDGE"

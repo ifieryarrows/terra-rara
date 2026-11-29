@@ -58,6 +58,8 @@ class WeeklyForecastBlock(BaseModel):
     )
     has_directional_edge: Optional[bool] = Field(None, description="True only when |expected_return| exceeds the 5D noise band")
     neutral_band_pct: Optional[float] = Field(None, description="Symmetric 5D neutral noise band in percent")
+    cone_skew_ratio: Optional[float] = Field(None, description="80% cone upside/downside tail ratio max(q90,0)/max(-q10,0)")
+    cone_skew_label: Optional[str] = Field(None, description="UPSIDE_SKEW | DOWNSIDE_SKEW | BALANCED")
     t1_impulse: Optional[str] = None
     t1_return: Optional[float] = None
     regime: Optional[str] = None

@@ -485,6 +485,20 @@ export const OverviewPage = () => {
   // Anything >= 3 calendar days is flagged; 0-2 is considered fresh (weekend).
   const tftBaselineIsStale = tftStalenessDays >= 3;
   const tftWeeklyDa = tftMetrics?.weekly_directional_accuracy;
+  const coneSkewRatio =
+    tftAnalysis?.cone_skew_ratio ??
+    tftAnalysis?.weekly_forecast?.cone_skew_ratio ??
+    (tftWeeklyQ10 != null && tftWeeklyQ90 != null && tftWeeklyQ10 < -1e-4 && tftWeeklyQ90 > 1e-4
+      ? tftWeeklyQ90 / -tftWeeklyQ10
+      : null);
+  const coneSkewBadge =
+    coneSkewRatio != null && Number.isFinite(coneSkewRatio)
+      ? coneSkewRatio >= 1.15
+        ? `Upside Skew ${coneSkewRatio.toFixed(2)}×`
+        : coneSkewRatio <= 0.87
+          ? `Downside Skew ${(1 / coneSkewRatio).toFixed(2)}×`
+          : 'Balanced Cone'
+      : null;
   const tftRiskLevel = tftAnalysis?.risk_level;
   const tftRiskPips = tftRiskLevel === 'HIGH' ? 3 : tftRiskLevel === 'MEDIUM' ? 2 : tftRiskLevel === 'LOW' ? 1 : 0;
   const volStress = tftAnalysis?.volatility_stress ?? tftAnalysis?.weekly_forecast?.volatility_stress ?? tftAnalysis?.prediction?.volatility_stress ?? null;
@@ -902,7 +916,7 @@ export const OverviewPage = () => {
             {showForecast && (
               <GlassCard
                 id="weekly-outlook"
-                eyebrow="02 // 5D WEEKLY PRIMARY · TFT-ASRO"
+                eyebrow="02 // 5D PRIMARY · CHRONOS-2 + TFT-ASRO"
                 title="Weekly model outlook"
                 icon={Brain}
                 colSpan={8}
@@ -972,7 +986,7 @@ export const OverviewPage = () => {
                           </div>
                           {tftSignalDir === 'NEUTRAL' ? (
                             <p className="mt-1.5 text-xs text-slate-400">
-                              Inside ±{(weeklyNeutralBand * 100).toFixed(1)}% 5D noise band — range-bound regime; rely on the ±1σ swing envelope &amp; risk budget.
+                              Inside ±{weeklyNeutralBand < 0.0025 ? (weeklyNeutralBand * 100).toFixed(2) : (weeklyNeutralBand * 100).toFixed(1)}% 5D noise band — range-bound regime; rely on the ±1σ swing envelope &amp; risk budget.
                             </p>
                           ) : (
                             <p className="mt-1.5 text-xs text-slate-400">
@@ -1012,7 +1026,15 @@ export const OverviewPage = () => {
                       <div className="cm-weekly-range">
                         <div className="cm-weekly-range-head">
                           <span>5D Return Envelope {tftCalibrated ? '(Calibrated)' : '(Raw)'}</span>
-                          <span>Q10 · Q50 · Q90</span>
+                          <span className="cm-tabular">
+                            Q10 · Q50 · Q90
+                            {coneSkewBadge ? (
+                              <>
+                                {' · '}
+                                <span data-testid="tft-5d-cone-skew">{coneSkewBadge}</span>
+                              </>
+                            ) : null}
+                          </span>
                         </div>
                         <div className="cm-quantile-spectrum">
                           <div className="cm-quantile-bound">
