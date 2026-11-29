@@ -48,6 +48,8 @@ class AnalysisConfig(BaseModel):
 
     # Retention threshold (note: 0.5 is very strict for weekly data; 0.3 is more reasonable)
     min_is_corr_threshold: float = Field(default=0.3, ge=0, le=1)
+    min_is_predictive_corr: float = Field(default=0.14, ge=0, le=1)
+    min_oos_predictive_corr: float = Field(default=0.14, ge=0, le=1)
 
     # Minimum observations for valid correlation
     min_obs: int = Field(default=104, ge=10)

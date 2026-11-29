@@ -228,3 +228,100 @@ def discover_lead_lag_batch(
     logger.info(f"Lead-lag discovery: {non_zero_lags}/{len(results)} have non-zero optimal lag")
     
     return results
+
+
+def discover_predictive_lead(
+    target: pd.Series,
+    candidate: pd.Series,
+    ticker: str,
+    max_lag: int = 4,
+    min_obs: int = 50,
+) -> LeadLagResult:
+    """
+    Discover strictly causal positive-lag predictive lead (k >= 1 weeks ahead).
+
+    Unlike ``discover_lead_lag``, which tests ``[-max_lag, +max_lag]`` and is
+    typically dominated by contemporaneous ``lag=0`` Pearson correlation, this
+    searches strictly over ``lag in [1, max_lag]`` using Spearman rank
+    correlation so genuine leading macro/demand series (``candidate[t-k]`` ->
+    ``target[t]``) are surfaced without contemporaneous contamination.
+    """
+    result = LeadLagResult(ticker=ticker)
+    if max_lag < 1:
+        result.error = "max_lag_less_than_1"
+        return result
+
+    lag_correlations: dict[int, float] = {}
+    try:
+        for lag in range(1, max_lag + 1):
+            shifted_candidate = candidate.shift(lag)
+            aligned = pd.concat(
+                [target, shifted_candidate],
+                axis=1,
+                keys=["target", "candidate"],
+            ).dropna()
+            if len(aligned) < min_obs:
+                continue
+            corr = aligned["target"].corr(aligned["candidate"], method="spearman")
+            if not pd.isna(corr):
+                lag_correlations[lag] = float(corr)
+
+        if not lag_correlations:
+            result.error = "no_valid_positive_lags"
+            return result
+
+        result.all_lags = lag_correlations
+        best_lag = max(lag_correlations, key=lambda k: abs(lag_correlations[k]))
+        result.best_lag = best_lag
+        result.best_corr = lag_correlations[best_lag]
+        return result
+    except Exception as exc:
+        result.error = f"error_{type(exc).__name__}"
+        logger.debug(f"{ticker}: Predictive lead discovery failed - {exc}")
+        return result
+
+
+def apply_frozen_predictive_lead(
+    target: pd.Series,
+    candidate: pd.Series,
+    ticker: str,
+    frozen_lag: Optional[int],
+    min_obs: int = 20,
+) -> dict:
+    """Evaluate a strictly positive IS-frozen lead lag (k >= 1) on OOS data via Spearman."""
+    if frozen_lag is None or int(frozen_lag) < 1:
+        return {
+            "frozen_lag": frozen_lag,
+            "lag_corr_at_frozen": None,
+            "n_obs": 0,
+            "error": "invalid_predictive_lag",
+        }
+    lag_int = int(frozen_lag)
+    try:
+        shifted_candidate = candidate.shift(lag_int)
+        aligned = pd.concat(
+            [target, shifted_candidate],
+            axis=1,
+            keys=["target", "candidate"],
+        ).dropna()
+        if len(aligned) < min_obs:
+            return {
+                "frozen_lag": lag_int,
+                "lag_corr_at_frozen": None,
+                "n_obs": len(aligned),
+                "error": f"insufficient_obs_{len(aligned)}",
+            }
+        corr = aligned["target"].corr(aligned["candidate"], method="spearman")
+        return {
+            "frozen_lag": lag_int,
+            "lag_corr_at_frozen": float(corr) if not pd.isna(corr) else None,
+            "n_obs": len(aligned),
+            "error": None,
+        }
+    except Exception as exc:
+        return {
+            "frozen_lag": lag_int,
+            "lag_corr_at_frozen": None,
+            "n_obs": 0,
+            "error": f"error_{type(exc).__name__}",
+        }

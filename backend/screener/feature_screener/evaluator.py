@@ -13,7 +13,13 @@ import pandas as pd
 
 from screener.feature_screener.pairwise import compute_pairwise_correlation, PairwiseResult
 from screener.feature_screener.rolling import compute_rolling_correlation, RollingResult
-from screener.feature_screener.lead_lag import discover_lead_lag, apply_frozen_lag, LeadLagResult
+from screener.feature_screener.lead_lag import (
+    discover_lead_lag,
+    apply_frozen_lag,
+    discover_predictive_lead,
+    apply_frozen_predictive_lead,
+    LeadLagResult,
+)
 from screener.feature_screener.partial_corr import compute_partial_correlation, PartialCorrResult
 
 logger = logging.getLogger(__name__)
@@ -32,6 +38,9 @@ class PeriodMetrics:
         self.best_lead_lag_corr: Optional[float] = None
         self.frozen_lag: Optional[int] = None
         self.lag_corr_at_frozen: Optional[float] = None
+        self.predictive_lead_lag: Optional[int] = None
+        self.predictive_lead_corr: Optional[float] = None
+        self.predictive_sign_consistent: Optional[bool] = None
         self.partial_corr: Optional[float] = None
         self.passed_retention: Optional[bool] = None
         self.n_obs: Optional[int] = None
@@ -49,6 +58,9 @@ class PeriodMetrics:
             "best_lead_lag_corr": self.best_lead_lag_corr,
             "frozen_lag": self.frozen_lag,
             "lag_corr_at_frozen": self.lag_corr_at_frozen,
+            "predictive_lead_lag": self.predictive_lead_lag,
+            "predictive_lead_corr": self.predictive_lead_corr,
+            "predictive_sign_consistent": self.predictive_sign_consistent,
             "partial_corr": self.partial_corr,
             "passed_retention": self.passed_retention,
             "n_obs": self.n_obs,
@@ -149,7 +161,9 @@ class Evaluator:
         min_obs: int = 104,
         min_oos_obs: int = 40,
         controls: Optional[dict[str, pd.Series]] = None,
-        enable_partial_corr: bool = True
+        enable_partial_corr: bool = True,
+        min_is_predictive_corr: float = 0.14,
+        mandatory_tickers: Optional[set[str]] = None,
     ):
         """
         Initialize evaluator.
@@ -181,6 +195,8 @@ class Evaluator:
         self.min_oos_obs = min_oos_obs
         self.controls = controls or {}
         self.enable_partial_corr = enable_partial_corr
+        self.min_is_predictive_corr = float(min_is_predictive_corr)
+        self.mandatory_tickers = set(mandatory_tickers or set())
         
         # Split target
         self.target_is, self.target_oos = split_by_date(
@@ -265,7 +281,7 @@ class Evaluator:
             eval_result.is_metrics.rolling_corr_std = rolling_is.rolling_corr_std
             eval_result.is_metrics.sign_flip_count = rolling_is.sign_flip_count
         
-        # Lead-lag discovery
+        # Lead-lag discovery (all lags [-max, +max]) + strictly causal positive-lag lead (k >= 1)
         lead_lag_is = discover_lead_lag(
             target=self.target_is,
             candidate=candidate_is,
@@ -276,6 +292,16 @@ class Evaluator:
         if lead_lag_is.valid:
             eval_result.is_metrics.best_lead_lag = lead_lag_is.best_lag
             eval_result.is_metrics.best_lead_lag_corr = lead_lag_is.best_corr
+
+        predictive_lead_is = discover_predictive_lead(
+            target=self.target_is,
+            candidate=candidate_is,
+            ticker=ticker,
+            max_lag=self.lead_lag_max,
+        )
+        if predictive_lead_is.valid:
+            eval_result.is_metrics.predictive_lead_lag = predictive_lead_is.best_lag
+            eval_result.is_metrics.predictive_lead_corr = predictive_lead_is.best_corr
         
         # Partial correlation
         if self.enable_partial_corr and self.controls_is:
@@ -289,13 +315,19 @@ class Evaluator:
                 eval_result.is_metrics.partial_corr = partial_is.partial_corr
                 eval_result.fitted_partial_params = partial_is.fitted_params
         
-        # Retention check
-        if pairwise_is.pearson is not None:
-            eval_result.is_metrics.passed_retention = (
-                abs(pairwise_is.pearson) >= self.min_is_corr_threshold
-            )
-        else:
-            eval_result.is_metrics.passed_retention = False
+        # Dual-path IS retention: contemporaneous correlation OR causal positive-lag lead OR mandatory core driver
+        has_contemp_edge = (
+            pairwise_is.pearson is not None
+            and abs(pairwise_is.pearson) >= self.min_is_corr_threshold
+        )
+        has_predictive_edge = (
+            eval_result.is_metrics.predictive_lead_corr is not None
+            and abs(eval_result.is_metrics.predictive_lead_corr) >= self.min_is_predictive_corr
+        )
+        is_mandatory = ticker in self.mandatory_tickers
+        eval_result.is_metrics.passed_retention = bool(
+            has_contemp_edge or has_predictive_edge or is_mandatory
+        )
         
         # ========== OOS Analysis (only if passed IS) ==========
         
@@ -348,6 +380,24 @@ class Evaluator:
             frozen_lag=frozen_lag
         )
         eval_result.oos_metrics.lag_corr_at_frozen = frozen_result.get("lag_corr_at_frozen")
+
+        # Apply frozen strictly positive predictive lead (k >= 1) and verify IS/OOS sign agreement
+        if predictive_lead_is.valid and predictive_lead_is.best_lag >= 1:
+            eval_result.oos_metrics.predictive_lead_lag = predictive_lead_is.best_lag
+            pred_oos = apply_frozen_predictive_lead(
+                target=self.target_oos,
+                candidate=candidate_oos,
+                ticker=ticker,
+                frozen_lag=predictive_lead_is.best_lag,
+            )
+            oos_pred_c = pred_oos.get("lag_corr_at_frozen")
+            eval_result.oos_metrics.predictive_lead_corr = oos_pred_c
+            if oos_pred_c is not None and eval_result.is_metrics.predictive_lead_corr is not None:
+                eval_result.oos_metrics.predictive_sign_consistent = bool(
+                    float(oos_pred_c) * float(eval_result.is_metrics.predictive_lead_corr) > 0.0
+                )
+            else:
+                eval_result.oos_metrics.predictive_sign_consistent = False
         
         # Partial correlation (with frozen params)
         if self.enable_partial_corr and self.controls_oos and eval_result.fitted_partial_params:

@@ -26,9 +26,9 @@ ERO,miner_mid,copper_regional
 HBM.TO,miner_mid,copper_regional
 NEXA,miner_mid,copper_regional
 
-# Junior Copper/Exploration
-ARIS,miner_junior,copper_junior
-EDV.TO,miner_junior,copper_junior
+# Junior Copper/Exploration & Gold-Focused Miners
+ARIS,miner_gold,copper_junior
+EDV.TO,miner_gold,copper_junior
 # FIL.TO,miner_junior,copper_junior (removed: delisted/acquired)
 LAC,miner_junior,copper_junior
 # COP.AX and NOVR were removed: Yahoo returned persistent quote-not-found
@@ -79,6 +79,8 @@ USDU,macro_currency,macro_core
 # Commodity Currencies
 FXA,macro_currency,commodity_fx
 FXC,macro_currency,commodity_fx
+AUDUSD=X,macro_currency,commodity_fx
+CLP=X,macro_currency,commodity_fx
 EWZ,macro_currency,commodity_fx
 EWW,macro_currency,commodity_fx
 
@@ -146,11 +148,12 @@ ZW=F,commodity_agri,commodity_agri
 
 # ============= RATES =============
 
-# US Treasuries
+# US Treasuries & Yields
 IEF,rates_proxy,rates_core
 TLT,rates_proxy,rates_core
 SHY,rates_proxy,rates_short
 GOVT,rates_proxy,rates_broad
+^TNX,rates_proxy,rates_core
 
 # TIPS
 TIP,rates_inflation,rates_inflation
@@ -262,6 +265,7 @@ BLNK,ev_charging,ev_charging
 # ============= TECH/SEMIS (COPPER DEMAND) =============
 
 # Semis
+SMH,tech_semi,semi_core
 NVDA,tech_semi,semi_core
 AMD,tech_semi,semi_core
 INTC,tech_semi,semi_core
@@ -342,6 +346,7 @@ EWW,em_mexico,em_commodity
 EWC,em_canada,em_commodity
 EZA,em_southafrica,em_commodity
 EWA,em_australia,em_commodity
+EWY,em_asia,em_commodity
 
 # ============= EUROPE =============
 

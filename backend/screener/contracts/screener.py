@@ -65,6 +65,9 @@ class PeriodMetrics(BaseModel):
     best_lead_lag_corr: Optional[float] = None
     frozen_lag: Optional[int] = None  # OOS only
     lag_corr_at_frozen: Optional[float] = None  # OOS only
+    predictive_lead_lag: Optional[int] = None
+    predictive_lead_corr: Optional[float] = None
+    predictive_sign_consistent: Optional[bool] = None
     
     # Partial correlation
     partial_corr: Optional[float] = None

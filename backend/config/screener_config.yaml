@@ -61,16 +61,18 @@ analysis:
   # Epsilon for sign flip detection (ignore near-zero correlations)
   sign_flip_epsilon: 0.05
 
-  # Minimum IS correlation to proceed to OOS evaluation
+  # Minimum IS correlation to proceed to OOS evaluation (contemporaneous OR predictive lead)
   min_is_corr_threshold: 0.3
+  min_is_predictive_corr: 0.14
+  min_oos_predictive_corr: 0.14
 
   # Minimum observations for valid correlation (IS ~2y, OOS ~1y rolling)
   min_obs: 104
   min_oos_obs: 40
 
   # Composite scoring and redundancy pruning
-  max_candidate_pairwise_corr: 0.85
-  partial_corr_weight: 0.20
+  max_candidate_pairwise_corr: 0.78
+  partial_corr_weight: 0.24
   lead_lag_bonus: 0.08
 
   # Control variables for partial correlation

@@ -162,7 +162,9 @@ class FeatureScreener:
             min_obs=self.config.analysis.min_obs,
             min_oos_obs=self.config.analysis.min_oos_obs,
             controls=controls,
-            enable_partial_corr=self.config.analysis.enable_partial_corr
+            enable_partial_corr=self.config.analysis.enable_partial_corr,
+            min_is_predictive_corr=self.config.analysis.min_is_predictive_corr,
+            mandatory_tickers={"DX-Y.NYB", "CL=F"},
         )
         
         # Prepare candidates (excluding target and controls)
@@ -237,46 +239,59 @@ class FeatureScreener:
     
     def _compute_score(self, eval_result: CandidateEvaluation) -> float:
         """
-        Compute composite score incorporating partial corr and predictive lead-lag.
-
-        Weights:
-        - IS Pearson correlation: 0.28
-        - OOS Pearson correlation: 0.28
-        - Incremental signal beyond DXY/SP500 (`partial_corr`): `partial_corr_weight` (0.20)
-        - Rolling stability: 0.16
-        - Sign consistency: 0.08
-        - Predictive lead-lag bonus (`frozen_lag > 0` with `|r| >= 0.20`): `lead_lag_bonus` (0.08)
+        Compute composite score rewarding strictly causal predictive leads,
+        incremental signal beyond DXY/SP500 (`partial_corr`), and IS/OOS
+        sign-consistent co-movement.
         """
         score = 0.0
         w_partial = float(self.config.analysis.partial_corr_weight)
         lead_bonus = float(self.config.analysis.lead_lag_bonus)
 
-        if eval_result.is_metrics.pearson is not None:
-            score += abs(eval_result.is_metrics.pearson) * 0.28
+        is_p = eval_result.is_metrics.pearson
+        oos_p = eval_result.oos_metrics.pearson if eval_result.oos_metrics else None
+        is_lead_c = eval_result.is_metrics.predictive_lead_corr
+        oos_lead_c = eval_result.oos_metrics.predictive_lead_corr if eval_result.oos_metrics else None
+        lead_consistent = bool(
+            eval_result.oos_metrics
+            and eval_result.oos_metrics.predictive_sign_consistent
+            and oos_lead_c is not None
+        )
 
-        if eval_result.oos_metrics and eval_result.oos_metrics.pearson is not None:
-            score += abs(eval_result.oos_metrics.pearson) * 0.28
-        elif eval_result.is_metrics.pearson is not None:
-            score += abs(eval_result.is_metrics.pearson) * 0.14
+        # 1. Strictly causal predictive lead (weight 0.26; requires IS/OOS sign agreement)
+        if lead_consistent and oos_lead_c is not None:
+            score += abs(oos_lead_c) * 0.26
+        elif eval_result.oos_metrics is None and is_lead_c is not None:
+            score += abs(is_lead_c) * 0.10
 
+        # 2. Incremental partial correlation beyond equity/USD controls (weight 0.24 default)
         if eval_result.oos_metrics and eval_result.oos_metrics.partial_corr is not None:
             score += abs(eval_result.oos_metrics.partial_corr) * w_partial
         elif eval_result.is_metrics.partial_corr is not None:
             score += abs(eval_result.is_metrics.partial_corr) * (w_partial * 0.5)
 
+        # 3. Sign-consistent contemporaneous IS/OOS strength (weight 0.22; penalized on flip)
+        if is_p is not None and oos_p is not None:
+            if is_p * oos_p > 0:
+                score += ((abs(is_p) + abs(oos_p)) * 0.5) * 0.22
+            else:
+                score += abs(oos_p) * 0.08
+        elif oos_p is not None:
+            score += abs(oos_p) * 0.18
+        elif is_p is not None:
+            score += abs(is_p) * 0.11
+
+        # 4. Rolling stability (weight 0.16)
         if eval_result.is_metrics.rolling_corr_std is not None:
             stability = max(0.0, 1.0 - eval_result.is_metrics.rolling_corr_std / 0.3)
             score += stability * 0.16
 
+        # 5. Sign consistency across rolling windows (weight 0.12)
         if eval_result.is_metrics.sign_flip_count is not None:
             consistency = max(0.0, 1.0 - eval_result.is_metrics.sign_flip_count / 5.0)
-            score += consistency * 0.08
+            score += consistency * 0.12
 
-        if (
-            eval_result.oos_metrics
-            and (eval_result.oos_metrics.frozen_lag or 0) > 0
-            and abs(eval_result.oos_metrics.lag_corr_at_frozen or 0.0) >= 0.20
-        ):
+        # 6. Bonus for meaningful sign-consistent OOS predictive lead (|r| >= 0.18 at k >= 1)
+        if lead_consistent and oos_lead_c is not None and abs(oos_lead_c) >= 0.18:
             score += lead_bonus
 
         return round(score, 4)
@@ -443,6 +458,8 @@ class FeatureScreener:
             sign_flip_count=eval_result.is_metrics.sign_flip_count,
             best_lead_lag=eval_result.is_metrics.best_lead_lag,
             best_lead_lag_corr=eval_result.is_metrics.best_lead_lag_corr,
+            predictive_lead_lag=eval_result.is_metrics.predictive_lead_lag,
+            predictive_lead_corr=eval_result.is_metrics.predictive_lead_corr,
             partial_corr=eval_result.is_metrics.partial_corr,
             passed_retention=eval_result.is_metrics.passed_retention,
             n_obs=eval_result.is_metrics.n_obs,
@@ -461,6 +478,9 @@ class FeatureScreener:
                 sign_flip_count=eval_result.oos_metrics.sign_flip_count,
                 frozen_lag=eval_result.oos_metrics.frozen_lag,
                 lag_corr_at_frozen=eval_result.oos_metrics.lag_corr_at_frozen,
+                predictive_lead_lag=eval_result.oos_metrics.predictive_lead_lag,
+                predictive_lead_corr=eval_result.oos_metrics.predictive_lead_corr,
+                predictive_sign_consistent=eval_result.oos_metrics.predictive_sign_consistent,
                 partial_corr=eval_result.oos_metrics.partial_corr,
                 n_obs=eval_result.oos_metrics.n_obs,
                 first_date=eval_result.oos_metrics.first_date,
@@ -513,49 +533,64 @@ class FeatureScreener:
             return {"selected": [], "limits_applied": {}}
         
         # Selection rules version (increment when limits/logic changes)
-        SELECTION_RULES_VERSION = "4.0.0"  # v4.0: unified min_oos_obs + pairwise redundancy pruning
+        SELECTION_RULES_VERSION = "5.0.0"  # v5.0: dual-track predictive lead + orthogonal macro/demand whitelist
 
         # Global cap - hard limit on total selected
-        MAX_SELECTED_TOTAL = 20
+        MAX_SELECTED_TOTAL = 18
+
+        min_oos_predictive_corr = float(getattr(self.config.analysis, "min_oos_predictive_corr", 0.14))
 
         # OOS Quality Gates (unified with Evaluator / AnalysisConfig)
         oos_quality_gates = {
             "min_oos_n_obs": int(self.config.analysis.min_oos_obs),
-            "min_oos_abs_pearson": 0.30,  # abs() to include negative correlations
+            "min_oos_abs_pearson": 0.28,  # structural peer floor (with IS/OOS sign agreement)
+            "min_oos_predictive_corr": min_oos_predictive_corr,  # predictive leader floor (k >= 1)
             "max_oos_rolling_std": 0.25,  # stability requirement
             "max_target_corr": 0.95,      # exclude target copies (only at lag=0)
             "max_candidate_pairwise_corr": float(self.config.analysis.max_candidate_pairwise_corr),
         }
-        
-        # Category limits - WHITELIST approach (default=0)
-        # Only copper-relevant categories are explicitly allowed
+
+        # Category limits - orthogonal WHITELIST approach (default=0)
+        # Eliminates copper miner cloning and unlocks genuine macro & industrial demand proxies.
         category_limits = {
-            # Core copper proxies
+            # Core copper & broad metals ETFs
             "etf_copper": 1,
-            "etf_miners": 1,
             "etf_metals": 1,
-            # Mining sector
-            "miner_major": 4,
-            "miner_mid": 2,
-            "miner_junior": 2,
-            "miner_regional": 1,
-            "miner_diversified": 1,
-            # Macro drivers
-            "macro_currency": 1,
+            # Capped mining sector (avoid 11 collinear miner clones)
+            "miner_major": 2,
+            "miner_mid": 1,
+            "miner_junior": 0,
+            "miner_regional": 0,
+            "miner_diversified": 0,
+            "miner_gold": 0,
+            # Macro, FX, Credit & Rates
+            "macro_currency": 2,
             "macro_china": 1,
             "macro_em": 1,
-            # Commodities
+            "em_asia": 1,
+            "em_broad": 1,
+            "em_commodity": 1,
+            "credit_hy": 1,
+            "rates_proxy": 1,
+            "rates_inflation": 1,
+            # Real economy & industrial copper demand proxies
+            "tech_semi": 1,
+            "tech_semi_equip": 1,
+            "industrial_equipment": 1,
+            "industrial_electrical": 1,
+            "materials_steel": 1,
+            "homebuilder": 1,
+            # Commodities & Risk
             "commodity_base": 1,
             "commodity_energy": 1,
             "commodity_precious": 1,
-            # Risk/volatility proxy
             "index_vol": 1,
             # Default: 0 (whitelist only)
-            "default": 0
+            "default": 0,
         }
-        
-        # Step 1: Apply OOS quality gate
-        quality_passed = []
+
+        # Step 1: Apply dual-track OOS quality gate
+        quality_passed: list[tuple[ScreenerCandidate, str]] = []
         excluded_reasons = {
             "oos_n_obs_too_low": 0,
             "oos_abs_pearson_too_low": 0,
@@ -565,50 +600,98 @@ class FeatureScreener:
             "oos_pairwise_redundant": 0,
             "category_not_whitelisted": 0,
             "category_limit_reached": 0,
-            "global_cap_reached": 0
+            "global_cap_reached": 0,
         }
-        
+
         for candidate in self.output.candidates:
             oos = candidate.oos_metrics
-            
+
             # Check for missing OOS metrics
             if oos is None:
                 excluded_reasons["oos_metrics_missing"] += 1
                 continue
-            
+
             # Gate 1: Min OOS observations
             if oos.n_obs is None or oos.n_obs < oos_quality_gates["min_oos_n_obs"]:
                 excluded_reasons["oos_n_obs_too_low"] += 1
                 continue
-            
-            # Gate 2: Min absolute OOS pearson
-            if oos.pearson is None or abs(oos.pearson) < oos_quality_gates["min_oos_abs_pearson"]:
-                excluded_reasons["oos_abs_pearson_too_low"] += 1
-                continue
-            
-            # Gate 3: Max OOS rolling std (stability)
+
+            # Gate 2: Max OOS rolling std (stability)
             if oos.rolling_corr_std is not None and oos.rolling_corr_std > oos_quality_gates["max_oos_rolling_std"]:
                 excluded_reasons["oos_rolling_std_too_high"] += 1
                 continue
-            
-            # Gate 4: Target redundancy filter (only for contemporaneous, lag=0)
-            # High correlation AT LAG=0 means "target copy", not "leading signal"
+
+            # Gate 3: Target redundancy filter (only for contemporaneous, lag=0)
             frozen_lag = oos.frozen_lag if oos.frozen_lag is not None else candidate.is_metrics.best_lead_lag
-            if frozen_lag == 0 and abs(oos.pearson) > oos_quality_gates["max_target_corr"]:
+            if frozen_lag == 0 and oos.pearson is not None and abs(oos.pearson) > oos_quality_gates["max_target_corr"]:
                 excluded_reasons["oos_target_redundant"] += 1
                 continue
-            
-            quality_passed.append(candidate)
-        
+
+            # Gate 4 (Dual-Track): Structural peer (sign-consistent Pearson >= 0.28) OR causal predictive lead (k >= 1)
+            is_p = candidate.is_metrics.pearson if candidate.is_metrics else None
+            oos_p = oos.pearson
+            contemp_sign_ok = True if (is_p is None or oos_p is None) else (is_p * oos_p > 0)
+            structural_ok = (
+                oos_p is not None
+                and abs(oos_p) >= oos_quality_gates["min_oos_abs_pearson"]
+                and contemp_sign_ok
+            )
+            predictive_ok = bool(
+                oos.predictive_sign_consistent is True
+                and oos.predictive_lead_corr is not None
+                and abs(oos.predictive_lead_corr) >= oos_quality_gates["min_oos_predictive_corr"]
+            )
+
+            if not (structural_ok or predictive_ok):
+                excluded_reasons["oos_abs_pearson_too_low"] += 1
+                continue
+
+            track = "predictive_lead" if predictive_ok and not structural_ok else "structural_peer"
+            quality_passed.append((candidate, track))
+
+        def _sign_label(val: Optional[float]) -> str:
+            if val is None:
+                return "unknown"
+            return "positive" if val >= 0 else "negative"
+
+        def _build_entry(
+            candidate: ScreenerCandidate,
+            selection_source: str,
+            selection_track: str,
+        ) -> dict:
+            is_m = candidate.is_metrics
+            oos = candidate.oos_metrics
+            return {
+                "ticker": candidate.ticker,
+                "category": candidate.category or "other",
+                "selection_source": selection_source,
+                "selection_track": selection_track,
+                "rank": candidate.decision.rank if candidate.decision else None,
+                "score_composite": candidate.decision.score_composite if candidate.decision else None,
+                # IS metrics
+                "is_pearson": is_m.pearson if is_m else None,
+                "is_n_obs": is_m.n_obs if is_m else None,
+                "is_best_lag": is_m.best_lead_lag if is_m else None,
+                "predictive_lead_lag": (oos.predictive_lead_lag if oos else None) or (is_m.predictive_lead_lag if is_m else None),
+                "is_predictive_lead_corr": is_m.predictive_lead_corr if is_m else None,
+                # OOS metrics (full audit)
+                "oos_pearson": oos.pearson if oos else None,
+                "oos_pearson_sign": _sign_label(oos.pearson if oos else None),
+                "oos_n_obs": oos.n_obs if oos else None,
+                "oos_partial_corr": oos.partial_corr if oos else None,
+                "oos_rolling_std": oos.rolling_corr_std if oos else None,
+                "oos_frozen_lag": oos.frozen_lag if oos else None,
+                "oos_lag_corr_at_frozen": oos.lag_corr_at_frozen if oos else None,
+                "oos_predictive_lead_corr": oos.predictive_lead_corr if oos else None,
+                "predictive_sign_consistent": oos.predictive_sign_consistent if oos else None,
+            }
+
         # Step 2: Add MANDATORY core drivers first (always included)
-        # These are known to be predictive regardless of correlation screening
         MANDATORY_SYMBOLS = ["DX-Y.NYB", "CL=F"]  # USD, Oil
-        
+
         mandatory_added = []
         selected = []
-        
-        # Find mandatory symbols in candidates OR raw evaluations (e.g. CL=F may
-        # fail the linear IS correlation floor yet still be a mandatory core driver).
+
         all_candidates_by_ticker = {c.ticker: c for c in self.output.candidates}
         all_evals_by_ticker = {e.ticker: e for e in self.evaluations}
 
@@ -619,51 +702,30 @@ class FeatureScreener:
                     all_evals_by_ticker[ticker], include_in_model=True
                 )
             if candidate is not None:
-                oos = candidate.oos_metrics
-                category = candidate.category or "other"
-                entry = {
-                    "ticker": candidate.ticker,
-                    "category": category,
-                    "selection_source": "mandatory",  # Audit: how this was selected
-                    "rank": candidate.decision.rank if candidate.decision else None,
-                    "score_composite": candidate.decision.score_composite if candidate.decision else None,
-                    # IS metrics
-                    "is_pearson": candidate.is_metrics.pearson if candidate.is_metrics else None,
-                    "is_n_obs": candidate.is_metrics.n_obs if candidate.is_metrics else None,
-                    "is_best_lag": candidate.is_metrics.best_lead_lag if candidate.is_metrics else None,
-                    # OOS metrics
-                    "oos_pearson": oos.pearson if oos else None,
-                    "oos_pearson_sign": "positive" if (oos and oos.pearson and oos.pearson >= 0) else "negative",
-                    "oos_n_obs": oos.n_obs if oos else None,
-                    "oos_partial_corr": oos.partial_corr if oos else None,
-                    "oos_rolling_std": oos.rolling_corr_std if oos else None,
-                    "oos_frozen_lag": oos.frozen_lag if oos else None,
-                    "oos_lag_corr_at_frozen": oos.lag_corr_at_frozen if oos else None,
-                }
-                selected.append(entry)
+                selected.append(_build_entry(candidate, "mandatory", "mandatory"))
                 mandatory_added.append(ticker)
-        
+
         # Step 3: Apply category limits (whitelist) + global cap for screener-selected
-        counts = {}
-        
-        for candidate in quality_passed:
+        counts: dict[str, int] = {}
+
+        for candidate, track in quality_passed:
             # Skip if already added as mandatory
             if candidate.ticker in mandatory_added:
                 continue
-            
+
             # Check global cap (accounting for mandatory already added)
             if len(selected) >= MAX_SELECTED_TOTAL:
                 excluded_reasons["global_cap_reached"] += 1
                 continue
-            
+
             category = candidate.category or "other"
             limit = category_limits.get(category, category_limits["default"])
-            
+
             # Whitelist check: default=0 means non-whitelisted categories are excluded
             if limit == 0:
                 excluded_reasons["category_not_whitelisted"] += 1
                 continue
-            
+
             current = counts.get(category, 0)
             if current >= limit:
                 excluded_reasons["category_limit_reached"] += 1
@@ -677,29 +739,8 @@ class FeatureScreener:
             ):
                 excluded_reasons["oos_pairwise_redundant"] += 1
                 continue
-            
-            # Build detailed entry with full OOS metrics for audit
-            oos = candidate.oos_metrics
-            entry = {
-                "ticker": candidate.ticker,
-                "category": category,
-                "selection_source": "screener",  # Audit: selected by screener
-                "rank": candidate.decision.rank,
-                "score_composite": candidate.decision.score_composite,
-                # IS metrics
-                "is_pearson": candidate.is_metrics.pearson,
-                "is_n_obs": candidate.is_metrics.n_obs,
-                "is_best_lag": candidate.is_metrics.best_lead_lag,
-                # OOS metrics (full audit)
-                "oos_pearson": oos.pearson if oos else None,
-                "oos_pearson_sign": "positive" if (oos and oos.pearson and oos.pearson >= 0) else "negative",
-                "oos_n_obs": oos.n_obs if oos else None,
-                "oos_partial_corr": oos.partial_corr if oos else None,
-                "oos_rolling_std": oos.rolling_corr_std if oos else None,
-                "oos_frozen_lag": oos.frozen_lag if oos else None,
-                "oos_lag_corr_at_frozen": oos.lag_corr_at_frozen if oos else None,
-            }
-            selected.append(entry)
+
+            selected.append(_build_entry(candidate, "screener", track))
             counts[category] = current + 1
         
         # Get universe fingerprint (prefer content_fingerprint)
