@@ -1,4 +1,4 @@
-name: "Model: 5D TFT-ASRO Weekly Training"
+name: "Model: 5D Chronos-2 + TFT Weekly Training"
 
 on:
     schedule:
@@ -388,7 +388,7 @@ jobs:
                       summary_env = __import__("os").environ.get("GITHUB_STEP_SUMMARY", "").strip()
                       if summary_env:
                           with Path(summary_env).open("a", encoding="utf-8") as sf:
-                              sf.write("### 5D TFT-ASRO Weekly Training Metrics\n\n```json\n")
+                              sf.write("### 5D Chronos-2 + TFT Weekly Training Metrics\n\n```json\n")
                               sf.write(json.dumps(summary_metrics, indent=2))
                               sf.write("\n```\n")
                   PY

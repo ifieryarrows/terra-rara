@@ -1,4 +1,4 @@
-name: "Validation: 5D TFT Deterministic Replay"
+name: "Validation: 5D Chronos-2 + TFT Deterministic Replay"
 
 on:
   workflow_dispatch:
@@ -139,7 +139,7 @@ jobs:
         if: always()
         run: |
           {
-            echo "### 5D TFT Deterministic Replay Summary"
+            echo "### 5D Chronos-2 + TFT Deterministic Replay Summary"
             echo ""
             if [ -f /tmp/models/tft/tft_metadata.json ]; then
               echo '```json'

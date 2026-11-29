@@ -190,3 +190,31 @@ jobs:
             echo "- **Differs From Active:** \`${{ steps.update_challenger.outputs.differs_from_active || 'false' }}\`"
             echo "- **Challenger Committed:** \`${{ steps.commit_challenger.outputs.challenger_updated || 'false' }}\`"
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Append selected symbol set table to summary
+        if: always()
+        run: |
+          python - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import json
+          from pathlib import Path
+
+          p = Path("backend/config/symbol_sets/challenger.json")
+          if p.exists():
+              data = json.loads(p.read_text(encoding="utf-8"))
+              sel = data.get("selected") or []
+              lead_n = sum(1 for item in sel if (item.get("predictive_lead_lag") or 0) >= 1 and item.get("predictive_sign_consistent"))
+              print(f"- **Rules Version:** `{data.get('selection_rules_version', 'unknown')}` · **Selected:** `{len(sel)}` · **Causal Leads (k>=1):** `{lead_n}`")
+              print("")
+              print("| Ticker | Category | Track | OOS Pearson | Lead Lag | OOS Lead Corr | Score |")
+              print("| --- | --- | --- | --- | --- | --- | --- |")
+              for item in sel:
+                  oos_p = item.get("oos_pearson")
+                  oos_p_s = f"{oos_p:+.3f}" if isinstance(oos_p, (int, float)) else "n/a"
+                  lag = item.get("predictive_lead_lag")
+                  lag_s = f"+{lag}w" if isinstance(lag, int) and lag >= 1 else "0w"
+                  lc = item.get("oos_predictive_lead_corr")
+                  lc_s = f"{lc:+.3f}" if isinstance(lc, (int, float)) else "n/a"
+                  sc = item.get("score_composite")
+                  sc_s = f"{sc:.3f}" if isinstance(sc, (int, float)) else "n/a"
+                  print(f"| `{item.get('ticker')}` | `{item.get('category')}` | `{item.get('selection_track') or item.get('selection_source')}` | {oos_p_s} | {lag_s} | {lc_s} | {sc_s} |")
+          PY
