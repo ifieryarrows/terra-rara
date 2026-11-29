@@ -29,6 +29,7 @@ WORKDIR /code
 # OS deps: redis-server + supervisor + build tools
 RUN apt-get update && apt-get install -y --no-install-recommends \
     gcc \
+    libgomp1 \
     libpq-dev \
     redis-server \
     supervisor \
