@@ -1,4 +1,4 @@
-name: Champion/Challenger Backtest
+name: "Validation: 5D Walk-Forward Backtest"
 
 on:
     # Manual run from the Actions UI
@@ -151,7 +151,17 @@ jobs:
             - name: Display results
               run: |
                   echo "=== BACKTEST RESULTS ==="
+                  {
+                    echo "### 5D Walk-Forward Backtest Results"
+                    echo ""
+                  } >> "$GITHUB_STEP_SUMMARY"
                   for f in backend/artifacts/backtests/*_report.json; do
                     echo "--- $f ---"
                     python -m json.tool "$f"
+                    {
+                      echo "#### \`$(basename "$f")\`"
+                      echo '```json'
+                      python -m json.tool "$f" | head -n 60
+                      echo '```'
+                    } >> "$GITHUB_STEP_SUMMARY"
                   done

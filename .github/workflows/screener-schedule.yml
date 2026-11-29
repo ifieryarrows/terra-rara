@@ -1,4 +1,4 @@
-name: Screener Pipeline
+name: "Research: Weekly Feature Screener"
 
 on:
   schedule:
@@ -27,6 +27,7 @@ concurrency:
 jobs:
   screener-pipeline:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     permissions:
       contents: write
       actions: write
@@ -42,6 +43,7 @@ jobs:
         with:
           python-version: "3.11"
           cache: "pip"
+          cache-dependency-path: backend/requirements.txt
 
       - name: Install dependencies
         working-directory: backend
@@ -177,3 +179,14 @@ jobs:
             --field oos_end="$TODAY" \
             --field include_tft="true"
           echo "Backtest workflow dispatched successfully"
+
+      - name: Write screener summary
+        if: always()
+        run: |
+          {
+            echo "### Weekly Feature Screener Summary"
+            echo ""
+            echo "- **Symbols Changed vs Challenger:** \`${{ steps.update_challenger.outputs.symbols_changed || 'false' }}\`"
+            echo "- **Differs From Active:** \`${{ steps.update_challenger.outputs.differs_from_active || 'false' }}\`"
+            echo "- **Challenger Committed:** \`${{ steps.commit_challenger.outputs.challenger_updated || 'false' }}\`"
+          } >> "$GITHUB_STEP_SUMMARY"

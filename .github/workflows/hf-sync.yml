@@ -1,8 +1,8 @@
-name: Sync to Hugging Face Space
+name: "CD: Deploy Backend to HF Space"
 
 on:
   workflow_run:
-    workflows: ["Tests"]
+    workflows: ["CI: Tests & Security Audit"]
     types: [completed]
     branches: [main]
   workflow_dispatch:
@@ -14,6 +14,7 @@ concurrency:
 jobs:
   sync-to-hub:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
     env:
       HF_TOKEN: ${{ secrets.HF_TOKEN }}
@@ -74,3 +75,13 @@ jobs:
           )
           print('Upload complete')
           "
+
+      - name: Write deployment summary
+        run: |
+          {
+            echo "### Hugging Face Space Sync Complete"
+            echo ""
+            echo "- **Target Space:** \`ifieryarrows/copper-mind\`"
+            echo "- **Trigger:** \`${{ github.event_name }}\` · **Commit:** \`${{ github.sha }}\`"
+            echo "- **Next:** Once the Space finishes building and reaches \`Running\`, trigger **Pipeline: Daily Forecast & Sentiment Refresh** if you want an immediate snapshot refresh before the next scheduled run."
+          } >> "$GITHUB_STEP_SUMMARY"

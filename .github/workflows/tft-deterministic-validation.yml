@@ -1,4 +1,4 @@
-name: TFT Deterministic Weekly Validation
+name: "Validation: 5D TFT Deterministic Replay"
 
 on:
   workflow_dispatch:
@@ -44,6 +44,9 @@ jobs:
         with:
           python-version: "3.11.15"
           cache: "pip"
+          cache-dependency-path: |
+            backend/requirements.txt
+            backend/constraints-tft.txt
 
       - name: Install backend dependencies
         working-directory: backend
@@ -131,3 +134,18 @@ jobs:
           echo ""
           echo "=== artifact_manifest.json ==="
           cat /tmp/models/tft/artifact_manifest.json || true
+
+      - name: Write validation summary
+        if: always()
+        run: |
+          {
+            echo "### 5D TFT Deterministic Replay Summary"
+            echo ""
+            if [ -f /tmp/models/tft/tft_metadata.json ]; then
+              echo '```json'
+              jq '.test_metrics | {weekly_sample_count, weekly_directional_accuracy, weekly_sharpe_ratio_hac, weekly_mae_vs_naive_zero, weekly_magnitude_ratio, weekly_pi80_coverage, weekly_crps_skill, weekly_ccc, weekly_real_hit_40, weekly_tiny_false_hit_rate}' /tmp/models/tft/tft_metadata.json || true
+              echo '```'
+            else
+              echo "_No tft_metadata.json produced._"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

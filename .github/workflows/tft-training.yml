@@ -1,4 +1,4 @@
-name: TFT-ASRO Training Pipeline
+name: "Model: 5D TFT-ASRO Weekly Training"
 
 on:
     schedule:
@@ -84,6 +84,9 @@ jobs:
               with:
                   python-version: "3.11.15"
                   cache: "pip"
+                  cache-dependency-path: |
+                      backend/requirements.txt
+                      backend/constraints-tft.txt
 
             - name: Install dependencies
               working-directory: backend
@@ -180,6 +183,9 @@ jobs:
               with:
                   python-version: "3.11.15"
                   cache: "pip"
+                  cache-dependency-path: |
+                      backend/requirements.txt
+                      backend/constraints-tft.txt
 
             - name: Install dependencies
               working-directory: backend
@@ -356,19 +362,35 @@ jobs:
                           "weekly_sharpe_ratio",
                           "weekly_sharpe_ratio_hac",
                           "weekly_sharpe_ratio_non_overlapping",
+                          "weekly_non_overlapping_da",
+                          "weekly_non_overlapping_sharpe",
                           "weekly_sortino_ratio",
                           "weekly_mae_vs_naive_zero",
                           "weekly_rmse_vs_naive_zero",
                           "weekly_magnitude_ratio",
                           "weekly_pi80_coverage",
                           "weekly_pi96_coverage",
+                          "weekly_crps_skill",
+                          "weekly_winkler_skill",
+                          "weekly_ccc",
+                          "weekly_real_hit_40",
+                          "weekly_tiny_false_hit_rate",
+                          "weekly_delta_cer_bps",
+                          "weekly_clark_west_p",
                           "directional_accuracy",
                           "sharpe_ratio",
                           "mae_vs_naive_zero",
                           "variance_ratio",
                       )
+                      summary_metrics = {k: tm.get(k) for k in metric_keys if k in tm}
                       print("--- OOS Test Metrics ---")
-                      print(json.dumps({k: tm.get(k) for k in metric_keys if k in tm}, indent=2))
+                      print(json.dumps(summary_metrics, indent=2))
+                      summary_env = __import__("os").environ.get("GITHUB_STEP_SUMMARY", "").strip()
+                      if summary_env:
+                          with Path(summary_env).open("a", encoding="utf-8") as sf:
+                              sf.write("### 5D TFT-ASRO Weekly Training Metrics\n\n```json\n")
+                              sf.write(json.dumps(summary_metrics, indent=2))
+                              sf.write("\n```\n")
                   PY
                   ls -la /tmp/models/tft/ 2>/dev/null || echo "No model directory"
                   ls -la /tmp/models/tft/checkpoints/ 2>/dev/null || echo "No checkpoints"
