@@ -247,6 +247,18 @@ def run_audit(
                 fh.write("\n\n")
             fh.write(markdown + "\n")
 
+    if not audit_payload["all_passed"]:
+        breach_parts: list[str] = []
+        for hkey, gate_info in (audit_payload.get("gates") or {}).items():
+            if not gate_info.get("passed"):
+                reasons = "; ".join(gate_info.get("blocking_reasons") or ["failed"])
+                breach_parts.append(f"{hkey}: {reasons}")
+        breach_summary = " | ".join(breach_parts) or "Quality Gate breach"
+        if os.environ.get("GITHUB_ACTIONS") == "true":
+            level = "::error::" if strict else "::warning::"
+            suffix = "" if strict else " (non-strict)"
+            print(f"{level}Long-Term v5 Quality Gate BREACH{suffix}: {breach_summary}")
+
     if strict and not audit_payload["all_passed"]:
         return 1
     return 0

@@ -72,10 +72,10 @@ jobs:
 
         steps:
             - name: Checkout repository
-              uses: actions/checkout@v4
+              uses: actions/checkout@v7
 
             - name: Set up Python
-              uses: actions/setup-python@v5
+              uses: actions/setup-python@v7
               with:
                   python-version: "3.11.15"
                   cache: "pip"
@@ -89,7 +89,7 @@ jobs:
                   pip install -r backend/requirements.txt -c backend/constraints-tft.txt
 
             - name: Cache and build native Rust acceleration (copper_rust_accel)
-              uses: actions/cache@v4
+              uses: actions/cache@v6
               id: rust-wheel-cache
               with:
                   path: /tmp/rust-wheels
@@ -142,7 +142,7 @@ jobs:
                     $TFT_FLAG
 
             - name: Upload backtest artifacts
-              uses: actions/upload-artifact@v4
+              uses: actions/upload-artifact@v7
               with:
                   name: backtest-results
                   path: backend/artifacts/backtests/

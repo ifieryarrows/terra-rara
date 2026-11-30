@@ -77,10 +77,10 @@ jobs:
 
         steps:
             - name: Checkout repository
-              uses: actions/checkout@v4
+              uses: actions/checkout@v7
 
             - name: Set up Python
-              uses: actions/setup-python@v5
+              uses: actions/setup-python@v7
               with:
                   python-version: "3.11.15"
                   cache: "pip"
@@ -95,7 +95,7 @@ jobs:
                   pip install -r requirements.txt -c constraints-tft.txt
 
             - name: Cache and build native Rust acceleration (copper_rust_accel)
-              uses: actions/cache@v4
+              uses: actions/cache@v6
               id: rust-wheel-cache
               with:
                   path: /tmp/rust-wheels
@@ -115,7 +115,7 @@ jobs:
 
             - name: Download immutable feature snapshot
               if: ${{ github.event.inputs.feature_snapshot_run_id != '' }}
-              uses: actions/download-artifact@v4
+              uses: actions/download-artifact@v8
               with:
                   name: tft-deterministic-validation-${{ github.event.inputs.feature_snapshot_run_id }}
                   path: /tmp/tft-feature-snapshot/
@@ -146,7 +146,7 @@ jobs:
                   DATABASE_URL: ${{ secrets.DATABASE_URL }}
 
             - name: Upload Optuna results artifact
-              uses: actions/upload-artifact@v4
+              uses: actions/upload-artifact@v7
               with:
                   # trainer.py reads optuna_results.json and feature_snapshot.pkl
                   # from tft/ root so train uses the exact same snapshot/params.
@@ -167,6 +167,9 @@ jobs:
         runs-on: ubuntu-latest
         timeout-minutes: 175  # ~50 min expected + 125 min buffer for large datasets
         needs: [hyperopt]
+        permissions:
+            contents: read
+            actions: write
         # Run when:
         #   a) hyperopt succeeded, OR
         #   b) hyperopt was skipped (run_hyperopt == 'false')
@@ -176,10 +179,10 @@ jobs:
 
         steps:
             - name: Checkout repository
-              uses: actions/checkout@v4
+              uses: actions/checkout@v7
 
             - name: Set up Python
-              uses: actions/setup-python@v5
+              uses: actions/setup-python@v7
               with:
                   python-version: "3.11.15"
                   cache: "pip"
@@ -194,7 +197,7 @@ jobs:
                   pip install -r requirements.txt -c constraints-tft.txt
 
             - name: Cache and build native Rust acceleration (copper_rust_accel)
-              uses: actions/cache@v4
+              uses: actions/cache@v6
               id: rust-wheel-cache
               with:
                   path: /tmp/rust-wheels
@@ -216,14 +219,14 @@ jobs:
               # Restores optuna_results.json (and any captured feature snapshot)
               # before an explicit feature_snapshot_run_id override.
               if: ${{ needs.hyperopt.result == 'success' }}
-              uses: actions/download-artifact@v4
+              uses: actions/download-artifact@v8
               with:
                   name: optuna-results-${{ github.run_id }}
                   path: /tmp/models/tft/
 
             - name: Download immutable feature snapshot
               if: ${{ github.event.inputs.feature_snapshot_run_id != '' }}
-              uses: actions/download-artifact@v4
+              uses: actions/download-artifact@v8
               with:
                   name: tft-deterministic-validation-${{ github.event.inputs.feature_snapshot_run_id }}
                   path: /tmp/tft-feature-snapshot/
@@ -248,7 +251,7 @@ jobs:
               # without rerunning the expensive search. This remains opt-in
               # and auditable through the explicit source run id.
               if: ${{ needs.hyperopt.result == 'skipped' && github.event.inputs.run_hyperopt == 'false' && github.event.inputs.optuna_results_run_id != '' }}
-              uses: actions/download-artifact@v4
+              uses: actions/download-artifact@v8
               with:
                   name: optuna-results-${{ github.event.inputs.optuna_results_run_id }}
                   path: /tmp/models/tft/
@@ -270,7 +273,7 @@ jobs:
                   TOKENIZERS_PARALLELISM: "false"
 
             - name: Upload model artifacts (GitHub)
-              uses: actions/upload-artifact@v4
+              uses: actions/upload-artifact@v7
               with:
                   name: tft-model-${{ github.run_id }}
                   path: /tmp/models/tft/
@@ -325,6 +328,16 @@ jobs:
               env:
                   HF_TOKEN: ${{ secrets.HF_TOKEN }}
                   DATABASE_URL: ${{ secrets.DATABASE_URL }}
+
+            - name: Trigger immediate snapshot refresh after model promotion
+              if: ${{ steps.quality_gate.outcome == 'success' }}
+              continue-on-error: true
+              env:
+                  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+              run: |
+                  echo "Dispatching daily-pipeline.yml to refresh production DB snapshots with newly promoted model..."
+                  gh workflow run daily-pipeline.yml --ref main
+                  echo "Snapshot refresh workflow dispatched successfully."
 
             - name: Display training results
               if: ${{ always() }}

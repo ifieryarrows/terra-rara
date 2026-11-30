@@ -94,6 +94,40 @@ def test_cross_workflow_contracts_and_retired_legacy_inputs() -> None:
     lt_triggers = _workflow_on(lt_audit_wf)
     assert lt_triggers["schedule"][0]["cron"] == "30 19 * * 0"
 
+    # Promotion must dispatch daily-pipeline.yml for immediate DB snapshot refresh.
+    train_job = tft_wf["jobs"]["train"]
+    train_steps = "\n".join(str(s.get("run") or "") for s in train_job["steps"])
+    assert "gh workflow run daily-pipeline.yml" in train_steps
+    assert (train_job.get("permissions") or {}).get("actions") == "write"
+
+    # Long-term audit runs strictly on schedule and pins 3.11.15 + constraints-tft.txt.
+    lt_steps = "\n".join(str(s.get("run") or "") for s in lt_audit_wf["jobs"]["long-term-audit"]["steps"])
+    assert "github.event_name" in lt_steps and "--strict" in lt_steps
+
+    # All Python workflows pin 3.11.15 + constraints-tft.txt, and no Node-20 legacy tags remain.
+    for filename in ("tests.yml", "tft-training.yml", "backtest.yml", "screener-schedule.yml", "long-term-audit.yml", "tft-deterministic-validation.yml", "hf-sync.yml"):
+        wf = _load_workflow(filename)
+        for job_id, job in (wf.get("jobs") or {}).items():
+            for step in job.get("steps") or []:
+                uses = str(step.get("uses") or "")
+                assert not any(
+                    uses.startswith(f"{act}@v4") or uses.startswith(f"{act}@v5")
+                    for act in (
+                        "actions/checkout",
+                        "actions/setup-python",
+                        "actions/cache",
+                        "actions/upload-artifact",
+                        "actions/download-artifact",
+                        "actions/setup-node",
+                    )
+                ), f"Deprecated Node 20 action tag in {filename}:{job_id}: {uses}"
+                if uses.startswith("actions/setup-python"):
+                    with_cfg = step.get("with") or {}
+                    assert with_cfg.get("python-version") == "3.11.15", f"{filename}:{job_id} python-version"
+                    assert "constraints-tft.txt" in str(with_cfg.get("cache-dependency-path") or ""), (
+                        f"{filename}:{job_id} missing constraints-tft.txt in cache-dependency-path"
+                    )
+
 
 def _make_sample_outlook_response(*, gate_fail: bool = False):
     from long_term.schemas import (
