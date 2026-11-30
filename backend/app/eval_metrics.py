@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import math
 from itertools import combinations
-from typing import Iterable
+from typing import Iterable, Optional
 
 import numpy as np
 from scipy import stats
@@ -97,12 +97,12 @@ def winkler_skill(
     return float(1.0 - (w_mod / w_ref))
 
 
-def christoffersen_cc_test(hits: np.ndarray, alpha: float = 0.20) -> tuple[float, float]:
-    """Christoffersen (1998) joint unconditional coverage & independence LR_cc test."""
-    h = np.asarray(hits, dtype=np.int64).reshape(-1)
+def _christoffersen_lr_cc(chain: np.ndarray, alpha: float = 0.20) -> Optional[float]:
+    """Single-chain Christoffersen (1998) LR_cc statistic, or None if chain is too short."""
+    h = np.asarray(chain, dtype=np.int64).reshape(-1)
     n = len(h)
     if n < 15:
-        return 0.0, 1.0
+        return None
     p_target = max(min(1.0 - float(alpha), 1.0 - 1e-6), 1e-6)
     n1 = int(np.sum(h))
     n0 = n - n1
@@ -127,7 +127,38 @@ def christoffersen_cc_test(hits: np.ndarray, alpha: float = 0.20) -> tuple[float
         + (n11 * math.log(pi1) if n11 > 0 else 0.0)
     )
     lr_ind = max(0.0, -2.0 * (ll_ind0 - ll_ind1))
-    lr_cc = float(lr_uc + lr_ind)
+    return float(lr_uc + lr_ind)
+
+
+def christoffersen_cc_test(
+    hits: np.ndarray,
+    alpha: float = 0.20,
+    *,
+    step: int = 1,
+) -> tuple[float, float]:
+    """Christoffersen (1998) joint unconditional coverage & independence LR_cc test.
+
+    When ``step > 1`` (overlapping multi-step forecasts), evaluates non-overlapping
+    phase-shifted sub-chains ``hits[offset::step]`` and averages ``LR_cc`` so
+    mechanical ``MA(step-1)`` serial overlap does not artificially force ``p -> 0``.
+    """
+    h = np.asarray(hits, dtype=np.int64).reshape(-1)
+    step_i = max(1, int(step))
+    if step_i <= 1:
+        lr_cc = _christoffersen_lr_cc(h, alpha=alpha)
+        if lr_cc is None:
+            return 0.0, 1.0
+        p_cc = float(1.0 - stats.chi2.cdf(lr_cc, df=2))
+        return lr_cc, p_cc
+
+    lr_vals = [
+        lr
+        for offset in range(step_i)
+        if (lr := _christoffersen_lr_cc(h[offset::step_i], alpha=alpha)) is not None
+    ]
+    if not lr_vals:
+        return 0.0, 1.0
+    lr_cc = float(np.mean(lr_vals))
     p_cc = float(1.0 - stats.chi2.cdf(lr_cc, df=2))
     return lr_cc, p_cc
 
@@ -231,14 +262,20 @@ def certainty_equivalent_return_bps(
     nlags: int = 1,
     gamma: float = 3.0,
 ) -> float:
-    """Annualized Certainty Equivalent Return in bps (``E[r] - 0.5 * gamma * Var_HAC``)."""
+    """Annualized Certainty Equivalent Return in bps (``E[r] - 0.5 * gamma * Var``).
+
+    ``port_returns`` contains horizon-matched returns whose single-period variance
+    scales linearly with ``annualisation`` without inflating mechanical overlap
+    autocorrelation. ``nlags`` is retained for signature compatibility.
+    """
+    _ = nlags
     pr = np.asarray(port_returns, dtype=np.float64)
     pr = pr[np.isfinite(pr)]
     if len(pr) < 2:
         return 0.0
-    lrv = newey_west_variance(pr, nlags=max(1, int(nlags)))
+    period_var = max(float(np.var(pr, ddof=1)), 0.0)
     ann_mean = float(np.mean(pr) * float(annualisation))
-    ann_var = float(lrv * float(annualisation))
+    ann_var = float(period_var * float(annualisation))
     return float((ann_mean - 0.5 * float(gamma) * ann_var) * 10000.0)
 
 

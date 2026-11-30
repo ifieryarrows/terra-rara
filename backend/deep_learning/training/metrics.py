@@ -1571,7 +1571,7 @@ def compute_weekly_metrics(
         hits_80 = (weekly_actual >= weekly_quantiles[:, q10_idx]) & (
             weekly_actual <= weekly_quantiles[:, q90_idx]
         )
-        _, cc_p = christoffersen_cc_test(hits_80, alpha=0.20)
+        _, cc_p = christoffersen_cc_test(hits_80, alpha=0.20, step=max(1, int(horizon)))
         weekly_metrics["weekly_cc_p"] = cc_p
         mz_a, mz_b, mz_r2 = mincer_zarnowitz_diagnostics(weekly_actual, weekly_pred)
         weekly_metrics["weekly_mz_alpha"] = mz_a

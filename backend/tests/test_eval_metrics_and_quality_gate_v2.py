@@ -307,3 +307,57 @@ def test_magnitude_aware_hit_and_scenario_active_anti_benchmaxxing():
     )
     assert gate_scen_ok.passed is True
     assert any("TinyFalseHit" in w for w in gate_scen_ok.warnings)
+
+
+def test_cer_overlapping_returns_no_variance_explosion_and_christoffersen_multistep():
+    # 1) Overlapping 26-week (120D) returns with positive mean & realistic ~15% horizon vol
+    # must NOT blow up CER into -3000 bps via HAC double-counting.
+    rng = np.random.default_rng(77)
+    weekly_steps = rng.normal(0.002, 0.025, size=420)
+    overlapping_26w = np.convolve(weekly_steps, np.ones(26), mode="valid")
+    port_r = 0.4 * overlapping_26w + 0.005  # positive risk-adjusted strategy
+    cer = certainty_equivalent_return_bps(port_r, annualisation=2.0, nlags=26, gamma=3.0)
+    assert cer > -500.0
+    assert cer > 0.0
+
+    # 2) Multi-step oracle hits (5-day overlapping Bernoulli draws from independent daily regime)
+    # falsely reject under step=1 due to MA(4) persistence, but pass under step=5.
+    oracle_flags = rng.random(200) < 0.80
+    # Construct mechanical 5-day persistence where consecutive days share 4/5 of window
+    shared = rng.normal(0.0, 1.0, size=205)
+    w5 = np.array([shared[i : i + 5].sum() for i in range(200)])
+    thr = np.quantile(np.abs(w5), 0.80)
+    oracle_hits = (np.abs(w5) <= thr).astype(int)
+    _, p_naive = christoffersen_cc_test(oracle_hits, alpha=0.20, step=1)
+    _, p_multistep = christoffersen_cc_test(oracle_hits, alpha=0.20, step=5)
+    assert p_naive < 0.05
+    assert p_multistep > 0.05
+
+    # Clustered misspecification still rejects even with step=5
+    bad_hits = np.array([0] * 100 + [1] * 100, dtype=int)
+    _, p_bad = christoffersen_cc_test(bad_hits, alpha=0.20, step=5)
+    assert p_bad < 0.01
+
+
+def test_quality_gate_v2_crps_tighter_blocker_and_non_overlapping_warnings():
+    # CRPS skill = -0.10 now blocks under tightened -0.08 Tier 2 floor
+    rep_crps_fail = evaluate_quality_gate_v2({**BASE_WEEKLY_METRICS, "weekly_crps_skill": -0.10})
+    assert rep_crps_fail.passed is False
+    assert rep_crps_fail.tier_status["probabilistic"] == "FAIL"
+    assert any("WeeklyCRPSSkill=-0.1000" in r for r in rep_crps_fail.blocking_reasons)
+
+    # Weak n=23 non-overlapping Sharpe/DA and sign bias gap emit warnings ONLY (never block)
+    rep_warn_only = evaluate_quality_gate_v2(
+        {
+            **BASE_WEEKLY_METRICS,
+            "weekly_non_overlapping_n": 23,
+            "weekly_non_overlapping_sharpe": -1.24,
+            "weekly_non_overlapping_da": 0.43,
+            "weekly_pred_positive_rate": 0.72,
+            "weekly_actual_positive_rate": 0.46,
+        }
+    )
+    assert rep_warn_only.passed is True
+    assert any("WeeklyNonOverlapSharpe" in w for w in rep_warn_only.warnings)
+    assert any("WeeklyNonOverlapDA" in w for w in rep_warn_only.warnings)
+    assert any("WeeklySignBiasGap" in w for w in rep_warn_only.warnings)

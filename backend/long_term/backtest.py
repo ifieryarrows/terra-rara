@@ -393,7 +393,7 @@ def run_horizon_walk_forward(
     crps_sk = crps_skill(y, q_arr, q_zero, QUANTILE_LEVELS)
     wink_sk = winkler_skill(y, q_arr[:, 0], q_arr[:, 4], q_zero[:, 0], q_zero[:, 4], alpha=0.20)
     hits_80 = (y >= q_arr[:, 0]) & (y <= q_arr[:, 4])
-    _, cc_p = christoffersen_cc_test(hits_80, alpha=0.20)
+    _, cc_p = christoffersen_cc_test(hits_80, alpha=0.20, step=max(1, int(H)))
     _, mz_b, _ = mincer_zarnowitz_diagnostics(y, p)
     _, pt_p = pesaran_timmermann_test(y, p)
     _, cw_p = clark_west_hac_test(y, p, zero_ref, nlags=max(1, H))

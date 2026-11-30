@@ -280,8 +280,8 @@ def evaluate_quality_gate(
             else None
         )
     )
-    if proper_skill is not None and proper_skill < -0.15:
-        reasons.append(f"WeeklyCRPSSkill={proper_skill:.4f} < -0.15 - worse than naive density")
+    if proper_skill is not None and proper_skill < -0.08:
+        reasons.append(f"WeeklyCRPSSkill={proper_skill:.4f} < -0.08 - worse than naive density")
 
     if (
         weekly_cc_p is not None
@@ -447,6 +447,11 @@ def evaluate_quality_gate_warnings(
     weekly_delta_cer_bps: Optional[float] = None,
     weekly_dsr: Optional[float] = None,
     cscv_pbo: Optional[float] = None,
+    weekly_non_overlapping_sharpe: Optional[float] = None,
+    weekly_non_overlapping_da: Optional[float] = None,
+    weekly_non_overlapping_n: Optional[int] = None,
+    weekly_pred_positive_rate: Optional[float] = None,
+    weekly_actual_positive_rate: Optional[float] = None,
 ) -> List[str]:
     """Return stabilization & scientific diagnostic warnings that do not fail promotion."""
     warnings: list[str] = []
@@ -530,6 +535,27 @@ def evaluate_quality_gate_warnings(
         warnings.append(
             f"CSCV_PBO={cscv_pbo:.4f} > 0.50 - elevated probability of backtest overfitting"
         )
+    if weekly_non_overlapping_n is not None and weekly_non_overlapping_n >= 20:
+        if weekly_non_overlapping_sharpe is not None and weekly_non_overlapping_sharpe < -0.75:
+            warnings.append(
+                f"WeeklyNonOverlapSharpe={weekly_non_overlapping_sharpe:.4f} < -0.75 "
+                f"(n={weekly_non_overlapping_n}) - weak independent-week utility"
+            )
+        if weekly_non_overlapping_da is not None and weekly_non_overlapping_da < 0.45:
+            warnings.append(
+                f"WeeklyNonOverlapDA={weekly_non_overlapping_da:.4f} < 0.45 "
+                f"(n={weekly_non_overlapping_n}) - weak independent-week direction"
+            )
+    if (
+        weekly_pred_positive_rate is not None
+        and weekly_actual_positive_rate is not None
+        and abs(weekly_pred_positive_rate - weekly_actual_positive_rate) > 0.20
+    ):
+        warnings.append(
+            f"WeeklySignBiasGap={weekly_pred_positive_rate - weekly_actual_positive_rate:+.4f} "
+            f"(pred={weekly_pred_positive_rate:.2%}, actual={weekly_actual_positive_rate:.2%}) "
+            "- directional drift bias"
+        )
     return warnings
 
 
@@ -544,6 +570,10 @@ def evaluate_quality_gate_metric_warnings(
     crps_or_pinball = _metric_float(metrics, "weekly_crps_skill")
     if crps_or_pinball is None:
         crps_or_pinball = _metric_float(metrics, "weekly_pinball_skill_vs_empirical")
+    weekly_non_overlap_sharpe = _metric_float(metrics, "weekly_non_overlapping_sharpe")
+    if weekly_non_overlap_sharpe is None:
+        weekly_non_overlap_sharpe = _metric_float(metrics, "weekly_sharpe_ratio_non_overlapping")
+    weekly_non_overlap_n_f = _metric_float(metrics, "weekly_non_overlapping_n")
     return evaluate_quality_gate_warnings(
         vr=1.0 if vr is None else vr,
         mae_vs_naive_zero=_metric_float(metrics, "mae_vs_naive_zero"),
@@ -566,6 +596,13 @@ def evaluate_quality_gate_metric_warnings(
         weekly_delta_cer_bps=_metric_float(metrics, "weekly_delta_cer_bps"),
         weekly_dsr=_metric_float(metrics, "weekly_dsr"),
         cscv_pbo=_metric_float(metrics, "cscv_pbo"),
+        weekly_non_overlapping_sharpe=weekly_non_overlap_sharpe,
+        weekly_non_overlapping_da=_metric_float(metrics, "weekly_non_overlapping_da"),
+        weekly_non_overlapping_n=(
+            int(weekly_non_overlap_n_f) if weekly_non_overlap_n_f is not None else None
+        ),
+        weekly_pred_positive_rate=_metric_float(metrics, "weekly_pred_positive_rate"),
+        weekly_actual_positive_rate=_metric_float(metrics, "weekly_actual_positive_rate"),
     )
 
 
