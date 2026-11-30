@@ -164,7 +164,7 @@ class TrainingConfig:
     max_epochs: int = 60
     early_stopping_patience: int = 10
     batch_size: int = 32
-    val_ratio: float = 0.08
+    val_ratio: float = 0.12
     test_ratio: float = 0.10
     lookback_days: int = 1825
     seed: int = 42
@@ -196,7 +196,9 @@ class FoundationPriorConfig:
     context_len: int = 252
     batch_size: int = 32
     max_val_mae_vs_naive: float = 1.25
-    max_blend_mae_degradation: float = 0.05
+    max_blend_mae_degradation: float = 0.015
+    max_da_degradation: float = 0.03
+    max_pos_rate_gap_increase: float = 0.12
 
 
 @dataclass

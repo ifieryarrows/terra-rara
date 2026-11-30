@@ -1574,6 +1574,8 @@ def train_tft_model(
                         context_len=int(fnd_cfg.context_len),
                         max_val_mae_vs_naive=float(fnd_cfg.max_val_mae_vs_naive),
                         max_blend_mae_degradation=float(fnd_cfg.max_blend_mae_degradation),
+                        max_da_degradation=float(getattr(fnd_cfg, "max_da_degradation", 0.03)),
+                        max_pos_rate_gap_increase=float(getattr(fnd_cfg, "max_pos_rate_gap_increase", 0.12)),
                         quantiles=tuple(cfg.model.quantiles),
                     )
                     if foundation_prior.get("enabled"):
@@ -1645,7 +1647,11 @@ def train_tft_model(
                 "q_hat_96": float(weekly_cqr_params.get("q_hat_96", 0.0) or 0.0),
                 "vol_normalized": bool(weekly_cqr_params.get("vol_normalized", False)),
                 "vol_scale_source": "har_gjr" if har_gjr_params.get("enabled") else "realized_vol_20d",
-                "base_vol_power": float(weekly_cqr_params.get("base_vol_power", 1.0) or 1.0),
+                "base_vol_power": float(
+                    weekly_cqr_params.get("base_vol_power", 0.40)
+                    if weekly_cqr_params.get("base_vol_power") is not None
+                    else 0.40
+                ),
                 "n_eff": float(weekly_cqr_params.get("n_eff", 0.0) or 0.0),
                 "validation_pi80_coverage": float(
                     weekly_cqr_params.get("validation_pi80_coverage_calibrated", 0.0) or 0.0

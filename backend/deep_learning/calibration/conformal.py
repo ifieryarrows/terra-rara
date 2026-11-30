@@ -148,7 +148,7 @@ def _split_conformal_quantile(
         return 0.0
     alpha_f = min(max(float(alpha), 1e-4), 0.99)
     n_eff = _effective_sample_size(n, overlap_horizon=overlap_horizon)
-    raw_level = (1.0 - alpha_f) * (n_eff + 1.0) / n_eff
+    raw_level = (1.0 - alpha_f) * (n_eff + 0.5) / n_eff
     upper_cap = min(1.0 - 0.5 * alpha_f, 1.0 - 1.0 / max(float(n) * 2.0, 4.0))
     upper_cap = max(upper_cap, 1.0 - alpha_f)
     level = min(upper_cap, max(1.0 - alpha_f, float(raw_level)))
@@ -160,9 +160,8 @@ def _split_conformal_quantile(
             order = np.argsort(clean)
             s_sorted = clean[order]
             w_sorted = w[order]
-            cdf = np.cumsum(w_sorted) / w_sum
-            idx = int(np.searchsorted(cdf, level, side="left"))
-            return float(s_sorted[min(idx, len(s_sorted) - 1)])
+            cdf_mid = (np.cumsum(w_sorted) - 0.5 * w_sorted) / w_sum
+            return float(np.interp(level, cdf_mid, s_sorted))
 
     try:
         return float(np.quantile(clean, level, method="linear"))

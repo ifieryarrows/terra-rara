@@ -21,7 +21,7 @@ def test_default_config_creates_valid_instance():
     assert cfg.model.max_encoder_length == 15
     assert cfg.model.attention_head_size == 1
     assert cfg.feature_store.mrmr_top_k == 5
-    assert cfg.training.val_ratio == 0.08
+    assert cfg.training.val_ratio == 0.12
     assert cfg.training.test_ratio == 0.10
     assert cfg.training.ensemble_seeds == (42, 137, 256)
     assert len(cfg.model.quantiles) == 7

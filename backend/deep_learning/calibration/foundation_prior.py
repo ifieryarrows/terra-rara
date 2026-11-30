@@ -246,10 +246,12 @@ def evaluate_foundation_prior_on_validation(
     model_id: str = CHRONOS2_MODEL_ID,
     context_len: int = 252,
     max_val_mae_vs_naive: float = 1.25,
-    max_blend_mae_degradation: float = 0.05,
+    max_blend_mae_degradation: float = 0.015,
+    max_da_degradation: float = 0.03,
+    max_pos_rate_gap_increase: float = 0.12,
     quantiles: Sequence[float] = (0.02, 0.10, 0.25, 0.50, 0.75, 0.90, 0.98),
 ) -> dict[str, Any]:
-    """Run zero-DoF validation sanity check for the fixed-weight foundation prior."""
+    """Run zero-DoF validation sanity check with conservative step-down ladder."""
     from deep_learning.training.metrics import directional_accuracy
 
     base_meta: dict[str, Any] = {
@@ -294,41 +296,101 @@ def evaluate_foundation_prior_on_validation(
     tft_mae_ratio = float(np.mean(np.abs(y - p_tft)) / naive_mae)
     fnd_mae_ratio = float(np.mean(np.abs(y - p_fnd)) / naive_mae)
 
-    w = float(np.clip(weight, 0.0, 0.85))
-    p_blend = (1.0 - w) * p_tft + w * p_fnd
-    blend_mae_ratio = float(np.mean(np.abs(y - p_blend)) / naive_mae)
-
     actual_pos = float((y > 0.0).mean())
-    blend_pos = float((p_blend > 0.0).mean())
+    tft_pos = float((p_tft > 0.0).mean())
     tft_da = float(directional_accuracy(y, p_tft))
-    blend_da = float(directional_accuracy(y, p_blend))
-
+    fnd_da = float(directional_accuracy(y, p_fnd))
     balanced_actual = bool(0.30 <= actual_pos <= 0.70)
-    sign_collapsed = bool(balanced_actual and (blend_pos > 0.85 or blend_pos < 0.15))
 
-    enabled = True
-    reason = "validation_sanity_passed"
+    def _check_candidate(cand_w: float) -> tuple[bool, str, float, float, float]:
+        p_cand = (1.0 - cand_w) * p_tft + cand_w * p_fnd
+        cand_mae_ratio = float(np.mean(np.abs(y - p_cand)) / naive_mae)
+        cand_da = float(directional_accuracy(y, p_cand))
+        cand_pos = float((p_cand > 0.0).mean())
+        sign_collapsed = bool(balanced_actual and (cand_pos > 0.85 or cand_pos < 0.15))
+        cand_pos_gap = abs(cand_pos - actual_pos)
+        tft_pos_gap = abs(tft_pos - actual_pos)
+
+        if cand_mae_ratio > tft_mae_ratio + float(max_blend_mae_degradation):
+            return (
+                False,
+                (
+                    f"blend_mae_degraded:{cand_mae_ratio:.4f}>{tft_mae_ratio:.4f}"
+                    f"+{max_blend_mae_degradation:.3f}"
+                ),
+                cand_mae_ratio,
+                cand_da,
+                cand_pos,
+            )
+        if tft_mae_ratio <= 1.0 and cand_mae_ratio > 1.0:
+            return (
+                False,
+                f"blend_mae_worse_than_zero:{cand_mae_ratio:.4f}>1.0000",
+                cand_mae_ratio,
+                cand_da,
+                cand_pos,
+            )
+        if cand_da < tft_da - float(max_da_degradation):
+            return (
+                False,
+                f"blend_da_degraded:{cand_da:.4f}<{tft_da:.4f}-{max_da_degradation:.2f}",
+                cand_mae_ratio,
+                cand_da,
+                cand_pos,
+            )
+        if sign_collapsed:
+            return (
+                False,
+                f"blend_sign_collapsed:pos={cand_pos:.3f}",
+                cand_mae_ratio,
+                cand_da,
+                cand_pos,
+            )
+        if cand_pos_gap > tft_pos_gap + float(max_pos_rate_gap_increase) and cand_pos_gap > 0.15:
+            return (
+                False,
+                f"blend_bias_drift:pos={cand_pos:.3f},actual={actual_pos:.3f}",
+                cand_mae_ratio,
+                cand_da,
+                cand_pos,
+            )
+        return True, "validation_sanity_passed", cand_mae_ratio, cand_da, cand_pos
+
+    w = float(np.clip(weight, 0.0, 0.85))
+    enabled = False
+    chosen_w = 0.0
     if w <= 0.0:
-        enabled = False
         reason = "zero_configured_weight"
+        _, _, blend_mae_ratio, blend_da, blend_pos = _check_candidate(0.0)
     elif not np.isfinite(fnd_mae_ratio) or fnd_mae_ratio > float(max_val_mae_vs_naive):
-        enabled = False
         reason = f"foundation_mae_exceeded:{fnd_mae_ratio:.4f}>{max_val_mae_vs_naive:.2f}"
-    elif blend_mae_ratio > tft_mae_ratio + float(max_blend_mae_degradation):
-        enabled = False
-        reason = (
-            f"blend_mae_degraded:{blend_mae_ratio:.4f}>{tft_mae_ratio:.4f}"
-            f"+{max_blend_mae_degradation:.2f}"
-        )
-    elif sign_collapsed:
-        enabled = False
-        reason = f"blend_sign_collapsed:pos={blend_pos:.3f}"
+        _, _, blend_mae_ratio, blend_da, blend_pos = _check_candidate(w)
+    else:
+        ok_cfg, cfg_reason, cfg_mae_ratio, cfg_da, cfg_pos = _check_candidate(w)
+        if ok_cfg:
+            enabled = True
+            chosen_w = w
+            reason = "validation_sanity_passed"
+            blend_mae_ratio, blend_da, blend_pos = cfg_mae_ratio, cfg_da, cfg_pos
+        else:
+            reason = cfg_reason
+            blend_mae_ratio, blend_da, blend_pos = cfg_mae_ratio, cfg_da, cfg_pos
+            for cw in (0.35, 0.20, 0.10):
+                if cw >= w - 1e-9:
+                    continue
+                ok_step, _, step_mae_ratio, step_da, step_pos = _check_candidate(cw)
+                if ok_step:
+                    enabled = True
+                    chosen_w = float(cw)
+                    reason = f"weight_stepped_down:{w:.2f}->{cw:.2f}"
+                    blend_mae_ratio, blend_da, blend_pos = step_mae_ratio, step_da, step_pos
+                    break
 
     return {
         "enabled": enabled,
         "provider": "chronos2",
         "model_id": str(model_id),
-        "weight": w if enabled else 0.0,
+        "weight": chosen_w if enabled else 0.0,
         "configured_weight": w,
         "context_len": int(context_len),
         "fit_split": "validation",
@@ -337,7 +399,10 @@ def evaluate_foundation_prior_on_validation(
         "val_foundation_mae_vs_naive": round(fnd_mae_ratio, 4),
         "val_blended_mae_vs_naive": round(blend_mae_ratio, 4),
         "val_tft_da": round(tft_da, 4),
+        "val_foundation_da": round(fnd_da, 4),
         "val_blended_da": round(blend_da, 4),
+        "val_tft_pos_rate": round(tft_pos, 4),
+        "val_actual_pos_rate": round(actual_pos, 4),
         "val_blended_pos_rate": round(blend_pos, 4),
         "reason": reason,
     }

@@ -41,7 +41,9 @@ def test_modern_tft_defaults_and_hyperopt_search_space_guardrails():
     assert cfg.foundation_prior.enabled is True
     assert cfg.foundation_prior.model_id == CHRONOS2_MODEL_ID
     assert cfg.foundation_prior.weight == pytest.approx(0.65)
-    assert cfg.foundation_prior.max_blend_mae_degradation == pytest.approx(0.05)
+    assert cfg.foundation_prior.max_blend_mae_degradation == pytest.approx(0.015)
+    assert cfg.foundation_prior.max_da_degradation == pytest.approx(0.03)
+    assert cfg.foundation_prior.max_pos_rate_gap_increase == pytest.approx(0.12)
 
     assert KNOWN_GOOD_TRIAL_PARAMS["lambda_drift_prior"] == pytest.approx(0.25)
     assert KNOWN_GOOD_TRIAL_PARAMS["output_head_lr_mult"] == pytest.approx(0.35)
@@ -211,6 +213,43 @@ def test_evaluate_foundation_prior_sanity_guards():
     bad_res = evaluate_foundation_prior_on_validation(y, q_tft, q_bad_fnd, weight=0.65)
     assert bad_res["enabled"] is False
     assert bad_res["weight"] == 0.0
+
+    # Chronos-2 with bullish drift & anti-directional noise must NOT hold 0.65 weight:
+    # if lower ladder weights also fail, it must disable cleanly rather than degrading DA/MAE.
+    rng2 = np.random.default_rng(123)
+    y_bal = rng2.choice([-0.03, 0.03], size=80)
+    q_strong_tft = np.stack(
+        [y_bal * 0.25 - 0.03, y_bal * 0.25 - 0.02, y_bal * 0.25 - 0.01, y_bal * 0.25, y_bal * 0.25 + 0.01, y_bal * 0.25 + 0.02, y_bal * 0.25 + 0.03],
+        axis=-1,
+    )
+    # Inverted / bullish-biased foundation prior that drags DA and MAE
+    fnd_med = -0.35 * y_bal + 0.015
+    q_drift_fnd = np.stack(
+        [fnd_med - 0.04, fnd_med - 0.025, fnd_med - 0.01, fnd_med, fnd_med + 0.01, fnd_med + 0.025, fnd_med + 0.04],
+        axis=-1,
+    )
+    drift_res = evaluate_foundation_prior_on_validation(y_bal, q_strong_tft, q_drift_fnd, weight=0.65)
+    assert drift_res["enabled"] is False
+    assert drift_res["weight"] == 0.0
+
+    # Mildly noisy foundation prior that fails at w=0.65 (MAE > 1.0 or DA drop) but helps/passes at w=0.20
+    # must step down conservatively along the ladder rather than forcing 0.65 or dropping everything.
+    y_step = np.where(np.arange(80) % 2 == 0, 0.02, -0.02)
+    tft_step_med = 0.004 * np.sign(y_step)
+    q_step_tft = np.stack(
+        [tft_step_med - 0.02, tft_step_med - 0.01, tft_step_med - 0.005, tft_step_med, tft_step_med + 0.005, tft_step_med + 0.01, tft_step_med + 0.02],
+        axis=-1,
+    )
+    # Chronos prior pushes slightly too bullish (+0.003 offset) + weak anti-signal so w=0.65 flips negative days, w=0.20 stays clean
+    fnd_step_med = np.where(y_step > 0, 0.012, 0.006)
+    q_step_fnd = np.stack(
+        [fnd_step_med - 0.03, fnd_step_med - 0.02, fnd_step_med - 0.01, fnd_step_med, fnd_step_med + 0.01, fnd_step_med + 0.02, fnd_step_med + 0.03],
+        axis=-1,
+    )
+    step_res = evaluate_foundation_prior_on_validation(y_step, q_step_tft, q_step_fnd, weight=0.65)
+    assert step_res["enabled"] is True
+    assert 0.0 < step_res["weight"] <= 0.35
+    assert step_res["reason"].startswith("weight_stepped_down:")
 
 
 def test_predictor_and_backtest_apply_foundation_prior_identically(tmp_path, monkeypatch):

@@ -325,3 +325,20 @@ def test_write_conformal_calibration_artifact_persists_base_vol_power(tmp_path):
         apply_weekly_cqr(probe_q, cqr_params=in_mem_cqr, realized_vol=0.025),
         apply_weekly_cqr(probe_q, cqr_params=loaded, realized_vol=0.025),
     )
+
+
+def test_fit_weekly_cqr_avoids_overcoverage_bias_on_medium_val_window():
+    from deep_learning.calibration.conformal import fit_weekly_cqr
+
+    rng = np.random.default_rng(314)
+    n = 135
+    vol = rng.uniform(0.012, 0.024, size=n)
+    y = rng.normal(0.0, vol * np.sqrt(5.0))
+    # Already reasonably scaled raw quantiles (~75-80% raw coverage)
+    offsets = np.array([-0.045, -0.026, -0.013, 0.0, 0.013, 0.026, 0.045])
+    q_arr = offsets[None, :] * (vol / 0.018)[:, None]
+
+    cqr = fit_weekly_cqr(y, q_arr, realized_vol=vol, overlap_horizon=5)
+    assert cqr["cqr_enabled"] is True
+    cal_cov = float(cqr["validation_pi80_coverage_calibrated"])
+    assert 0.74 <= cal_cov <= 0.86
