@@ -260,3 +260,91 @@ def test_sustained_high_vol_crisis_does_not_classify_calm():
     assert float(stress["risk_budget_mult"]) <= 0.85
     assert stress["vol_percentile"] is not None
     assert float(stress["vol_percentile"]) >= 75.0
+
+
+def test_har_gjr_sanitized_columns_and_causal_rsi_fallback():
+    from deep_learning.calibration.volatility_stress import build_v2_vol_stress_features
+
+    df = _make_synthetic_master_df(260)
+    # Simulate feature_store sanitized column names ('.' and '-' -> '_') and dropped RSI
+    df_sanitized = df.rename(
+        columns={
+            "DX-Y.NYB_ret5": "DX_Y_NYB_ret5",
+            "HG=F_ret5": "HG_F_ret5",
+            "HG=F_dd_60": "HG_F_dd_60",
+        }
+    ).drop(columns=["HG=F_rsi_14_c"])
+
+    mat, names, _, _ = build_v2_vol_stress_features(df_sanitized)
+    idx_rsi = names.index("rsi_ext")
+    idx_dxy = names.index("dxy5")
+    idx_cl = names.index("cl5")
+    assert float(np.std(mat[:, idx_rsi])) > 1e-3
+    assert float(np.std(mat[:, idx_dxy])) > 1e-4
+    assert float(np.std(mat[:, idx_cl])) > 1e-4
+
+    # Strict causality check for close-only RSI fallback
+    df_mut = df_sanitized.copy()
+    cutoff = 180
+    df_mut.iloc[cutoff + 1 :, df_mut.columns.get_loc("target_close")] *= 2.2
+    df_mut.iloc[cutoff + 1 :, df_mut.columns.get_loc("observed_return_1d")] = -0.10
+    mat_mut, _, _, _ = build_v2_vol_stress_features(df_mut)
+    np.testing.assert_allclose(mat[: cutoff + 1, idx_rsi], mat_mut[: cutoff + 1, idx_rsi], atol=1e-12)
+
+
+def test_feature_store_retains_har_gjr_auxiliary_cols_after_mrmr(monkeypatch):
+    import app.features as app_feat
+    from deep_learning.config import get_tft_config
+    from deep_learning.data import feature_store as fs_mod
+
+    rng = np.random.default_rng(2026)
+    dates = pd.bdate_range("2024-01-02", periods=260)
+
+    def _px(start_val: float, vol: float) -> pd.DataFrame:
+        r = rng.normal(0.0, vol, size=len(dates))
+        c = start_val * np.exp(np.cumsum(r))
+        return pd.DataFrame(
+            {
+                "open": c * 0.998,
+                "high": c * 1.006,
+                "low": c * 0.994,
+                "close": c,
+                "volume": np.full(len(dates), 5000.0),
+            },
+            index=dates,
+        )
+
+    px_map = {
+        "HG=F": _px(4.5, 0.014),
+        "DX-Y.NYB": _px(103.0, 0.005),
+        "CL=F": _px(75.0, 0.018),
+    }
+
+    monkeypatch.setattr(fs_mod, "load_training_symbols", lambda: ["DX-Y.NYB", "CL=F"])
+    monkeypatch.setattr(app_feat, "load_price_data", lambda _s, sym, _sd, _ed: px_map[sym].copy())
+    monkeypatch.setattr(
+        app_feat,
+        "load_multi_price_data",
+        lambda _s, syms, _sd, _ed: {sym: px_map[sym].copy() for sym in syms if sym in px_map},
+    )
+
+    cfg = get_tft_config()
+    assert cfg.feature_store.mrmr_top_k == 5
+    master, unknown_feats, _, _, _ = fs_mod.build_tft_dataframe(
+        None,
+        cfg,
+        drop_missing_target=True,
+        apply_mrmr=True,
+        use_snapshot=False,
+    )
+    # Auxiliary HAR-GJR columns survive MRMR pruning on master without polluting TFT unknown features
+    for col in ("DX_Y_NYB_ret5", "CL=F_ret5", "HG=F_RSI_14"):
+        assert col in master.columns
+        assert col not in unknown_feats
+
+    params = fit_har_gjr_volatility_stress(master, train_end_pos=140, val_origin_pos=np.arange(150, 175))
+    assert params["enabled"] is True
+    for feat in ("rsi_ext", "dxy5", "cl5"):
+        f_idx = params["feature_names"].index(feat)
+        assert abs(float(params["scaler_mean"][f_idx])) > 1e-6
+        assert abs(float(params["scaler_scale"][f_idx]) - 1.0) > 1e-6 or float(params["scaler_scale"][f_idx]) > 1e-6

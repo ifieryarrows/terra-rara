@@ -966,6 +966,14 @@ def build_tft_dataframe(
     theta_prior_backup = (
         master[theta_prior_col].copy() if theta_prior_col in master.columns else None
     )
+    har_aux_cols = (
+        f"{target_prefix}_RSI_14",
+        f"{target_prefix}_rsi_14_c",
+        f"{target_prefix}_dd_60",
+        "DX_Y_NYB_ret5",
+        "CL=F_ret5",
+    )
+    har_aux_backups = {c: master[c].copy() for c in har_aux_cols if c in master.columns}
     if apply_mrmr and cfg.feature_store.mrmr_top_k > 0 and len(time_varying_unknown) > 0:
         from deep_learning.data.dataset import compute_dataset_split_bounds
         from deep_learning.data.feature_selection import select_features
@@ -1001,6 +1009,9 @@ def build_tft_dataframe(
         )
     if theta_prior_backup is not None and theta_prior_col not in master.columns:
         master[theta_prior_col] = theta_prior_backup.reindex(master.index).fillna(0.0)
+    for aux_col, aux_ser in har_aux_backups.items():
+        if aux_col not in master.columns:
+            master[aux_col] = aux_ser.reindex(master.index).fillna(0.0)
 
     from deep_learning.data.validation import validate_weekly_target_contract
 

@@ -236,14 +236,14 @@ def build_v2_vol_stress_features(
     vol_accel_5_60 = rv5_s / (rv60_s + 1e-6)
     abs_r1_z = np.abs(r1_s) / (rv20_s + 1e-6)
 
-    r5_s = _first_numeric_series(df, ("HG=F_ret5",))
+    r5_s = _first_numeric_series(df, ("HG=F_ret5", "HG_F_ret5"))
     if r5_s is None:
         r5_s = r1_s.rolling(5, min_periods=3).sum().fillna(0.0)
     else:
         r5_s = r5_s.fillna(0.0)
     abs_r5_z = np.abs(r5_s) / (rv20_s * math.sqrt(5.0) + 1e-6)
 
-    dd60_s = _first_numeric_series(df, ("HG=F_dd_60",))
+    dd60_s = _first_numeric_series(df, ("HG=F_dd_60", "HG_F_dd_60"))
     if dd60_s is None:
         if close_s is not None:
             safe_c = close_s.where(close_s > 0.0, np.nan).ffill()
@@ -257,23 +257,36 @@ def build_v2_vol_stress_features(
         dd60_s = dd60_s.fillna(0.0)
     dd_vel5 = dd60_s.diff(5).fillna(0.0)
 
-    rsi_c = _first_numeric_series(df, ("HG=F_rsi_14_c",))
+    rsi_c = _first_numeric_series(df, ("HG=F_rsi_14_c", "HG_F_rsi_14_c"))
     if rsi_c is not None:
         rsi_ext = np.abs(rsi_c.fillna(0.0))
     else:
-        rsi_raw = _first_numeric_series(df, ("HG=F_RSI_14",))
+        rsi_raw = _first_numeric_series(df, ("HG=F_RSI_14", "HG_F_RSI_14"))
         if rsi_raw is not None:
             rsi_ext = np.abs(((rsi_raw - 50.0) / 50.0).fillna(0.0))
         else:
-            rsi_ext = pd.Series(0.0, index=df.index, dtype=np.float64)
+            if close_s is not None:
+                safe_c_rsi = close_s.where(close_s > 0.0, np.nan).ffill()
+                delta = safe_c_rsi.diff()
+            else:
+                delta = r1_s
+            gain = delta.clip(lower=0.0).rolling(14, min_periods=5).mean()
+            loss = (-delta).clip(lower=0.0).rolling(14, min_periods=5).mean()
+            rs = gain / loss.replace(0.0, np.nan)
+            rsi_14 = (
+                (100.0 - 100.0 / (1.0 + rs))
+                .where(loss > 0.0, np.where(gain > 0.0, 100.0, 50.0))
+                .fillna(50.0)
+            )
+            rsi_ext = np.abs((rsi_14 - 50.0) / 50.0).fillna(0.0)
 
-    dxy5_s = _first_numeric_series(df, ("DX-Y.NYB_ret5", "DX-Y_NYB_ret5", "dxy_ret5"))
+    dxy5_s = _first_numeric_series(df, ("DX-Y.NYB_ret5", "DX-Y_NYB_ret5", "DX_Y_NYB_ret5", "dxy_ret5"))
     dxy5_s = dxy5_s.fillna(0.0) if dxy5_s is not None else pd.Series(0.0, index=df.index, dtype=np.float64)
 
     cl5_s = _first_numeric_series(df, ("CL=F_ret5", "CL_F_ret5", "cl_ret5"))
     cl5_s = cl5_s.fillna(0.0) if cl5_s is not None else pd.Series(0.0, index=df.index, dtype=np.float64)
 
-    signed_vol_s = _first_numeric_series(df, ("HG=F_signed_vol_ratio",))
+    signed_vol_s = _first_numeric_series(df, ("HG=F_signed_vol_ratio", "HG_F_signed_vol_ratio"))
     if signed_vol_s is None:
         r10_s = r1_s.rolling(10, min_periods=3).sum().fillna(0.0)
         signed_vol_s = np.sign(r10_s) * ((rv5_s / (rv20_s + 1e-6)) - 1.0).clip(-3.0, 3.0)
