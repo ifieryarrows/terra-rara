@@ -650,6 +650,8 @@ def evaluate_long_term_quality_gate(
     r2_zero = _metric_float(validation, "r2_zero")
     scenario_rh40 = _metric_float(validation, "scenario_rh40")
     scenario_profit_factor = _metric_float(validation, "scenario_profit_factor")
+    brier_score = _metric_float(validation, "brier_score")
+    brier_prior = _metric_float(validation, "brier_score_prior_baseline")
 
     # Tier 1: Structural Invariants
     structural_ok = True
@@ -738,6 +740,11 @@ def evaluate_long_term_quality_gate(
     if real_hit_40 is not None and real_hit_40 < 0.15:
         warnings.append(
             f"LT[{horizon_key}] RealHit40={real_hit_40:.2%} < 15% - low point-median magnitude capture"
+        )
+    if brier_score is not None and brier_prior is not None and brier_score > brier_prior + 0.005:
+        warnings.append(
+            f"LT[{horizon_key}] Brier={brier_score:.4f} > Prior={brier_prior:.4f} "
+            "- 3-class probabilities lag class prior"
         )
 
     q_score = _compute_quality_score(

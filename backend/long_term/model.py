@@ -221,7 +221,7 @@ class LongTermModelParams:
     theta_phi: float = 0.85
     ridge_weight: float = 0.20
     logit_C: float = 0.05
-    logit_weight: float = 0.30
+    logit_weight: float = 0.0
     regime_k: float = 0.5
     min_z_scale: float = 0.85
     min_feature_coverage: float = 0.70
@@ -279,10 +279,10 @@ class LongTermModelParams:
 
     def effective_ridge_weight(self, horizon_weeks: int) -> float:
         if horizon_weeks <= 4:
-            return 0.20
+            return 0.25
         if horizon_weeks <= 12:
-            return 0.05
-        return 0.0
+            return 0.0
+        return 0.30
 
     def effective_theta_phi(self, horizon_weeks: int) -> float:
         if abs(self.theta_phi - 0.85) < 1e-9:
@@ -791,14 +791,14 @@ def blend_regime_proba(p_logit: np.ndarray, p_gauss: np.ndarray, logit_weight: f
 
 
 def _quantiles_to_3class_proba(q_mat: np.ndarray, sigma_h: np.ndarray, k: float) -> np.ndarray:
-    """Derive coherent [P(bear), P(neutral), P(bull)] probabilities from 5-quantile predictive cone."""
+    """Derive calibrated [P(bear), P(neutral), P(bull)] probabilities from the 5-quantile cone."""
     qm = np.atleast_2d(np.asarray(q_mat, dtype=np.float64))
-    thr = k * np.maximum(np.atleast_1d(np.asarray(sigma_h, dtype=np.float64)), 1e-4)
-    # Approximate normal location/scale from quantile median & symmetric IQR/PI80 spread
-    loc = qm[:, 2]
-    spread_80 = np.maximum((qm[:, 4] - qm[:, 0]) / 2.5631, 1e-4)
-    spread_50 = np.maximum((qm[:, 3] - qm[:, 1]) / 1.3490, 1e-4)
-    scale = 0.6 * spread_80 + 0.4 * spread_50
+    sig = np.maximum(np.atleast_1d(np.asarray(sigma_h, dtype=np.float64)), 1e-4)
+    thr = k * sig
+    # Damped central location + shrunk volatility/IQR scale to counter noisy return overconfidence
+    loc = 0.60 * qm[:, 2]
+    iqr_scale = np.maximum((qm[:, 3] - qm[:, 1]) / 1.3490, 1e-4)
+    scale = 0.75 * (0.88 * sig) + 0.25 * iqr_scale
     p_bear = _norm_cdf((-thr - loc) / scale)
     p_bull = 1.0 - _norm_cdf((thr - loc) / scale)
     p_neut = np.clip(1.0 - p_bear - p_bull, 0.0, 1.0)
@@ -1319,6 +1319,7 @@ def apply_gated_split_cqr(
     min_calib: int = 20,
     low_cov_gate: float = 0.75,
     high_cov_gate: float = 0.86,
+    half_life_weeks: float = 52.0,
 ) -> tuple[np.ndarray, bool, float]:
     """Apply signed Split-CQR only when sliding OOS PI80 coverage drifts outside [0.75, 0.86]."""
     q_out = np.sort(np.asarray(q_mat, dtype=np.float64), axis=1)
@@ -1336,12 +1337,35 @@ def apply_gated_split_cqr(
     q_p = q_p[mask][-156:]
     s_p = s_p[mask][-156:]
 
-    cov_80 = float(np.mean((y_p >= q_p[:, 0]) & (y_p <= q_p[:, 4])))
-    if low_cov_gate <= cov_80 <= high_cov_gate:
-        return q_out, False, 0.0
-
+    inside = ((y_p >= q_p[:, 0]) & (y_p <= q_p[:, 4])).astype(np.float64)
     scores = np.maximum(q_p[:, 0] - y_p, y_p - q_p[:, 4]) / s_p
-    adj_z = max(-0.35, conformal_quantile(scores, 0.80))
+    if half_life_weeks > 0.0:
+        ages = np.arange(len(y_p) - 1, -1, -1, dtype=np.float64)
+        w = np.exp(-math.log(2.0) * ages / float(half_life_weeks))
+        w /= float(w.sum())
+        cov_80 = float(np.sum(w * inside))
+        if low_cov_gate <= cov_80 <= high_cov_gate:
+            return q_out, False, 0.0
+        finite_s = np.isfinite(scores) & np.isfinite(w) & (w > 0.0)
+        if not np.any(finite_s):
+            return q_out, False, 0.0
+        s_f = scores[finite_s]
+        w_f = w[finite_s]
+        w_f = w_f / float(w_f.sum())
+        n_eff = 1.0 / float(np.sum(w_f ** 2))
+        level = min(1.0, ((n_eff + 0.5) / n_eff) * 0.80)
+        order = np.argsort(s_f)
+        s_s = s_f[order]
+        w_s = w_f[order]
+        cdf_mid = np.cumsum(w_s) - 0.5 * w_s
+        q80 = float(np.interp(level, cdf_mid, s_s, left=float(s_s[0]), right=float(s_s[-1])))
+    else:
+        cov_80 = float(np.mean(inside))
+        if low_cov_gate <= cov_80 <= high_cov_gate:
+            return q_out, False, 0.0
+        q80 = conformal_quantile(scores, 0.80)
+
+    adj_z = float(np.clip(q80, -0.35, 1.25))
     sig = np.maximum(np.atleast_1d(np.asarray(sigma_h, dtype=np.float64)), 1e-4)
     adj = adj_z * sig
     q_cal = q_out.copy()
@@ -1782,6 +1806,69 @@ def _round(x: float, nd: int = 6) -> float:
     return float(round(float(x), nd))
 
 
+def _committee_local_contributions(
+    fit: EnsembleFit,
+    x_row: np.ndarray,
+    pool_row: Optional[np.ndarray],
+    sigma_h: float,
+    lgbm_weight: float,
+    tabm_weight: float,
+) -> tuple[dict[str, float], dict[str, float]]:
+    """Compute local signed contributions from active LightGBM/TabM legs when Ridge weight is 0."""
+    contrib_map: dict[str, float] = {}
+    z_map: dict[str, float] = {}
+
+    if (
+        lgbm_weight > 1e-6
+        and fit.lgbm_quantile is not None
+        and not fit.lgbm_quantile.is_multi_output
+        and len(fit.lgbm_quantile.models) >= 3
+        and fit.tree_prep is not None
+        and pool_row is not None
+        and fit.mrmr_features
+    ):
+        Xs_row = fit.tree_prep.transform(pool_row.reshape(1, -1))
+        width = min(Xs_row.shape[1], len(fit.mrmr_features))
+        if width > 0:
+            m_med = fit.lgbm_quantile.models[2]
+            raw_c: Optional[np.ndarray] = None
+            try:
+                raw_c = np.asarray(m_med.predict(Xs_row, pred_contrib=True), dtype=np.float64)[0][:width]
+            except Exception:
+                batch = np.repeat(Xs_row, width + 1, axis=0)
+                for j in range(width):
+                    batch[j + 1, j] = 0.0
+                preds = np.asarray(m_med.predict(batch), dtype=np.float64)
+                raw_c = preds[0] - preds[1:]
+            for j in range(width):
+                fname = fit.mrmr_features[j]
+                contrib_map[fname] = contrib_map.get(fname, 0.0) + float(lgbm_weight) * float(raw_c[j])
+                z_map[fname] = float(Xs_row[0, j])
+
+    if (
+        tabm_weight > 1e-6
+        and fit.tabm_quantile is not None
+        and fit.tabm_prep is not None
+        and fit.f0_features
+    ):
+        Xs_f0 = fit.tabm_prep.transform(x_row.reshape(1, -1))
+        width_f0 = min(Xs_f0.shape[1], len(fit.f0_features))
+        if width_f0 > 0:
+            batch_f0 = np.repeat(Xs_f0, width_f0 + 1, axis=0)
+            for j in range(width_f0):
+                batch_f0[j + 1, j] = 0.0
+            preds_f0 = fit.tabm_quantile.predict_quantiles_ret(
+                batch_f0, np.full(width_f0 + 1, float(sigma_h), dtype=np.float64)
+            )[:, 2]
+            raw_c_f0 = preds_f0[0] - preds_f0[1:]
+            for j in range(width_f0):
+                fname = fit.f0_features[j]
+                contrib_map[fname] = contrib_map.get(fname, 0.0) + float(tabm_weight) * float(raw_c_f0[j])
+                z_map.setdefault(fname, float(Xs_f0[0, j]))
+
+    return contrib_map, z_map
+
+
 def _driver_items(
     fit: EnsembleFit,
     x_row: np.ndarray,
@@ -1789,7 +1876,35 @@ def _driver_items(
     params: LongTermModelParams,
     horizon_weeks: int,
     top_k: int = 5,
+    *,
+    pool_row: Optional[np.ndarray] = None,
+    ridge_weight: Optional[float] = None,
+    lgbm_weight: float = 0.0,
+    tabm_weight: float = 0.0,
 ) -> list[LongTermDriverItem]:
+    eff_rw = (
+        float(ridge_weight)
+        if ridge_weight is not None
+        else float(params.effective_ridge_weight(horizon_weeks))
+    )
+    if eff_rw <= 1e-6 and (lgbm_weight > 1e-6 or tabm_weight > 1e-6):
+        contrib_map, z_map = _committee_local_contributions(
+            fit, x_row, pool_row, sigma_h, lgbm_weight, tabm_weight
+        )
+        if contrib_map and any(abs(v) > 1e-9 for v in contrib_map.values()):
+            ranked = sorted(contrib_map.items(), key=lambda kv: -abs(kv[1]))[:top_k]
+            return [
+                LongTermDriverItem(
+                    feature=feat,
+                    label=FEATURE_CATALOG.get(feat, {"label": feat, "pillar": "trend_structure"})["label"],
+                    pillar=FEATURE_CATALOG.get(feat, {"label": feat, "pillar": "trend_structure"})["pillar"],
+                    z_score=_round(z_map.get(feat, 0.0), 4),
+                    contribution_return=_round(float(c), 6),
+                    direction="BULLISH" if c > 1e-6 else ("BEARISH" if c < -1e-6 else "NEUTRAL"),
+                )
+                for feat, c in ranked
+            ]
+
     if fit.tabm_prep is not None and fit.tabm_prep.selected_indices is not None:
         x_in = x_row[fit.tabm_prep.selected_indices] if fit.tabm_prep.selected_indices else x_row[:0]
     else:
@@ -1798,8 +1913,8 @@ def _driver_items(
     if contrib_z.size == 0:
         return []
     z_scores = fit.ridge.standardize(x_in)[0]
-    eff_rw = max(0.05, params.effective_ridge_weight(horizon_weeks))
-    contrib_ret = contrib_z * sigma_h * eff_rw
+    eff_scale_rw = max(0.05, eff_rw)
+    contrib_ret = contrib_z * sigma_h * eff_scale_rw
     order = np.argsort(-np.abs(contrib_ret))[:top_k]
     items: list[LongTermDriverItem] = []
     for j in order:
@@ -1869,16 +1984,26 @@ def build_invalidation_trigger(
     key_drivers: list[LongTermDriverItem],
     macro_scorecard: Optional[LongTermMacroScorecard] = None,
 ) -> str:
-    driver = key_drivers[0].label if key_drivers else ""
+    is_bearish = stance == "BEARISH" or (stance == "NEUTRAL" and valuation_regime == "OVERVALUED")
+    is_bullish = stance == "BULLISH" or (stance == "NEUTRAL" and valuation_regime == "UNDERVALUED")
+    aligned_dir = "BEARISH" if is_bearish else ("BULLISH" if is_bullish else None)
+
+    driver = ""
+    if key_drivers:
+        if aligned_dir is not None:
+            aligned = next((d for d in key_drivers if d.direction == aligned_dir), None)
+            driver = aligned.label if aligned is not None else key_drivers[0].label
+        else:
+            driver = key_drivers[0].label
     if not driver and macro_scorecard and macro_scorecard.pillars:
         strongest = max(macro_scorecard.pillars.values(), key=lambda p: abs(float(p.score)))
         driver = strongest.label
     if not driver:
         driver = "macro/physical balance"
 
-    if stance == "BEARISH" or valuation_regime == "OVERVALUED":
+    if is_bearish:
         return f"Reverses above ${price_q75:.2f} ({ret_q75 * 100.0:+.1f}%) or if {driver} turns supportive."
-    if stance == "BULLISH" or valuation_regime == "UNDERVALUED":
+    if is_bullish:
         return f"Invalidated below ${price_q25:.2f} ({ret_q25 * 100.0:+.1f}%) or if {driver} weakens."
     return f"Wait for breakout outside ${price_q25:.2f}–${price_q75:.2f} or decisive shift in {driver}."
 
@@ -1995,18 +2120,6 @@ def forecast_horizon(
     else:
         scen_tgt_ret = scen_tgt_px = scen_mid_ret = scen_mid_px = inval_ret = inval_px = None
 
-    key_drivers = _driver_items(fit, frame.X[last], sigma_h, params, spec.weeks)
-    invalidation_trigger = build_invalidation_trigger(
-        stance,
-        valuation_regime,
-        prices[1],
-        prices[3],
-        simple[1],
-        simple[3],
-        key_drivers,
-        macro_scorecard=macro_scorecard,
-    )
-
     if params.enable_committee and (
         fit.tabm_quantile is not None or fit.catboost_mq is not None or fit.lgbm_quantile is not None
     ):
@@ -2024,6 +2137,29 @@ def forecast_horizon(
         w_r = max(0.55, params.effective_ridge_weight(spec.weeks))
         w_th = 1.0 - w_r
         has_comm = False
+
+    pool_row = frame.pool_X[last] if frame.pool_X is not None else frame.X[last]
+    key_drivers = _driver_items(
+        fit,
+        frame.X[last],
+        sigma_h,
+        params,
+        spec.weeks,
+        pool_row=pool_row,
+        ridge_weight=w_r,
+        lgbm_weight=w_lgbm,
+        tabm_weight=w_tabm,
+    )
+    invalidation_trigger = build_invalidation_trigger(
+        stance,
+        valuation_regime,
+        prices[1],
+        prices[3],
+        simple[1],
+        simple[3],
+        key_drivers,
+        macro_scorecard=macro_scorecard,
+    )
 
     return LongTermHorizonForecast(
         horizon_key=spec.key,  # type: ignore[arg-type]

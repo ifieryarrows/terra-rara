@@ -35,7 +35,9 @@ from long_term.model import (
     HorizonSpec,
     LongTermModelParams,
     ThetaComponents,
+    _quantiles_to_3class_proba,
     apply_gated_split_cqr,
+    blend_regime_proba,
     build_horizon_frame,
     compute_causal_shrinkage_alpha,
     compute_theta_components,
@@ -268,6 +270,7 @@ def run_horizon_walk_forward(
         prior = (prior + 1.0) / (prior.sum() + 3.0)
 
         q_mat_raw = pred.raw_quantiles if pred.raw_quantiles is not None else pred.quantiles
+        p_logit_te = fit.regime.predict_proba(frame.X[te])
         cons_arr = (
             pred.consensus_agreement
             if pred.consensus_agreement is not None
@@ -289,6 +292,9 @@ def run_horizon_walk_forward(
                 "raw_q50": q_mat_raw[:, 2],
                 "raw_q75": q_mat_raw[:, 3],
                 "raw_q90": q_mat_raw[:, 4],
+                "logit_bear": p_logit_te[:, 0],
+                "logit_neut": p_logit_te[:, 1],
+                "logit_bull": p_logit_te[:, 2],
                 "p_bear": pred.proba[:, 0],
                 "p_neut": pred.proba[:, 1],
                 "p_bull": pred.proba[:, 2],
@@ -318,6 +324,14 @@ def run_horizon_walk_forward(
     oof["q50"] = q_arr[:, 2]
     oof["q75"] = q_arr[:, 3]
     oof["q90"] = q_arr[:, 4]
+    p_qcal = _quantiles_to_3class_proba(
+        q_arr, oof["sigma_h"].to_numpy(dtype=np.float64), params.regime_k
+    )
+    p_logit_oof = oof[["logit_bear", "logit_neut", "logit_bull"]].to_numpy(dtype=np.float64)
+    proba_cal = blend_regime_proba(p_logit_oof, p_qcal, params.logit_weight)
+    oof["p_bear"] = proba_cal[:, 0]
+    oof["p_neut"] = proba_cal[:, 1]
+    oof["p_bull"] = proba_cal[:, 2]
 
     folds: list[LongTermFoldMetrics] = []
     for fold_idx, tr, te in fold_ranges:
@@ -429,6 +443,8 @@ def run_horizon_walk_forward(
     pi80_cov = round(_coverage(y, q_arr[:, 0], q_arr[:, 4]), 4)
     mae_zero = round(_safe_ratio(mae, float(np.mean(np.abs(y)))), 4)
     sharpe_unadjusted = round(sharpe_hac(strat, spec.annualisation, H - 1), 4)
+    brier_model = round(brier_multiclass(proba, cls), 4)
+    brier_prior = round(brier_multiclass(prior, cls), 4)
 
     gate_report = evaluate_long_term_quality_gate(
         {
@@ -437,6 +453,8 @@ def run_horizon_walk_forward(
             "directional_accuracy": round(da_all, 4),
             "mae_vs_naive_zero": mae_zero,
             "pi80_coverage": pi80_cov,
+            "brier_score": brier_model,
+            "brier_score_prior_baseline": brier_prior,
             "sharpe_ratio": sharpe_unadjusted,
             "sized_sharpe_ratio": round(sized_sharpe, 4),
             "magnitude_ratio": round(mag_ratio, 4),
@@ -480,8 +498,8 @@ def run_horizon_walk_forward(
         pi50_coverage=round(_coverage(y, q_arr[:, 1], q_arr[:, 3]), 4),
         pinball_loss_mean=round(pinball_model, 6),
         pinball_skill_vs_empirical=round(1.0 - _safe_ratio(pinball_model, pinball_emp), 4),
-        brier_score=round(brier_multiclass(proba, cls), 4),
-        brier_score_prior_baseline=round(brier_multiclass(prior, cls), 4),
+        brier_score=brier_model,
+        brier_score_prior_baseline=brier_prior,
         regime_accuracy=round(float(np.mean(np.argmax(proba, axis=1) == cls)), 4),
         quantile_crossing_rate=q_cross_rate,
         sized_sharpe_ratio=round(sized_sharpe, 4),
