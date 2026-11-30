@@ -882,3 +882,65 @@ def test_20d_consensus_hold_zone_gate_and_dispersion_preservation(monkeypatch):
     assert fc_high.components.consensus_agreement == pytest.approx(0.92, abs=1e-4)
     # Keep unused build_horizon_frame import explicitly referenced for static analyzers
     assert build_horizon_frame(panel, spec, features).spec.key == "20D"
+
+
+def test_load_long_term_weekly_panel_aligns_target_only_with_db(monkeypatch):
+    import long_term.features as lt_feat
+
+    dates_yf = pd.bdate_range("2020-01-03", periods=400)
+    dates_db = dates_yf[-40:]
+
+    yf_df = pd.DataFrame(
+        {
+            "HG=F": np.full(len(dates_yf), 5.517),
+            "DX-Y.NYB": np.full(len(dates_yf), 100.0),
+            "FCX": np.full(len(dates_yf), 44.0),
+            "COPX": np.full(len(dates_yf), 40.0),
+            "GXC": np.full(len(dates_yf), 75.0),
+            "CL=F": np.full(len(dates_yf), 70.0),
+            "GC=F": np.full(len(dates_yf), 2500.0),
+            "FXA": np.full(len(dates_yf), 65.0),
+            "XME": np.full(len(dates_yf), 55.0),
+        },
+        index=dates_yf,
+    )
+    db_df = pd.DataFrame(
+        {
+            "HG=F": np.full(len(dates_db), 5.6005),
+            "FCX": np.full(len(dates_db), 99.0),  # stale unadjusted DB equity must NOT overwrite yfinance
+            "COPX": np.full(len(dates_db), 88.0),
+        },
+        index=dates_db,
+    )
+
+    captured: dict[str, pd.DataFrame] = {}
+
+    def _fake_build(daily_panel, *, target_symbol="HG=F", **_kw):
+        captured["panel"] = daily_panel.copy()
+        return lt_feat.LongTermPanelBundle(
+            panel=pd.DataFrame({"target_price": [float(daily_panel[target_symbol].iloc[-1])]}),
+            target_symbol=target_symbol,
+            feature_columns=[],
+            as_of_date=str(daily_panel.index[-1].date()),
+            start_date=str(daily_panel.index[0].date()),
+            end_date=str(daily_panel.index[-1].date()),
+            weekly_bars=1,
+            years_covered=1.5,
+            fred_macro_enabled=False,
+            symbols_used=[target_symbol],
+        )
+
+    monkeypatch.setattr(lt_feat, "fetch_yfinance_daily_panel", lambda *_a, **_kw: yf_df.copy())
+    monkeypatch.setattr(lt_feat, "load_db_daily_panel", lambda *_a, **_kw: db_df.copy())
+    monkeypatch.setattr(lt_feat, "fetch_fred_macro_frames", lambda *_a, **_kw: None)
+    monkeypatch.setattr(lt_feat, "build_long_term_feature_panel", _fake_build)
+
+    bundle = lt_feat.load_long_term_weekly_panel(session=None, target_symbol="HG=F", allow_network=True)
+    merged = captured["panel"]
+    # Target HG=F aligns to DB canonical close on overlapping dates while keeping pre-DB history
+    assert bundle.panel["target_price"].iloc[-1] == pytest.approx(5.6005)
+    assert merged.loc[dates_yf[0], "HG=F"] == pytest.approx(5.517)
+    assert merged.loc[dates_db[-1], "HG=F"] == pytest.approx(5.6005)
+    # Equities remain yfinance-authoritative (no dividend/split seam)
+    assert merged.loc[dates_db[-1], "FCX"] == pytest.approx(44.0)
+    assert merged.loc[dates_db[-1], "COPX"] == pytest.approx(40.0)

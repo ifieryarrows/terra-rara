@@ -936,11 +936,19 @@ def load_long_term_weekly_panel(
     if not yf_daily.empty and not db_daily.empty:
         # yfinance re-adjusts the whole equity history as of today, whereas DB adj_close rows
         # were adjusted as of their fetch date. Mixing them on overlapping dates would create
-        # artificial return seams, so yfinance stays authoritative and DB bars only extend
-        # the series on dates strictly after yfinance's last available bar.
+        # artificial return seams, so yfinance stays authoritative for equities/ETFs/macros.
+        # Futures target (HG=F) has no splits/dividends, so align target close with canonical DB PriceBar.
         newer_db = db_daily.loc[db_daily.index > yf_daily.index.max()]
-        combined = pd.concat([yf_daily, newer_db]).sort_index() if not newer_db.empty else yf_daily
+        combined = pd.concat([yf_daily, newer_db]).sort_index() if not newer_db.empty else yf_daily.copy()
         combined = combined[~combined.index.duplicated(keep="first")]
+        if canonical_target in db_daily.columns:
+            db_target = pd.to_numeric(db_daily[canonical_target], errors="coerce")
+            valid_db_target = db_target[db_target.notna() & (db_target > 0.0)]
+            if not valid_db_target.empty:
+                extra_idx = valid_db_target.index.difference(combined.index)
+                if not extra_idx.empty:
+                    combined = combined.reindex(combined.index.union(extra_idx).sort_values())
+                combined.loc[valid_db_target.index, canonical_target] = valid_db_target
     elif not yf_daily.empty:
         combined = yf_daily
     elif not db_daily.empty:
