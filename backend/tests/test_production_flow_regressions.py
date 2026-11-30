@@ -618,3 +618,84 @@ def test_worker_advisory_lock_connection_is_independent_from_stage_commits(monke
         work_session.close()
         lock_connection.close()
         engine.dispose()
+
+
+def test_stage35_skips_finbert_embeddings_when_news_decoupled(monkeypatch):
+    import asyncio
+    from pathlib import Path
+    from types import SimpleNamespace
+    from sqlalchemy.pool import StaticPool
+    from worker import tasks
+
+    engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    TestSession = sessionmaker(bind=engine)
+    monkeypatch.setattr(tasks, "SessionLocal", TestSession)
+    monkeypatch.setattr(tasks, "ensure_db_initialized", lambda: None)
+    monkeypatch.setattr(tasks, "_create_pipeline_lock_connection", lambda: None)
+    monkeypatch.setattr(tasks, "try_acquire_lock", lambda *_a, **_kw: True)
+    monkeypatch.setattr(tasks, "write_lock_visibility", lambda *_a, **_kw: None)
+    monkeypatch.setattr(tasks, "release_lock", lambda *_a, **_kw: None)
+    monkeypatch.setattr(tasks, "clear_lock_visibility", lambda *_a, **_kw: None)
+    monkeypatch.setattr(tasks, "create_run_metrics", lambda *_a, **_kw: None)
+    monkeypatch.setattr(tasks, "update_run_metrics", lambda *_a, **_kw: None)
+    monkeypatch.setattr(tasks, "finalize_run_metrics", lambda *_a, **_kw: None)
+
+    # Fail test immediately if backfill_embeddings or Stage 3.5 HF sync is invoked when decoupled
+    import deep_learning.data.embeddings as emb_mod
+    import deep_learning.models.hub as hub_mod
+
+    monkeypatch.setattr(
+        emb_mod,
+        "backfill_embeddings",
+        lambda **_kw: (_ for _ in ()).throw(AssertionError("backfill_embeddings must not run")),
+    )
+    sync_calls: list[str] = []
+    monkeypatch.setattr(
+        hub_mod,
+        "sync_tft_artifacts_if_stale",
+        lambda **_kw: sync_calls.append("sync") or False,
+    )
+
+    import pipelines.ingestion.news as ing_mod
+    import pipelines.processing.news as proc_mod
+    import pipelines.cutoff as cutoff_mod
+    import app.data_manager as dm_mod
+    import app.ai_engine as ai_mod
+    import app.commentary as comm_mod
+    import long_term.service as lt_srv
+
+    monkeypatch.setattr(ing_mod, "ingest_news_to_raw", lambda **_kw: {"inserted": 1, "duplicates": 0})
+    monkeypatch.setattr(proc_mod, "process_raw_to_processed", lambda **_kw: {"inserted": 1, "duplicates": 0})
+    monkeypatch.setattr(cutoff_mod, "compute_news_cutoff", lambda **_kw: datetime.now(timezone.utc))
+    monkeypatch.setattr(dm_mod, "ingest_prices", lambda _s: {"HG=F": {"imported": 5}})
+    monkeypatch.setattr(
+        ai_mod,
+        "score_unscored_processed_articles",
+        lambda _s: {"scored_count": 1, "llm_success_count": 1, "operational_fallback_count": 0, "policy_fallback_count": 0},
+    )
+    monkeypatch.setattr(ai_mod, "aggregate_daily_sentiment_v2", lambda _s: 1)
+    monkeypatch.setattr(lt_srv, "run_long_term_outlook_stage", lambda *_a, **_kw: {"ok": True, "generated": True})
+    monkeypatch.setattr(comm_mod, "generate_and_save_commentary", lambda *_a, **_kw: {"generation_mode": "ifm_k2", "fallback_reason": None})
+
+    # Make Stage 5.5 skip inference cleanly without touching HF sync in this focused Stage 3.5 check
+    import deep_learning.config as dl_cfg
+
+    monkeypatch.setattr(
+        dl_cfg,
+        "get_tft_config",
+        lambda: dl_cfg.TFTASROConfig(
+            feature_store=dl_cfg.FeatureStoreConfig(include_news_features=False),
+            training=dl_cfg.TrainingConfig(best_model_path=str(Path("nonexistent_dir_stage35/best.ckpt"))),
+        ),
+    )
+
+    sess = TestSession()
+    try:
+        out = asyncio.run(tasks._execute_pipeline_stages_v2(sess, "run-stage35-test", uuid.uuid4(), train_model=False))
+        assert out["tft_embeddings_computed"] == 0
+        assert out["tft_embeddings_skipped_reason"] == "news_features_decoupled_from_tft"
+        # Only Stage 5.5 calls sync_tft_artifacts_if_stale; Stage 3.5 must not sync.
+        assert len(sync_calls) == 1
+    finally:
+        sess.close()
+        engine.dispose()

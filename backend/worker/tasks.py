@@ -690,55 +690,67 @@ async def _execute_pipeline_stages_v2(
     try:
         from pathlib import Path
         from deep_learning.config import get_tft_config
-        from deep_learning.data.embeddings import backfill_embeddings
 
         tft_cfg = get_tft_config()
-        pca_path = Path(tft_cfg.embedding.pca_model_path)
-        tft_dir = Path(tft_cfg.training.best_model_path).parent
-        try:
-            from deep_learning.models.hub import sync_tft_artifacts_if_stale
-
-            if not pca_path.exists():
-                logger.info(
-                    f"[run_id={run_id}] PCA artifact missing at {pca_path} before Stage 3.5 - "
-                    "synchronizing HF Hub artifacts"
-                )
-            sync_tft_artifacts_if_stale(
-                local_dir=tft_dir,
-                repo_id=tft_cfg.training.hf_model_repo,
-            )
-        except Exception as hub_exc:
-            logger.debug(
-                f"[run_id={run_id}] Pre-Stage 3.5 HF Hub sync skipped/failed: {hub_exc}"
-            )
-
-        emb_stats = backfill_embeddings(
-            days=settings.tft_embedding_backfill_days,
-            pca_dim=tft_cfg.embedding.pca_dim,
-            batch_size=settings.tft_embedding_batch_size,
-        )
-        session.commit()
-
-        result["tft_embeddings_computed"] = emb_stats.get("embedded", 0)
-        result["tft_embeddings_skipped"] = emb_stats.get("skipped", 0)
-        result["tft_pca_fitted"] = emb_stats.get("pca_fitted", False)
-        result["tft_pca_deferred"] = emb_stats.get("pca_deferred", False)
-
-        update_run_metrics(
-            session, run_id,
-            tft_embeddings_computed=emb_stats.get("embedded", 0),
-        )
-        session.commit()
-
-        logger.info(
-            f"[run_id={run_id}] FinBERT embeddings: "
-            f"{emb_stats.get('embedded', 0)} computed, {emb_stats.get('skipped', 0)} skipped"
-        )
-        if emb_stats.get("pca_deferred"):
+        if not bool(getattr(tft_cfg.feature_store, "include_news_features", False)):
             logger.info(
-                f"[run_id={run_id}] FinBERT PCA deferred: "
-                "insufficient samples for the configured component count"
+                f"[run_id={run_id}] Stage 3.5 skipped: FinBERT embeddings decoupled from TFT "
+                "(include_news_features=False)"
             )
+            result["tft_embeddings_computed"] = 0
+            result["tft_embeddings_skipped"] = 0
+            result["tft_embeddings_skipped_reason"] = "news_features_decoupled_from_tft"
+            result["tft_pca_fitted"] = False
+            result["tft_pca_deferred"] = False
+        else:
+            from deep_learning.data.embeddings import backfill_embeddings
+
+            pca_path = Path(tft_cfg.embedding.pca_model_path)
+            tft_dir = Path(tft_cfg.training.best_model_path).parent
+            try:
+                from deep_learning.models.hub import sync_tft_artifacts_if_stale
+
+                if not pca_path.exists():
+                    logger.info(
+                        f"[run_id={run_id}] PCA artifact missing at {pca_path} before Stage 3.5 - "
+                        "synchronizing HF Hub artifacts"
+                    )
+                sync_tft_artifacts_if_stale(
+                    local_dir=tft_dir,
+                    repo_id=tft_cfg.training.hf_model_repo,
+                )
+            except Exception as hub_exc:
+                logger.debug(
+                    f"[run_id={run_id}] Pre-Stage 3.5 HF Hub sync skipped/failed: {hub_exc}"
+                )
+
+            emb_stats = backfill_embeddings(
+                days=settings.tft_embedding_backfill_days,
+                pca_dim=tft_cfg.embedding.pca_dim,
+                batch_size=settings.tft_embedding_batch_size,
+            )
+            session.commit()
+
+            result["tft_embeddings_computed"] = emb_stats.get("embedded", 0)
+            result["tft_embeddings_skipped"] = emb_stats.get("skipped", 0)
+            result["tft_pca_fitted"] = emb_stats.get("pca_fitted", False)
+            result["tft_pca_deferred"] = emb_stats.get("pca_deferred", False)
+
+            update_run_metrics(
+                session, run_id,
+                tft_embeddings_computed=emb_stats.get("embedded", 0),
+            )
+            session.commit()
+
+            logger.info(
+                f"[run_id={run_id}] FinBERT embeddings: "
+                f"{emb_stats.get('embedded', 0)} computed, {emb_stats.get('skipped', 0)} skipped"
+            )
+            if emb_stats.get("pca_deferred"):
+                logger.info(
+                    f"[run_id={run_id}] FinBERT PCA deferred: "
+                    "insufficient samples for the configured component count"
+                )
 
     except ImportError:
         logger.info(f"[run_id={run_id}] Stage 3.5 skipped: deep_learning module not available")
