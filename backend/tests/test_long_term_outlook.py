@@ -665,15 +665,25 @@ def test_causal_mrmr_zero_leakage_and_gated_split_cqr():
     assert idx_a == idx_b
     assert len(idx_a) == 4 and 2 in idx_a
 
-    # Gated Split-CQR: well-calibrated ~80% past coverage passes through unmodified
+    # Gated Split-CQR: steady ~80% past coverage passes through unmodified,
+    # whereas a recent 12-week regime shock wakes up recency-weighted NexCP CQR
     n_past = 60
     s_past = np.full(n_past, 0.05)
-    y_past_ok = np.concatenate([rng.normal(0.0, 0.02, 48), np.full(12, 0.20)])  # 80% inside [-0.064, 0.064]
+    y_past_ok = np.array([0.20 if (i % 5 == 0) else 0.01 for i in range(n_past)], dtype=np.float64)
     q_past_ok = np.repeat(np.array([[-0.064, -0.032, 0.0, 0.032, 0.064]]), n_past, axis=0)
     q_live = np.array([[-0.064, -0.032, 0.0, 0.032, 0.064]])
     q_pass, applied_pass, _ = apply_gated_split_cqr(q_live, np.array([0.05]), y_past_ok, q_past_ok, s_past)
     assert applied_pass is False
     np.testing.assert_allclose(q_pass, q_live)
+
+    # Recent tail shock (48 calm weeks followed by 12 consecutive misses) activates recency-weighted CQR
+    y_past_shock = np.concatenate([np.full(48, 0.01), np.full(12, 0.14)])
+    q_shock, applied_shock, adj_shock = apply_gated_split_cqr(
+        q_live, np.array([0.05]), y_past_shock, q_past_ok, s_past, half_life_weeks=52.0
+    )
+    assert applied_shock is True
+    assert adj_shock > 0.0
+    assert (q_shock[0, 4] - q_shock[0, 0]) > (q_live[0, 4] - q_live[0, 0])
 
     # Under-covered ~50% past coverage activates Split-CQR and widens intervals
     y_past_bad = np.concatenate([rng.normal(0.0, 0.01, 30), np.full(30, 0.15)])
@@ -944,3 +954,132 @@ def test_load_long_term_weekly_panel_aligns_target_only_with_db(monkeypatch):
     # Equities remain yfinance-authoritative (no dividend/split seam)
     assert merged.loc[dates_db[-1], "FCX"] == pytest.approx(44.0)
     assert merged.loc[dates_db[-1], "COPX"] == pytest.approx(40.0)
+
+
+def test_invalidation_trigger_selects_thesis_aligned_driver():
+    from long_term.model import build_invalidation_trigger
+    from long_term.schemas import LongTermDriverItem
+
+    bull_drv = LongTermDriverItem(
+        feature="hg_sma40w_ratio",
+        label="Copper vs 40W Trend",
+        pillar="trend_structure",
+        z_score=-0.8,
+        contribution_return=0.009,
+        direction="BULLISH",
+    )
+    bear_drv = LongTermDriverItem(
+        feature="audusd_vs_hg_z52",
+        label="AUD/USD vs Copper 52W Z",
+        pillar="cross_asset_confirmation",
+        z_score=0.9,
+        contribution_return=-0.006,
+        direction="BEARISH",
+    )
+    # BEARISH thesis skips opposing BULLISH top driver and selects first BEARISH driver
+    trig_bear = build_invalidation_trigger(
+        "BEARISH", "OVERVALUED", 5.23, 5.78, -0.055, 0.044, [bull_drv, bear_drv]
+    )
+    assert "AUD/USD vs Copper 52W Z" in trig_bear
+    assert "Copper vs 40W Trend" not in trig_bear
+
+    # BULLISH thesis skips opposing BEARISH top driver and selects first BULLISH driver
+    trig_bull = build_invalidation_trigger(
+        "BULLISH", "UNDERVALUED", 5.23, 5.78, -0.055, 0.044, [bear_drv, bull_drv]
+    )
+    assert "Copper vs 40W Trend" in trig_bull
+    assert "AUD/USD vs Copper 52W Z" not in trig_bull
+
+
+def test_driver_items_uses_active_committee_when_ridge_zero_and_true_weight_on_120d():
+    from long_term.model import (
+        HORIZONS,
+        LongTermModelParams,
+        _driver_items,
+        build_horizon_frame,
+        compute_theta_components,
+        fit_ensemble,
+        select_model_features,
+    )
+
+    daily = _make_synthetic_daily_panel(n_bdays=1250, seed=63)
+    fred = _make_synthetic_fred(daily.index, seed=63)
+    bundle = build_long_term_feature_panel(daily, target_symbol="HG=F", fred_frames=fred)
+    panel = bundle.panel
+    theta = compute_theta_components(panel["target_log_price"].to_numpy(dtype=np.float64), lookback=64)
+    params = LongTermModelParams(tree_iterations=60, mlp_epochs=10, mlp_seeds=(42,))
+
+    # 120D has v5 ridge weight 0.30 (must NOT scale by stale 0.05)
+    assert params.effective_ridge_weight(26) == pytest.approx(0.30, abs=1e-9)
+    assert params.effective_ridge_weight(4) == pytest.approx(0.25, abs=1e-9)
+    assert params.effective_ridge_weight(12) == pytest.approx(0.0, abs=1e-9)
+
+    spec120 = HORIZONS["120D"]
+    f120 = select_model_features(panel, params, horizon_weeks=spec120.weeks)
+    fr120 = build_horizon_frame(panel, spec120, f120)
+    fit120 = fit_ensemble(fr120, np.where(fr120.trainable)[0], theta, params)
+    last = len(panel) - 1
+    sig120 = float(panel["sigma_w"].iloc[last] * np.sqrt(spec120.weeks))
+    drv_default = _driver_items(fit120, fr120.X[last], sig120, params, spec120.weeks)
+    drv_explicit = _driver_items(
+        fit120, fr120.X[last], sig120, params, spec120.weeks, ridge_weight=0.30
+    )
+    assert len(drv_default) > 0
+    assert abs(drv_default[0].contribution_return) == pytest.approx(
+        abs(drv_explicit[0].contribution_return), rel=1e-4, abs=1e-6
+    )
+
+    # 60D has v5 ridge weight 0.00 -> uses active LightGBM + TabM contributions instead of Ridge
+    spec60 = HORIZONS["60D"]
+    f60 = select_model_features(panel, params, horizon_weeks=spec60.weeks)
+    fr60 = build_horizon_frame(panel, spec60, f60)
+    fit60 = fit_ensemble(fr60, np.where(fr60.trainable)[0], theta, params)
+    sig60 = float(panel["sigma_w"].iloc[last] * np.sqrt(spec60.weeks))
+    pool60 = fr60.pool_X[last] if fr60.pool_X is not None else fr60.X[last]
+    # Zero out Ridge weights to prove 60D drivers do NOT come from Ridge
+    fit60.ridge.model.coef_[:] = 0.0
+    drv60 = _driver_items(
+        fit60,
+        fr60.X[last],
+        sig60,
+        params,
+        spec60.weeks,
+        pool_row=pool60,
+        ridge_weight=0.0,
+        lgbm_weight=0.55,
+        tabm_weight=0.30,
+    )
+    assert len(drv60) > 0
+    assert any(abs(d.contribution_return) > 1e-6 for d in drv60)
+
+
+def test_backtest_recomputes_proba_from_post_cqr_quantiles():
+    from long_term.backtest import run_horizon_walk_forward
+    from long_term.model import (
+        HORIZONS,
+        LongTermModelParams,
+        _quantiles_to_3class_proba,
+        build_horizon_frame,
+        compute_theta_components,
+        select_model_features,
+    )
+
+    daily = _make_synthetic_daily_panel(n_bdays=1100, seed=81)
+    bundle = build_long_term_feature_panel(daily, target_symbol="HG=F", fred_frames=None)
+    panel = bundle.panel
+    spec = HORIZONS["60D"]
+    params = LongTermModelParams(tree_iterations=60, mlp_epochs=8, mlp_seeds=(42,), logit_weight=0.0)
+    feats = select_model_features(panel, params, horizon_weeks=spec.weeks)
+    frame = build_horizon_frame(panel, spec, feats)
+    theta = compute_theta_components(panel["target_log_price"].to_numpy(dtype=np.float64), lookback=64)
+
+    res = run_horizon_walk_forward(frame, theta, params=params, n_folds=4)
+    assert res is not None
+    oof = res.oof_frame
+    q_cal = oof[["q10", "q25", "q50", "q75", "q90"]].to_numpy(dtype=np.float64)
+    expected = _quantiles_to_3class_proba(
+        q_cal, oof["sigma_h"].to_numpy(dtype=np.float64), params.regime_k
+    )
+    actual = oof[["p_bear", "p_neut", "p_bull"]].to_numpy(dtype=np.float64)
+    np.testing.assert_allclose(actual, expected, rtol=1e-6, atol=1e-6)
+

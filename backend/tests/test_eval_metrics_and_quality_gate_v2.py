@@ -361,3 +361,41 @@ def test_quality_gate_v2_crps_tighter_blocker_and_non_overlapping_warnings():
     assert any("WeeklyNonOverlapSharpe" in w for w in rep_warn_only.warnings)
     assert any("WeeklyNonOverlapDA" in w for w in rep_warn_only.warnings)
     assert any("WeeklySignBiasGap" in w for w in rep_warn_only.warnings)
+
+
+def test_long_term_quality_gate_brier_vs_prior_warning():
+    from app.quality_gate import evaluate_long_term_quality_gate
+
+    base_lt = {
+        "n_samples": 400,
+        "directional_accuracy": 0.59,
+        "mae_vs_naive_zero": 0.98,
+        "pi80_coverage": 0.79,
+        "sharpe_ratio": 0.35,
+        "sized_sharpe_ratio": 0.32,
+        "magnitude_ratio": 0.42,
+        "quantile_crossing_rate": 0.0,
+        "crps_skill": 0.01,
+        "winkler_skill": 0.01,
+        "cc_p_value": 0.25,
+        "mz_beta": 0.65,
+        "pt_p_value": 0.01,
+        "cw_p_value": 0.02,
+        "delta_cer_bps": 180.0,
+        "dsr": 0.45,
+        "ccc": 0.12,
+        "real_hit_40": 0.24,
+        "brier_score": 0.6400,
+        "brier_score_prior_baseline": 0.6650,
+    }
+    rep_ok = evaluate_long_term_quality_gate(base_lt, "60D")
+    assert rep_ok.passed is True
+    assert not any("Brier=" in w for w in rep_ok.warnings)
+
+    rep_warn = evaluate_long_term_quality_gate(
+        {**base_lt, "brier_score": 0.6750, "brier_score_prior_baseline": 0.6650},
+        "60D",
+    )
+    assert rep_warn.passed is True
+    assert any("Brier=0.6750 > Prior=0.6650" in w for w in rep_warn.warnings)
+
