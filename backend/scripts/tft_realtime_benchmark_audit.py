@@ -388,9 +388,8 @@ def _train_and_calibrate_cutoff(
             p_val,
             val_actual_path,
             p_tr,
-            quantiles=tuple(cfg.model.quantiles),
-            horizon=5,
-            weekly_median_cap=weekly_median_cap,
+            cfg,
+            val_loss=float(sel_meta.get("effective_val_loss", float("inf"))),
             already_ordered=True,
         )
         seed_records.append(
@@ -399,7 +398,6 @@ def _train_and_calibrate_cutoff(
                 "path": str(seed_dest),
                 "model": m_seed,
                 "pred_val": p_val,
-                "val_loss": float(sel_meta.get("effective_val_loss", float("inf"))),
                 **stats,
             }
         )
