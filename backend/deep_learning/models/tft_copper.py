@@ -811,17 +811,16 @@ try:
             # chronological validation batches must not flip positive trend returns negative.
             if self.lambda_directional != 0.0:
                 actual_det = actual_weekly.detach()
-                if (
-                    self.training
-                    and actual_det.numel() > 1
-                    and float(actual_det.std(unbiased=False)) > 1e-6
-                ):
-                    pred_for_dir = effective_weekly_median - effective_weekly_median.mean()
-                    norm_actual = (actual_det - actual_det.mean()) / scale_w
+                if self.training and actual_det.numel() > 1:
+                    has_var = actual_det.std(unbiased=False) > 1e-6
+                    pred_demeaned = effective_weekly_median - effective_weekly_median.mean()
+                    norm_demeaned = (actual_det - actual_det.mean()) / scale_w
+                    pred_for_dir = torch.where(has_var, pred_demeaned, effective_weekly_median)
+                    norm_actual = torch.where(has_var, norm_demeaned, actual_det / scale_w)
                 else:
                     pred_for_dir = effective_weekly_median
                     norm_actual = actual_det / scale_w
-                pos = torch.tanh(pred_for_dir / scale_w)
+                pos = torch.tanh(pred_for_dir / (0.50 * scale_w))
                 directional_loss = (norm_actual.abs() - pos * norm_actual).mean()
             else:
                 directional_loss = zero
@@ -1209,10 +1208,11 @@ def create_tft_model(
         hidden_continuous_size=cfg.model.hidden_continuous_size,
         output_size=len(quantiles),
         loss=loss,
+        logging_metrics=torch.nn.ModuleList([]),
         optimizer="adamw",
         reduce_on_plateau_patience=cfg.model.reduce_on_plateau_patience,
-        log_interval=10,
-        log_val_interval=1,
+        log_interval=-1,
+        log_val_interval=-1,
     )
     _initialize_tft_output_layer(model, quantiles)
     if use_asro and cfg.forecast.primary_horizon_days == 5 and WeeklyASROPFLoss is not None:

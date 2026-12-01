@@ -545,3 +545,31 @@ def test_decoupled_quantile_head_frees_outer_spread_grad_and_roundtrips_native_c
     assert head.spread_bias.grad is not None
     assert head.median_bias.grad is not None
     assert head.spread_bias.grad.abs().mean().item() > 1e-3
+
+
+def test_weekly_loss_directional_handles_variable_and_constant_batches_without_cuda_sync():
+    loss_fn = tft_copper.WeeklyASROPFLoss(
+        QUANTILES,
+        lambda_weekly_quantile=0.0,
+        lambda_t1_quantile=0.0,
+        lambda_subhorizon_quantile=0.0,
+        lambda_drift_prior=0.0,
+        lambda_directional=1.0,
+        weekly_target_scale=0.02,
+    )
+    loss_fn.train()
+
+    actual_var = torch.tensor([[0.01, 0.0, 0.0, 0.0, 0.0], [-0.01, 0.0, 0.0, 0.0, 0.0]])
+    pred_good = _path_from_median(actual_var).requires_grad_(True)
+    out_var = loss_fn.loss(pred_good, actual_var)
+    out_var.backward()
+    assert torch.isfinite(out_var)
+    assert pred_good.grad is not None
+
+    # Constant batch should follow un-demeaned fallback branch cleanly
+    actual_const = torch.tensor([[0.01, 0.0, 0.0, 0.0, 0.0], [0.01, 0.0, 0.0, 0.0, 0.0]])
+    pred_const = _path_from_median(actual_const).requires_grad_(True)
+    out_const = loss_fn.loss(pred_const, actual_const)
+    out_const.backward()
+    assert torch.isfinite(out_const)
+    assert pred_const.grad is not None

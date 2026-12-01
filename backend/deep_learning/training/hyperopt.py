@@ -42,7 +42,10 @@ from deep_learning.config import (
     get_tft_config,
 )
 from deep_learning.logging_utils import configure_cli_logging, suppress_lightning_noise
-from deep_learning.training.reproducibility import configure_tft_reproducibility
+from deep_learning.training.reproducibility import (
+    configure_tft_reproducibility,
+    lightning_deterministic_mode,
+)
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 if str(PROJECT_ROOT) not in sys.path:
@@ -71,7 +74,7 @@ KNOWN_GOOD_TRIAL_PARAMS = {
     "weight_decay": 1.5e-2,
     "mrmr_top_k": 5,
     "lambda_t1_quantile": 0.20,
-    "lambda_drift_prior": 0.25,
+    "lambda_drift_prior": 0.75,
     "lambda_directional": 0.12,
 }
 
@@ -97,10 +100,11 @@ def _compute_weekly_fold_objective(
     mae_excess_penalty = 0.50 * max(0.0, weekly_mae_vs_naive_zero - 1.01)
     pos_rate_gap = abs(weekly_pred_positive_rate - weekly_actual_positive_rate)
     collapse_penalty = (
-        1.50 * max(0.0, 0.12 - weekly_mr)
-        + 1.50 * max(0.0, pos_rate_gap - 0.15)
-        + 1.0 * max(0.0, weekly_pred_positive_rate - 0.90)
-        + 1.0 * max(0.0, 0.10 - weekly_pred_positive_rate)
+        1.50 * max(0.0, 0.15 - weekly_mr)
+        + 1.50 * max(0.0, pos_rate_gap - 0.10)
+        + 1.50 * max(0.0, abs(weekly_pred_positive_rate - 0.50) - 0.22)
+        + 1.50 * max(0.0, weekly_pred_positive_rate - 0.80)
+        + 1.50 * max(0.0, 0.20 - weekly_pred_positive_rate)
     )
     sharpe_bonus = 0.10 * float(np.clip(weekly_sharpe, -2.0, 2.0))
     sign_corr_bonus = 0.15 * float(np.clip(weekly_sign_corr, -0.5, 0.5))
@@ -524,16 +528,16 @@ def _enqueue_known_good_trial(study, base_cfg: TFTASROConfig) -> bool:
 def create_trial_config(trial, base_cfg: TFTASROConfig) -> TFTASROConfig:
     """Map an Optuna trial to a clean architecture + regularization + ASRO config."""
     model_cfg = TFTModelConfig(
-        max_encoder_length=int(trial.suggest_categorical("max_encoder_length", [10, 15, 20])),
+        max_encoder_length=int(trial.suggest_categorical("max_encoder_length", [15, 20])),
         max_prediction_length=base_cfg.model.max_prediction_length,
-        hidden_size=int(trial.suggest_categorical("hidden_size", [8, 12])),
-        attention_head_size=int(trial.suggest_categorical("attention_head_size", [1, 2])),
+        hidden_size=int(trial.suggest_categorical("hidden_size", [12])),
+        attention_head_size=int(trial.suggest_categorical("attention_head_size", [1])),
         dropout=float(trial.suggest_categorical("dropout", [0.25, 0.30, 0.40])),
         hidden_continuous_size=int(trial.suggest_categorical("hidden_continuous_size", [4, 6])),
         quantiles=base_cfg.model.quantiles,
         learning_rate=float(trial.suggest_float("learning_rate", 2e-4, 8e-4, log=True)),
         output_head_lr_mult=float(
-            trial.suggest_categorical("output_head_lr_mult", [0.25, 0.35, 0.45])
+            trial.suggest_categorical("output_head_lr_mult", [0.30, 0.35, 0.45])
         ),
         reduce_on_plateau_patience=int(base_cfg.model.reduce_on_plateau_patience),
         gradient_clip_val=base_cfg.model.gradient_clip_val,
@@ -556,8 +560,8 @@ def create_trial_config(trial, base_cfg: TFTASROConfig) -> TFTASROConfig:
         lambda_magnitude=0.0,
         lambda_naive=0.0,
         lambda_bias=0.0,
-        lambda_drift_prior=float(trial.suggest_categorical("lambda_drift_prior", [0.25, 0.50, 0.75])),
-        lambda_directional=float(trial.suggest_categorical("lambda_directional", [0.08, 0.10, 0.12, 0.15])),
+        lambda_drift_prior=float(trial.suggest_categorical("lambda_drift_prior", [0.75, 1.00, 1.25])),
+        lambda_directional=float(trial.suggest_categorical("lambda_directional", [0.10, 0.12, 0.15])),
         lambda_saturation=0.0,
         lambda_positive_rate=0.0,
         lambda_interval=0.0,
@@ -599,7 +603,12 @@ def create_trial_config(trial, base_cfg: TFTASROConfig) -> TFTASROConfig:
     )
 
 
-def _objective(trial, base_cfg: TFTASROConfig, master_data: tuple) -> float:
+def _objective(
+    trial,
+    base_cfg: TFTASROConfig,
+    master_data: tuple,
+    cv_fold_cache: Optional[dict[tuple[int, int, int, int], list]] = None,
+) -> float:
     """
     Single Optuna trial with Walk-Forward k-Fold Temporal CV.
 
@@ -650,16 +659,27 @@ def _objective(trial, base_cfg: TFTASROConfig, master_data: tuple) -> float:
     n_folds = getattr(trial_cfg.training, "cv_n_folds", 3)
 
     try:
-        cv_kwargs: dict[str, Any] = {"n_folds": n_folds}
-        cv_sig = inspect.signature(build_cv_folds).parameters
-        if "purge_gap" in cv_sig:
-            cv_kwargs["purge_gap"] = int(trial_cfg.forecast.primary_horizon_days)
-        if "mrmr_top_k" in cv_sig:
-            cv_kwargs["mrmr_top_k"] = int(trial_cfg.feature_store.mrmr_top_k)
-        cv_folds = build_cv_folds(
-            master_df, tv_unknown, tv_known, target_cols,
-            trial_cfg, **cv_kwargs,
+        cache_key = (
+            int(trial_cfg.model.max_encoder_length),
+            int(trial_cfg.feature_store.mrmr_top_k),
+            int(n_folds),
+            int(trial_cfg.forecast.primary_horizon_days),
         )
+        if cv_fold_cache is not None and cache_key in cv_fold_cache:
+            cv_folds = cv_fold_cache[cache_key]
+        else:
+            cv_kwargs: dict[str, Any] = {"n_folds": n_folds}
+            cv_sig = inspect.signature(build_cv_folds).parameters
+            if "purge_gap" in cv_sig:
+                cv_kwargs["purge_gap"] = int(trial_cfg.forecast.primary_horizon_days)
+            if "mrmr_top_k" in cv_sig:
+                cv_kwargs["mrmr_top_k"] = int(trial_cfg.feature_store.mrmr_top_k)
+            cv_folds = build_cv_folds(
+                master_df, tv_unknown, tv_known, target_cols,
+                trial_cfg, **cv_kwargs,
+            )
+            if cv_fold_cache is not None:
+                cv_fold_cache[cache_key] = cv_folds
     except Exception as exc:
         logger.warning("Trial %d CV fold creation failed: %s", trial.number, exc)
         return float("inf")
@@ -807,11 +827,13 @@ def _objective(trial, base_cfg: TFTASROConfig, master_data: tuple) -> float:
             accelerator="auto",
             gradient_clip_val=trial_cfg.model.gradient_clip_val,
             callbacks=callbacks,
+            enable_checkpointing=False,
+            num_sanity_val_steps=0,
             enable_progress_bar=False,
             enable_model_summary=False,
             logger=False,
             log_every_n_steps=log_steps,
-            deterministic=True,
+            deterministic=lightning_deterministic_mode(),
         )
 
         # ---- train ----
@@ -852,40 +874,16 @@ def _objective(trial, base_cfg: TFTASROConfig, master_data: tuple) -> float:
         fold_weekly_interval_score_96 = 0.0
 
         try:
-            # Single-pass prediction + target extraction to avoid DataLoader double iteration
-            y_actual_path = None
-            try:
-                pred_out = model.predict(fold_val_dl, mode="quantiles", return_y=True)
-                if hasattr(pred_out, "output") and hasattr(pred_out, "y"):
-                    pred_tensor = pred_out.output
-                    y_val = pred_out.y[0] if isinstance(pred_out.y, (list, tuple)) else pred_out.y
-                    y_actual_path = y_val.cpu().numpy() if hasattr(y_val, "cpu") else np.asarray(y_val)
-                elif isinstance(pred_out, (list, tuple)) and len(pred_out) == 2:
-                    pred_tensor, y_val = pred_out
-                    y_val = y_val[0] if isinstance(y_val, (list, tuple)) else y_val
-                    y_actual_path = y_val.cpu().numpy() if hasattr(y_val, "cpu") else np.asarray(y_val)
-                else:
-                    pred_tensor = pred_out
-            except TypeError:
-                pred_tensor = model.predict(fold_val_dl, mode="quantiles")
+            from deep_learning.training.trainer import _predict_quantiles_to_np
 
-            if hasattr(pred_tensor, "cpu"):
-                pred_np = pred_tensor.cpu().numpy()
-            else:
-                pred_np = np.array(pred_tensor)
-
-            median_idx = len(trial_cfg.model.quantiles) // 2
-            if pred_np.ndim != 3:
-                raise ValueError(f"Expected quantile prediction tensor [n,horizon,q], got {pred_np.shape}")
-            if pred_np.shape[1] < trial_cfg.forecast.primary_horizon_days:
-                raise ValueError(
-                    f"Prediction horizon too short: {pred_np.shape[1]} < {trial_cfg.forecast.primary_horizon_days}"
-                )
-            pred_np = ensure_ordered_quantiles_from_model_output(
-                pred_np,
-                model=model,
-                median_idx=median_idx,
+            pred_np, y_actual_path = _predict_quantiles_to_np(
+                model,
+                fold_val_dl,
+                fold_cfg,
+                return_y=True,
+                ordered=True,
             )
+            median_idx = len(trial_cfg.model.quantiles) // 2
             ordered_pred_np, _ = apply_weekly_median_cap_np(
                 pred_np,
                 weekly_median_cap=fold_cfg.weekly_loss.weekly_median_cap,
@@ -1383,8 +1381,16 @@ def run_hyperopt(
     )
     _enqueue_known_good_trial(study, base_cfg)
 
+    cv_fold_cache: dict[tuple[int, int, int, int], list] = {}
+    accepts_cache = "cv_fold_cache" in inspect.signature(_objective).parameters
+
+    def _run_trial(trial):
+        if accepts_cache:
+            return _objective(trial, base_cfg, master_data, cv_fold_cache=cv_fold_cache)
+        return _objective(trial, base_cfg, master_data)
+
     study.optimize(
-        lambda trial: _objective(trial, base_cfg, master_data),
+        _run_trial,
         n_trials=n_trials,
         show_progress_bar=True,
     )

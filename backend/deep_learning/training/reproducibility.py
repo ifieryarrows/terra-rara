@@ -3,24 +3,28 @@
 from __future__ import annotations
 
 
-def configure_tft_reproducibility() -> None:
-    """Use one deterministic CPU execution stream for TFT training.
-
-    Lightning's ``deterministic=True`` selects deterministic algorithms, but
-    it does not force CPU thread pools to use one reduction order.  Keeping
-    this in a small shared module ensures the final trainer and the separate
-    Optuna process use the same reproducibility contract.
-    """
+def lightning_deterministic_mode() -> bool | str:
+    """Return strict True on CPU and 'warn' on CUDA where some ops lack deterministic backward kernels."""
     import torch
 
-    torch.set_num_threads(1)
+    return "warn" if torch.cuda.is_available() else True
+
+
+def configure_tft_reproducibility() -> None:
+    """Use deterministic execution controls for TFT training on CPU and CUDA."""
+    import os
+    import torch
+
+    cuda_available = bool(torch.cuda.is_available())
+    cpu_threads = max(1, min(4, os.cpu_count() or 2)) if cuda_available else 1
+    torch.set_num_threads(cpu_threads)
     try:
         torch.set_num_interop_threads(1)
     except RuntimeError:
         # The process may already have initialized the inter-op pool.  The
-        # single intra-op stream still removes the material variation here.
+        # intra-op setting above still bounds execution variance.
         pass
-    torch.use_deterministic_algorithms(True)
+    torch.use_deterministic_algorithms(True, warn_only=cuda_available)
     if hasattr(torch.backends, "cudnn"):
         torch.backends.cudnn.benchmark = False
         torch.backends.cudnn.deterministic = True

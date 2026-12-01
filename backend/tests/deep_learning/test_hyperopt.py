@@ -373,6 +373,37 @@ def test_shared_reproducibility_contract_sets_deterministic_cpu():
     assert torch.are_deterministic_algorithms_enabled()
 
 
+def test_reproducibility_uses_warn_only_on_cuda(monkeypatch):
+    import torch
+
+    from deep_learning.training.reproducibility import (
+        configure_tft_reproducibility,
+        lightning_deterministic_mode,
+    )
+
+    recorded = []
+    orig_use_det = torch.use_deterministic_algorithms
+
+    def _spy(mode, warn_only=False):
+        recorded.append((mode, warn_only))
+        return orig_use_det(mode, warn_only=warn_only)
+
+    monkeypatch.setattr(torch, "use_deterministic_algorithms", _spy)
+    try:
+        monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
+        assert lightning_deterministic_mode() is True
+        configure_tft_reproducibility()
+
+        monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+        assert lightning_deterministic_mode() == "warn"
+        configure_tft_reproducibility()
+    finally:
+        monkeypatch.undo()
+        torch.set_num_threads(1)
+
+    assert recorded == [(True, False), (True, True)]
+
+
 def test_enqueue_known_good_trial_only_for_empty_study():
     class FakeStudy:
         def __init__(self, trials=None):
@@ -400,7 +431,7 @@ def test_known_good_trial_includes_weekly_loss_search_params():
     assert KNOWN_GOOD_TRIAL_PARAMS["weight_decay"] == 1.5e-2
     assert KNOWN_GOOD_TRIAL_PARAMS["mrmr_top_k"] == 5
     assert KNOWN_GOOD_TRIAL_PARAMS["lambda_t1_quantile"] == 0.20
-    assert KNOWN_GOOD_TRIAL_PARAMS["lambda_drift_prior"] == 0.25
+    assert KNOWN_GOOD_TRIAL_PARAMS["lambda_drift_prior"] == 0.75
     assert KNOWN_GOOD_TRIAL_PARAMS["lambda_directional"] == 0.12
     assert "weekly_lambda_vol" not in KNOWN_GOOD_TRIAL_PARAMS
     assert "lambda_width" not in KNOWN_GOOD_TRIAL_PARAMS
@@ -435,19 +466,19 @@ def test_controlled_hyperopt_search_only_tunes_weekly_loss_weights():
 
     cfg = create_trial_config(trial, get_tft_config())
 
-    assert cfg.model.max_encoder_length in {10, 15, 20}
-    assert cfg.model.hidden_size in {8, 12}
-    assert cfg.model.attention_head_size in {1, 2}
+    assert cfg.model.max_encoder_length in {15, 20}
+    assert cfg.model.hidden_size in {12}
+    assert cfg.model.attention_head_size in {1}
     assert cfg.model.hidden_continuous_size in {4, 6}
-    assert cfg.model.output_head_lr_mult in {0.25, 0.35, 0.45}
+    assert cfg.model.output_head_lr_mult in {0.30, 0.35, 0.45}
     assert cfg.model.weight_decay in {1.5e-2, 2e-2, 3e-2}
     assert cfg.feature_store.mrmr_top_k in {5}
-    assert cfg.training.batch_size == 32
+    assert cfg.training.batch_size == 64
     assert cfg.weekly_loss.lambda_weekly_quantile == 1.00
     assert cfg.weekly_loss.lambda_t1_quantile in {0.15, 0.20, 0.25}
     assert cfg.weekly_loss.lambda_subhorizon_quantile == 0.15
-    assert cfg.weekly_loss.lambda_drift_prior in {0.25, 0.50, 0.75}
-    assert cfg.weekly_loss.lambda_directional in {0.08, 0.10, 0.12, 0.15}
+    assert cfg.weekly_loss.lambda_drift_prior in {0.75, 1.00, 1.25}
+    assert cfg.weekly_loss.lambda_directional in {0.10, 0.12, 0.15}
     assert cfg.weekly_loss.lambda_dispersion == 0.0
     assert cfg.weekly_loss.lambda_magnitude == 0.0
     assert cfg.weekly_loss.lambda_naive == 0.0
@@ -459,6 +490,26 @@ def test_controlled_hyperopt_search_only_tunes_weekly_loss_weights():
     assert "dropout" in trial.categorical_choices
     assert "max_encoder_length" in trial.categorical_choices
     assert "hidden_size" in trial.categorical_choices
+
+
+def test_known_good_warm_start_params_match_search_space():
+    trial = _RecordingTrial()
+    create_trial_config(trial, get_tft_config())
+
+    for key, val in KNOWN_GOOD_TRIAL_PARAMS.items():
+        if key in trial.categorical_choices:
+            assert val in trial.categorical_choices[key], (
+                f"KNOWN_GOOD_TRIAL_PARAMS[{key!r}]={val!r} not in {trial.categorical_choices[key]!r}"
+            )
+        elif key in trial.float_ranges:
+            bounds = trial.float_ranges[key]
+            assert bounds["low"] <= val <= bounds["high"], (
+                f"KNOWN_GOOD_TRIAL_PARAMS[{key!r}]={val!r} outside [{bounds['low']}, {bounds['high']}]"
+            )
+        else:
+            raise AssertionError(f"KNOWN_GOOD_TRIAL_PARAMS key {key!r} not suggested in create_trial_config")
+
+    assert KNOWN_GOOD_TRIAL_PARAMS["lambda_directional"] == 0.12
 
 
 def test_hyperopt_objective_penalizes_positive_rate_and_prunes_explosions():
@@ -654,4 +705,71 @@ def test_run_hyperopt_writes_post_study_snapshot_with_winning_mrmr_top_k(tmp_pat
     assert calls[0] == {"mrmr_top_k": 5, "apply_mrmr": False, "use_snapshot": False}
     assert calls[1] == {"mrmr_top_k": 12, "apply_mrmr": True, "use_snapshot": True}
     assert snap_file.exists()
+
+
+def test_cv_fold_cache_reuses_folds_for_matching_encoder_and_mrmr_k(monkeypatch):
+    import sys
+    from types import ModuleType
+    import deep_learning.data.dataset as dataset_mod
+
+    fake_optuna = ModuleType("optuna")
+    fake_optuna.exceptions = SimpleNamespace(TrialPruned=RuntimeError)
+    monkeypatch.setitem(sys.modules, "optuna", fake_optuna)
+
+    build_calls = []
+    dl_calls = []
+    cache = {}
+
+    def fake_build_cv_folds(master_df, tv_unknown, tv_known, target_cols, cfg, **kwargs):
+        build_calls.append((cfg.model.max_encoder_length, cfg.feature_store.mrmr_top_k, kwargs))
+        return [("train_ds_cached", "val_ds_cached")]
+
+    def fake_create_dataloaders(tr_ds, va_ds, cfg=None, **_kwargs):
+        dl_calls.append((tr_ds, va_ds))
+        raise RuntimeError("stop_after_fold_lookup")
+
+    monkeypatch.setattr(dataset_mod, "build_cv_folds", fake_build_cv_folds)
+    monkeypatch.setattr(dataset_mod, "create_dataloaders", fake_create_dataloaders)
+
+    base_cfg = get_tft_config()
+    idx = pd.bdate_range("2024-01-02", periods=10)
+    dummy_master = (
+        pd.DataFrame({"time_idx": list(range(10)), "group_id": ["copper"] * 10}, index=idx),
+        ["f1"],
+        ["day_of_week"],
+        ["target"],
+        4.5,
+    )
+
+    class _ConstTrial(_RecordingTrial):
+        def __init__(self, number, k_val):
+            super().__init__()
+            self.number = number
+            self._k = k_val
+            self.params = {}
+
+        def suggest_categorical(self, name, choices):
+            val = self._k if name == "mrmr_top_k" else choices[0]
+            self.params[name] = val
+            return val
+
+        def suggest_float(self, name, low, high, log=False):
+            val = float(low)
+            self.params[name] = val
+            return val
+
+    # First call for mrmr_top_k=8 populates cache
+    assert hyperopt_module._objective(_ConstTrial(0, 8), base_cfg, dummy_master, cv_fold_cache=cache) == float("inf")
+    assert len(build_calls) == 1
+    assert (15, 8, 3, 5) in cache
+
+    # Second call with matching (enc=10, k=8) hits cache without calling build_cv_folds again
+    assert hyperopt_module._objective(_ConstTrial(1, 8), base_cfg, dummy_master, cv_fold_cache=cache) == float("inf")
+    assert len(build_calls) == 1
+    assert len(dl_calls) == 2
+
+    # Different mrmr_top_k=10 misses cache and calls build_cv_folds
+    assert hyperopt_module._objective(_ConstTrial(2, 10), base_cfg, dummy_master, cv_fold_cache=cache) == float("inf")
+    assert len(build_calls) == 2
+    assert build_calls[1][1] == 10
 

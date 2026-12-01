@@ -21,6 +21,8 @@ def test_default_config_creates_valid_instance():
     assert cfg.model.max_encoder_length == 15
     assert cfg.model.attention_head_size == 1
     assert cfg.feature_store.mrmr_top_k == 5
+    assert cfg.training.max_epochs == 30
+    assert cfg.training.early_stopping_patience == 7
     assert cfg.training.val_ratio == 0.12
     assert cfg.training.test_ratio == 0.10
     assert cfg.training.ensemble_seeds == (42, 137, 256)
@@ -72,7 +74,7 @@ def test_known_good_overlay_includes_batch_size_fallback():
     assert updated.weekly_loss.lambda_subhorizon_quantile == 0.15
     assert updated.weekly_loss.lambda_directional == 0.12
     assert updated.weekly_loss.lambda_bias == 0.0
-    assert updated.weekly_loss.lambda_drift_prior == 0.25
+    assert updated.weekly_loss.lambda_drift_prior == 1.25
     assert updated.weekly_loss.lambda_dispersion == 0.0
     assert updated.weekly_loss.lambda_magnitude == 0.0
     assert updated.weekly_loss.lambda_naive == 0.0
@@ -80,7 +82,7 @@ def test_known_good_overlay_includes_batch_size_fallback():
     assert updated.weekly_loss.lambda_saturation == 0.0
     assert updated.weekly_loss.lambda_positive_rate == 0.0
     assert updated.weekly_loss.lambda_interval == 0.0
-    assert updated.training.batch_size == 32
+    assert updated.training.batch_size == 64
 
 
 def test_weekly_loss_defaults_use_structural_monotonic_recovery_terms():
@@ -90,7 +92,7 @@ def test_weekly_loss_defaults_use_structural_monotonic_recovery_terms():
     assert cfg.weekly_loss.lambda_subhorizon_quantile == 0.15
     assert cfg.weekly_loss.lambda_directional == 0.12
     assert cfg.weekly_loss.lambda_bias == 0.0
-    assert cfg.weekly_loss.lambda_drift_prior == 0.25
+    assert cfg.weekly_loss.lambda_drift_prior == 1.25
     assert cfg.weekly_loss.lambda_dispersion == 0.0
     assert cfg.weekly_loss.lambda_magnitude == 0.0
     assert cfg.weekly_loss.lambda_naive == 0.0

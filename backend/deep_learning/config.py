@@ -147,7 +147,7 @@ class WeeklyLossConfig:
     lambda_magnitude: float = 0.0
     lambda_naive: float = 0.0
     lambda_bias: float = 0.0
-    lambda_drift_prior: float = 0.25
+    lambda_drift_prior: float = 1.25
     lambda_directional: float = 0.12
     lambda_saturation: float = 0.0
     lambda_positive_rate: float = 0.0
@@ -161,9 +161,9 @@ class WeeklyLossConfig:
 
 @dataclass(frozen=True)
 class TrainingConfig:
-    max_epochs: int = 60
-    early_stopping_patience: int = 10
-    batch_size: int = 32
+    max_epochs: int = 30
+    early_stopping_patience: int = 7
+    batch_size: int = 64
     val_ratio: float = 0.12
     test_ratio: float = 0.10
     lookback_days: int = 1825

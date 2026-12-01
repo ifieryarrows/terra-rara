@@ -128,3 +128,116 @@ def test_build_cv_folds_runs_per_fold_mrmr_without_leakage():
         assert len(tr_ds) > 0
         assert len(va_ds) > 0
         assert len(tr_ds.time_varying_unknown_reals) == 2
+
+
+def test_precollated_dataloader_matches_native_dataloader_bit_for_bit():
+    pytest.importorskip("pytorch_forecasting")
+    import torch
+    from torch.utils.data import DataLoader
+    from pytorch_forecasting import TimeSeriesDataSet
+
+    from deep_learning.data.dataset import create_dataloaders, create_train_dataloader
+
+    n = 140
+    df = pd.DataFrame(
+        {
+            "time_idx": np.arange(n, dtype=int),
+            "group_id": "copper",
+            "HG=F_ret1": np.sin(np.linspace(0, 8, n)).astype(np.float32) * 0.01,
+            "day_of_week": (np.arange(n) % 5) / 4.0,
+            "target": np.cos(np.linspace(0, 8, n)).astype(np.float32) * 0.01,
+        }
+    )
+    cfg = get_tft_config()
+    tr_ds, va_ds, _ = build_datasets(df, ["HG=F_ret1"], ["day_of_week"], ["target"], cfg)
+
+    fast_tr_dl = create_train_dataloader(tr_ds, cfg, seed=137)
+    native_gen = make_dataloader_generator(137)
+    native_tr_dl = tr_ds.to_dataloader(
+        train=True,
+        batch_size=cfg.training.batch_size,
+        num_workers=0,
+        shuffle=True,
+        generator=native_gen,
+    )
+    assert isinstance(fast_tr_dl, DataLoader)
+    assert isinstance(fast_tr_dl.dataset, TimeSeriesDataSet)
+    assert type(fast_tr_dl).__name__ == "_PrecollatedTimeSeriesDataLoader"
+
+    fast_batches = list(fast_tr_dl)
+    native_batches = list(native_tr_dl)
+    assert len(fast_batches) == len(native_batches)
+    for (fx, fy), (nx, ny) in zip(fast_batches, native_batches):
+        assert set(fx.keys()) == set(nx.keys())
+        for k in fx:
+            assert torch.equal(fx[k], nx[k])
+        assert torch.equal(fy[0], ny[0])
+
+    _, fast_va_dl, _ = create_dataloaders(tr_ds, va_ds, cfg=cfg)
+    native_va_dl = va_ds.to_dataloader(train=False, batch_size=cfg.training.batch_size, num_workers=0)
+    fast_va = list(fast_va_dl)
+    native_va = list(native_va_dl)
+    assert len(fast_va) == len(native_va)
+    for (fx, fy), (nx, ny) in zip(fast_va, native_va):
+        for k in fx:
+            assert torch.equal(fx[k], nx[k])
+        assert torch.equal(fy[0], ny[0])
+
+
+def test_precollated_dataloader_falls_back_cleanly_for_mock_dataset():
+    from dataclasses import replace
+    from deep_learning.data.dataset import create_eval_dataloader
+
+    calls = []
+
+    class _MockDS:
+        def __len__(self):
+            return 10
+
+        def _collate_fn(self, x):
+            return x
+
+        def to_dataloader(self, **kwargs):
+            calls.append(kwargs)
+            if len(calls) == 1:
+                raise RuntimeError("synthetic_mock_no_batches")
+            return "fallback_loader"
+
+    cfg = replace(get_tft_config(), training=replace(get_tft_config().training, num_workers=0))
+    assert create_eval_dataloader(_MockDS(), cfg) == "fallback_loader"
+    assert len(calls) == 2
+
+
+def test_precollated_dataloader_works_inside_lightning_trainer_fit_and_predict():
+    pytest.importorskip("pytorch_forecasting")
+    import lightning.pytorch as pl
+    from dataclasses import replace
+    from deep_learning.data.dataset import create_dataloaders
+    from deep_learning.models.tft_copper import create_tft_model
+
+    n = 140
+    df = pd.DataFrame(
+        {
+            "time_idx": np.arange(n, dtype=int),
+            "group_id": "copper",
+            "HG=F_ret1": np.sin(np.linspace(0, 8, n)).astype(np.float32) * 0.01,
+            "day_of_week": (np.arange(n) % 5) / 4.0,
+            "target": np.cos(np.linspace(0, 8, n)).astype(np.float32) * 0.01,
+        }
+    )
+    cfg = replace(get_tft_config(), training=replace(get_tft_config().training, max_epochs=1))
+    tr_ds, va_ds, _ = build_datasets(df, ["HG=F_ret1"], ["day_of_week"], ["target"], cfg)
+    tr_dl, va_dl, _ = create_dataloaders(tr_ds, va_ds, cfg=cfg)
+    mdl = create_tft_model(tr_ds, cfg, use_asro=True, weekly_target_scale=0.02)
+
+    trainer = pl.Trainer(
+        max_epochs=1,
+        accelerator="cpu",
+        logger=False,
+        enable_checkpointing=False,
+        enable_progress_bar=False,
+        num_sanity_val_steps=0,
+    )
+    trainer.fit(mdl, train_dataloaders=tr_dl, val_dataloaders=va_dl)
+    out = mdl.predict(va_dl, mode="quantiles")
+    assert out.shape[0] == len(va_ds)

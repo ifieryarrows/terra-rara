@@ -398,6 +398,200 @@ def make_dataloader_generator(seed: int):
     return generator
 
 
+def _can_precollate_dataset(dataset, num_workers: int) -> bool:
+    """Return True when a small fixed-length dataset can be pre-collated once in RAM."""
+    if int(num_workers) != 0:
+        return False
+    try:
+        n = len(dataset)
+    except Exception:
+        return False
+    if n <= 0 or n > 4096:
+        return False
+    if not (hasattr(dataset, "to_dataloader") and hasattr(dataset, "_collate_fn")):
+        return False
+    if getattr(dataset, "randomize_length", None):
+        return False
+    min_enc = getattr(dataset, "min_encoder_length", None)
+    max_enc = getattr(dataset, "max_encoder_length", None)
+    if min_enc is not None and max_enc is not None and int(min_enc) != int(max_enc):
+        return False
+    min_pred = getattr(dataset, "min_prediction_length", None)
+    max_pred = getattr(dataset, "max_prediction_length", None)
+    if min_pred is not None and max_pred is not None and int(min_pred) != int(max_pred):
+        return False
+    return True
+
+
+def _validate_sliceable(value, expected_len: int) -> bool:
+    import torch
+
+    if value is None:
+        return True
+    if torch.is_tensor(value):
+        return value.ndim >= 1 and int(value.shape[0]) == int(expected_len)
+    if isinstance(value, dict):
+        return bool(value) and all(_validate_sliceable(item, expected_len) for item in value.values())
+    if isinstance(value, (list, tuple)):
+        return all(_validate_sliceable(item, expected_len) for item in value)
+    return False
+
+
+def _slice_precollated(value, indices_t, seq_start: Optional[int], seq_end: Optional[int]):
+    import torch
+
+    if value is None:
+        return None
+    if torch.is_tensor(value):
+        if seq_start is not None and seq_end is not None:
+            return value[seq_start:seq_end]
+        return value.index_select(0, indices_t)
+    if isinstance(value, dict):
+        return {k: _slice_precollated(v, indices_t, seq_start, seq_end) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_slice_precollated(item, indices_t, seq_start, seq_end) for item in value]
+    if isinstance(value, tuple):
+        return tuple(_slice_precollated(item, indices_t, seq_start, seq_end) for item in value)
+    return value
+
+
+import weakref
+
+_PRECOLLATED_DATASET_CACHE: "weakref.WeakKeyDictionary[object, tuple[dict, object]]" = (
+    weakref.WeakKeyDictionary()
+)
+_PRECOLLATED_DL_CLASS = None
+
+
+def _materialize_precollated_batch(dataset):
+    """Return contiguous pre-collated ``(x_all, y_all)`` for a dataset."""
+    cached = _PRECOLLATED_DATASET_CACHE.get(dataset)
+    if cached is not None:
+        return cached
+    full_dl = dataset.to_dataloader(
+        train=False,
+        batch_size=len(dataset),
+        num_workers=0,
+        shuffle=False,
+        drop_last=False,
+    )
+    full_batch = next(iter(full_dl))
+    if not (
+        isinstance(full_batch, (tuple, list))
+        and len(full_batch) == 2
+        and isinstance(full_batch[0], dict)
+        and _validate_sliceable(full_batch[0], len(dataset))
+        and _validate_sliceable(full_batch[1], len(dataset))
+    ):
+        raise TypeError(f"Dataset {type(dataset).__name__} batch is not sliceable")
+    pair = (full_batch[0], full_batch[1])
+    try:
+        _PRECOLLATED_DATASET_CACHE[dataset] = pair
+    except TypeError:
+        pass
+    return pair
+
+
+def _get_precollated_dataloader_class():
+    """Return a Lightning-compatible ``DataLoader`` subclass wrapping pre-collated tensors."""
+    global _PRECOLLATED_DL_CLASS
+    if _PRECOLLATED_DL_CLASS is not None:
+        return _PRECOLLATED_DL_CLASS
+
+    import torch
+    from torch.utils.data import DataLoader, SequentialSampler
+
+    class _PrecollatedTimeSeriesDataLoader(DataLoader):
+        def __init__(self, dataset, **kwargs) -> None:
+            super().__init__(dataset, **kwargs)
+            x_all, y_all = _materialize_precollated_batch(dataset)
+            self._x_all = x_all
+            self._y_all = y_all
+            self._is_sequential = isinstance(self.sampler, SequentialSampler)
+
+        def __iter__(self):
+            sampler_iter = iter(self.batch_sampler)
+            if self.generator is not None:
+                torch.empty((), dtype=torch.int64).random_(generator=self.generator)
+            for batch_indices in sampler_iter:
+                if not batch_indices:
+                    continue
+                if (
+                    self._is_sequential
+                    or batch_indices
+                    == list(range(batch_indices[0], batch_indices[0] + len(batch_indices)))
+                ):
+                    s_start = int(batch_indices[0])
+                    s_end = s_start + len(batch_indices)
+                    idx_t = None
+                else:
+                    s_start = None
+                    s_end = None
+                    idx_t = torch.as_tensor(batch_indices, dtype=torch.long)
+                yield (
+                    _slice_precollated(self._x_all, idx_t, s_start, s_end),
+                    _slice_precollated(self._y_all, idx_t, s_start, s_end),
+                )
+
+    _PRECOLLATED_DL_CLASS = _PrecollatedTimeSeriesDataLoader
+    return _PRECOLLATED_DL_CLASS
+
+
+def _build_fast_dataloader(
+    dataset,
+    *,
+    train: bool,
+    batch_size: int,
+    num_workers: int,
+    generator=None,
+):
+    """Build a PrecollatedTimeSeriesDataLoader when safe, else fall back to TimeSeriesDataSet."""
+    bs = int(batch_size)
+    drop_last = bool(train and len(dataset) > bs)
+    if _can_precollate_dataset(dataset, num_workers):
+        try:
+            _materialize_precollated_batch(dataset)
+            dl_cls = _get_precollated_dataloader_class()
+            return dl_cls(
+                dataset,
+                batch_size=bs,
+                shuffle=bool(train),
+                drop_last=drop_last,
+                num_workers=0,
+                generator=generator,
+                collate_fn=dataset._collate_fn,
+            )
+        except Exception as exc:
+            logger.debug("Precollated dataloader fallback for %s: %s", type(dataset).__name__, exc)
+
+    kwargs = {
+        "train": bool(train),
+        "batch_size": bs,
+        "num_workers": int(num_workers),
+    }
+    if train:
+        kwargs["shuffle"] = True
+        if generator is not None:
+            kwargs["generator"] = generator
+    return dataset.to_dataloader(**kwargs)
+
+
+def create_eval_dataloader(
+    dataset,
+    cfg: Optional[TFTASROConfig] = None,
+):
+    """Create a deterministic non-shuffled evaluation DataLoader."""
+    if cfg is None:
+        cfg = get_tft_config()
+    nw = _resolve_num_workers(cfg.training.num_workers)
+    return _build_fast_dataloader(
+        dataset,
+        train=False,
+        batch_size=cfg.training.batch_size,
+        num_workers=nw,
+    )
+
+
 def create_train_dataloader(
     training_dataset,
     cfg: Optional[TFTASROConfig] = None,
@@ -410,11 +604,11 @@ def create_train_dataloader(
     nw = _resolve_num_workers(cfg.training.num_workers)
     eff_seed = int(cfg.training.seed if seed is None else seed)
     train_generator = make_dataloader_generator(eff_seed)
-    return training_dataset.to_dataloader(
+    return _build_fast_dataloader(
+        training_dataset,
         train=True,
         batch_size=cfg.training.batch_size,
         num_workers=nw,
-        shuffle=True,
         generator=train_generator,
     )
 
@@ -443,17 +637,7 @@ def create_dataloaders(
     # optimizer, but give every seed its own isolated generator so multi-seed
     # runs never couple seed 137/256 batch order to seed 42's epoch count.
     train_dl = create_train_dataloader(training_dataset, cfg, seed=seed)
-    val_dl = validation_dataset.to_dataloader(
-        train=False,
-        batch_size=cfg.training.batch_size,
-        num_workers=nw,
-    )
-    test_dl = None
-    if test_dataset is not None:
-        test_dl = test_dataset.to_dataloader(
-            train=False,
-            batch_size=cfg.training.batch_size,
-            num_workers=nw,
-        )
+    val_dl = create_eval_dataloader(validation_dataset, cfg)
+    test_dl = create_eval_dataloader(test_dataset, cfg) if test_dataset is not None else None
 
     return train_dl, val_dl, test_dl
