@@ -639,6 +639,111 @@ def build_tft_dataframe(
         np.tanh(stretch_z / 2.0).fillna(0.0).astype(float)
     )
 
+    # ---- 1b. 15-Year Structural Copper Factors (strictly causal, zero bfill) ----
+    lead_parts: list[pd.Series] = []
+    for lead_sym, lead_sgn in (
+        ("FCX", 1.0),
+        ("COPX", 1.0),
+        ("SCCO", 1.0),
+        ("FXA", 1.0),
+        ("CEW", 1.0),
+        ("GXC", 1.0),
+        ("DX-Y.NYB", -1.0),
+    ):
+        lead_col = _find_feature_column(price_features.columns, lead_sym, "ret1")
+        if lead_col is not None:
+            s1 = pd.to_numeric(price_features[lead_col], errors="coerce")
+            sv = (
+                s1.rolling(20, min_periods=5)
+                .std()
+                .ffill()
+                .fillna(0.01)
+                .clip(lower=1e-4)
+            )
+            lead_parts.append((lead_sgn * s1 / sv).clip(-4.0, 4.0))
+    if lead_parts:
+        lead_z = pd.concat(lead_parts, axis=1).mean(axis=1)
+    else:
+        lead_z = (-target_ret1_s / rv20_s).clip(-4.0, 4.0)
+    price_features[f"{target_symbol}_macro_equity_lead_1d"] = (
+        np.tanh(lead_z / 1.5).fillna(0.0).astype(float)
+    )
+
+    miner_cols5 = [
+        c
+        for c in (_find_feature_column(price_features.columns, s, "ret5") for s in ("FCX", "SCCO", "COPX"))
+        if c is not None
+    ]
+    if not miner_cols5:
+        miner_cols5 = [
+            c
+            for c in (_find_feature_column(price_features.columns, s, "ret5") for s in ("BHP", "RIO"))
+            if c is not None
+        ]
+    hg_ret5_col = _find_feature_column(price_features.columns, target_symbol, "ret5")
+    if miner_cols5 and hg_ret5_col is not None:
+        miner_r5 = price_features[miner_cols5].apply(pd.to_numeric, errors="coerce").mean(axis=1)
+        m_spread5 = miner_r5 - pd.to_numeric(price_features[hg_ret5_col], errors="coerce")
+        m_sd = (
+            m_spread5.rolling(60, min_periods=15)
+            .std()
+            .ffill()
+            .fillna(0.04)
+            .clip(lower=1e-4)
+        )
+        price_features[f"{target_symbol}_miner_copper_lead_5d"] = (
+            np.tanh((m_spread5 / m_sd).clip(-5.0, 5.0) / 2.0).fillna(0.0).astype(float)
+        )
+    else:
+        price_features[f"{target_symbol}_miner_copper_lead_5d"] = pd.Series(
+            0.0, index=price_features.index, dtype=float
+        )
+
+    fx_cols20 = [
+        c
+        for c in (_find_feature_column(price_features.columns, s, "ret20") for s in ("FXA", "CEW"))
+        if c is not None
+    ]
+    hg_ret20_col = _find_feature_column(price_features.columns, target_symbol, "ret20")
+    if fx_cols20 and hg_ret20_col is not None:
+        fx_r20 = price_features[fx_cols20].apply(pd.to_numeric, errors="coerce").mean(axis=1)
+        fx_spread20 = fx_r20 - pd.to_numeric(price_features[hg_ret20_col], errors="coerce")
+    elif hg_ret20_col is not None:
+        fx_spread20 = -pd.to_numeric(price_features[hg_ret20_col], errors="coerce")
+    else:
+        fx_spread20 = -target_ret1_s.rolling(20, min_periods=5).sum()
+    price_features[f"{target_symbol}_fx_copper_val_20d"] = (
+        np.tanh((fx_spread20 / (rv20_s * np.sqrt(20.0))).clip(-5.0, 5.0) / 2.0)
+        .fillna(0.0)
+        .astype(float)
+    )
+
+    if "high" in price_df.columns and "low" in price_df.columns:
+        hi_s = pd.to_numeric(price_df["high"], errors="coerce")
+        lo_s = pd.to_numeric(price_df["low"], errors="coerce")
+        hl_s = (hi_s - lo_s).where((hi_s > lo_s) & (lo_s > 0.0), np.nan)
+        clv_s = ((2.0 * target_close_clean - hi_s - lo_s) / hl_s).clip(-1.0, 1.0).fillna(0.0).astype(float)
+        price_features[f"{target_symbol}_clv_1d"] = clv_s.reindex(price_features.index).fillna(0.0)
+    else:
+        price_features[f"{target_symbol}_clv_1d"] = pd.Series(
+            0.0, index=price_features.index, dtype=float
+        )
+
+    pl_ret10_col = _find_feature_column(price_features.columns, "PL=F", "ret10")
+    if pl_ret10_col is not None and hg_ret10_col is not None:
+        pl_spread10 = pd.to_numeric(
+            price_features[pl_ret10_col], errors="coerce"
+        ) - pd.to_numeric(price_features[hg_ret10_col], errors="coerce")
+        price_features[f"{target_symbol}_metal_pl_spread_10d"] = (
+            np.tanh((pl_spread10 / (rv20_s * np.sqrt(10.0))).clip(-5.0, 5.0) / 2.0)
+            .fillna(0.0)
+            .astype(float)
+        )
+    else:
+        price_features[f"{target_symbol}_metal_pl_spread_10d"] = pd.Series(
+            0.0, index=price_features.index, dtype=float
+        )
+
     target_index = price_df.index
     logger.info("Price data: %d bars for %s", len(target_index), target_symbol)
 
@@ -945,22 +1050,33 @@ def build_tft_dataframe(
     target_prefix = target_symbol.replace(".", "_").replace("-", "_")
     theta_prior_col = f"{target_prefix}_theta_5d_prior"
     primary_core_candidates = [
-        f"{target_prefix}_ret1",
+        f"{target_prefix}_macro_equity_lead_1d",
+        f"{target_prefix}_miner_copper_lead_5d",
+        f"{target_prefix}_fx_copper_val_20d",
         f"{target_prefix}_signed_vol_ratio",
-        f"{target_prefix}_emfx_stretch_10d",
-        "CL=F_risk_adj_ret10",
-        "GXC_ret20",
+        f"{target_prefix}_clv_1d",
     ]
     fallback_core_candidates = [
+        f"{target_prefix}_ret1",
+        f"{target_prefix}_emfx_stretch_10d",
         f"{target_prefix}_close_sma_20_ratio",
         f"{target_prefix}_ret5",
         "macro_fair_value_zscore",
     ]
-    forced_unknown = [c for c in primary_core_candidates if c in master.columns]
+
+    def _is_non_degenerate_core(col_name: str) -> bool:
+        if col_name not in master.columns:
+            return False
+        if len(master) < 100:
+            return True
+        ser = pd.to_numeric(master[col_name], errors="coerce")
+        return bool(ser.notna().any() and float(ser.std()) > 1e-8)
+
+    forced_unknown = [c for c in primary_core_candidates if _is_non_degenerate_core(c)]
     for fb_col in fallback_core_candidates:
         if len(forced_unknown) >= 5:
             break
-        if fb_col in master.columns and fb_col not in forced_unknown:
+        if fb_col not in forced_unknown and _is_non_degenerate_core(fb_col):
             forced_unknown.append(fb_col)
     time_varying_unknown = sorted(set(time_varying_unknown) | set(forced_unknown))
 
@@ -1003,6 +1119,11 @@ def build_tft_dataframe(
         f"{target_prefix}_RSI_14",
         f"{target_prefix}_rsi_14_c",
         f"{target_prefix}_dd_60",
+        f"{target_prefix}_macro_equity_lead_1d",
+        f"{target_prefix}_miner_copper_lead_5d",
+        f"{target_prefix}_fx_copper_val_20d",
+        f"{target_prefix}_clv_1d",
+        f"{target_prefix}_metal_pl_spread_10d",
         f"{target_prefix}_signed_vol_ratio",
         f"{target_prefix}_emfx_stretch_10d",
         "CL=F_risk_adj_ret10",

@@ -8,6 +8,7 @@ chronological validation split).
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping
 from typing import Optional, Sequence
 
 import numpy as np
@@ -476,11 +477,22 @@ def apply_theta_hybrid_shift_to_path(
 
 
 CORE_LINEAR_PRIOR_FEATURES: tuple[str, ...] = (
+    "HG=F_macro_equity_lead_1d",
+    "HG=F_miner_copper_lead_5d",
+    "HG=F_fx_copper_val_20d",
     "HG=F_signed_vol_ratio",
-    "HG=F_emfx_stretch_10d",
-    "CL=F_risk_adj_ret10",
-    "GXC_ret20",
+    "HG=F_clv_1d",
+    "HG=F_metal_pl_spread_10d",
 )
+
+CORE_LINEAR_PRIOR_SIGNS: dict[str, int] = {
+    "HG=F_macro_equity_lead_1d": 1,
+    "HG=F_miner_copper_lead_5d": 1,
+    "HG=F_fx_copper_val_20d": 1,
+    "HG=F_signed_vol_ratio": 1,
+    "HG=F_clv_1d": -1,
+    "HG=F_metal_pl_spread_10d": 1,
+}
 
 LEGACY_CORE_LINEAR_PRIOR_FEATURES: tuple[str, ...] = (
     "HG=F_ret5",
@@ -488,6 +500,53 @@ LEGACY_CORE_LINEAR_PRIOR_FEATURES: tuple[str, ...] = (
     "HG=F_signed_vol_ratio",
     "macro_fair_value_zscore",
 )
+
+
+def _solve_sign_constrained_ridge(
+    Xs: np.ndarray,
+    yc: np.ndarray,
+    alpha: float,
+    signs: Optional[Sequence[int]] = None,
+) -> np.ndarray:
+    """Solve convex zero-intercept Ridge min 0.5||Xs w - yc||^2 + 0.5*alpha||w||^2 s.t. w_j*s_j >= 0."""
+    p = Xs.shape[1]
+    gram = Xs.T @ Xs + float(alpha) * np.eye(p, dtype=np.float64)
+    rhs = Xs.T @ yc
+    try:
+        w = np.linalg.solve(gram, rhs)
+    except np.linalg.LinAlgError:
+        w = np.linalg.lstsq(gram, rhs, rcond=None)[0]
+
+    if signs is None or not any(int(s) != 0 for s in signs):
+        return w
+
+    sign_arr = [int(s) for s in signs]
+    for j, s in enumerate(sign_arr):
+        if s > 0 and w[j] < 0.0:
+            w[j] = 0.0
+        elif s < 0 and w[j] > 0.0:
+            w[j] = 0.0
+
+    for _ in range(60):
+        max_diff = 0.0
+        for j in range(p):
+            diag = float(gram[j, j])
+            if diag <= 1e-12:
+                continue
+            r_j = float(rhs[j] - (gram[j] @ w - diag * w[j]))
+            new_wj = r_j / diag
+            s = sign_arr[j]
+            if s > 0 and new_wj < 0.0:
+                new_wj = 0.0
+            elif s < 0 and new_wj > 0.0:
+                new_wj = 0.0
+            diff = abs(new_wj - float(w[j]))
+            if diff > max_diff:
+                max_diff = diff
+            w[j] = new_wj
+        if max_diff < 1e-11:
+            break
+    return w
 
 
 def _resolve_feature_column(df: pd.DataFrame, feature_name: str) -> Optional[str]:
@@ -509,13 +568,16 @@ def fit_causal_linear_prior(
     target_col: str = "target_5d_log_return",
     horizon: int = 5,
     feature_cols: Sequence[str] = CORE_LINEAR_PRIOR_FEATURES,
-    ridge_alpha: float = 100.0,
+    ridge_alpha: float = 180.0,
     min_samples: int = 120,
+    sign_constraints: Optional[Mapping[str, int]] = None,
 ) -> dict:
     """Fit a pure-JSON zero-intercept causal Ridge prior strictly on training rows.
 
     Uses only ``master_df.iloc[:train_end_pos - horizon]`` so neither validation
-    nor test targets/features influence scaling or weights.
+    nor test targets/features influence scaling or weights. Enforces economic
+    sign constraints via exact convex coordinate descent for the default
+    structural copper feature set.
     """
     fit_end = max(0, min(int(train_end_pos), len(master_df)) - max(int(horizon), 0))
     if fit_end < int(min_samples) or target_col not in master_df.columns:
@@ -524,22 +586,35 @@ def fit_causal_linear_prior(
             "reason": f"insufficient_samples:{fit_end}",
         }
 
+    is_default_core = tuple(feature_cols) == CORE_LINEAR_PRIOR_FEATURES
+    active_signs_map: Mapping[str, int] = (
+        sign_constraints
+        if sign_constraints is not None
+        else (CORE_LINEAR_PRIOR_SIGNS if is_default_core else {})
+    )
+
+    sub_df = master_df.iloc[:fit_end]
     resolved_names: list[str] = []
     resolved_cols: list[str] = []
-    for feat in feature_cols:
-        col = _resolve_feature_column(master_df, str(feat))
-        if col is not None and col not in resolved_cols:
-            resolved_names.append(str(feat))
-            resolved_cols.append(col)
 
-    if tuple(feature_cols) == CORE_LINEAR_PRIOR_FEATURES and len(resolved_cols) < 3:
+    def _try_add(feat_name: str) -> None:
+        col = _resolve_feature_column(master_df, str(feat_name))
+        if col is None or col in resolved_cols:
+            return
+        ser = pd.to_numeric(sub_df[col], errors="coerce").dropna()
+        if ser.empty or float(ser.std()) <= 1e-8:
+            return
+        resolved_names.append(str(feat_name))
+        resolved_cols.append(col)
+
+    for feat in feature_cols:
+        _try_add(str(feat))
+
+    if is_default_core and len(resolved_cols) < 3:
         for legacy_feat in LEGACY_CORE_LINEAR_PRIOR_FEATURES:
             if len(resolved_cols) >= 4:
                 break
-            col = _resolve_feature_column(master_df, str(legacy_feat))
-            if col is not None and col not in resolved_cols:
-                resolved_names.append(str(legacy_feat))
-                resolved_cols.append(col)
+            _try_add(str(legacy_feat))
 
     if len(resolved_cols) < 2:
         return {
@@ -547,7 +622,6 @@ def fit_causal_linear_prior(
             "reason": "missing_features",
         }
 
-    sub_df = master_df.iloc[:fit_end]
     X_raw = sub_df[resolved_cols].apply(pd.to_numeric, errors="coerce").to_numpy(dtype=np.float64)
     y_raw = pd.to_numeric(sub_df[target_col], errors="coerce").to_numpy(dtype=np.float64)
     valid = np.isfinite(y_raw) & np.isfinite(X_raw).all(axis=1)
@@ -567,21 +641,33 @@ def fit_causal_linear_prior(
         }
 
     mean = np.mean(X, axis=0)
-    scale = np.maximum(np.std(X, axis=0), 1e-6)
+    scale = np.std(X, axis=0)
+    keep_mask = np.isfinite(scale) & (scale > 1e-8)
+    if int(keep_mask.sum()) < 2:
+        return {
+            "enabled": False,
+            "reason": "degenerate_features",
+        }
+    if not bool(np.all(keep_mask)):
+        keep_idx = np.where(keep_mask)[0]
+        X = X[:, keep_idx]
+        mean = mean[keep_idx]
+        scale = scale[keep_idx]
+        resolved_names = [resolved_names[i] for i in keep_idx]
+
+    scale = np.maximum(scale, 1e-6)
     Xs = np.clip((X - mean) / scale, -4.0, 4.0)
     yc = y - float(np.mean(y))
     alpha = max(float(ridge_alpha), 1e-6)
-    gram = Xs.T @ Xs + alpha * np.eye(Xs.shape[1], dtype=np.float64)
-    try:
-        coef = np.linalg.solve(gram, Xs.T @ yc)
-    except np.linalg.LinAlgError:
-        coef = np.linalg.lstsq(gram, Xs.T @ yc, rcond=None)[0]
+    resolved_signs = [int(active_signs_map.get(name, 0)) for name in resolved_names]
+    coef = _solve_sign_constrained_ridge(Xs, yc, alpha, resolved_signs)
 
     return {
         "enabled": True,
         "version": 1,
-        "model_family": "causal_zero_intercept_ridge_v2",
+        "model_family": "causal_sign_guarded_ridge_v3",
         "features": resolved_names,
+        "sign_constraints": resolved_signs,
         "scaler_mean": [float(v) for v in mean],
         "scaler_scale": [float(v) for v in scale],
         "coef": [float(v) for v in coef],
@@ -681,7 +767,7 @@ def fit_linear_hybrid_blend(
             "enabled": False,
             "fit_split": "validation",
             "prior_type": "causal_linear_ridge",
-            "prior_feature": "causal_core4_macro_ridge_5d",
+            "prior_feature": "causal_core6_structural_ridge_5d",
             "w_tft": 1.0,
             "w_theta": 0.0,
             "w_prior": 0.0,
@@ -773,7 +859,7 @@ def fit_linear_hybrid_blend(
         "enabled": enabled,
         "fit_split": "validation",
         "prior_type": "causal_linear_ridge",
-        "prior_feature": "causal_core4_macro_ridge_5d",
+        "prior_feature": "causal_core6_structural_ridge_5d",
         "w_tft": selected_tft,
         "w_theta": float(round(best_w, 4)),
         "w_prior": float(round(best_w, 4)),
