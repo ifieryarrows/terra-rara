@@ -37,6 +37,7 @@ def test_all_workflows_parse_with_names_timeouts_and_valid_pip_caches() -> None:
         "long-term-audit.yml",
         "backtest.yml",
         "tft-deterministic-validation.yml",
+        "tft-realtime-benchmark-audit.yml",
         "screener-schedule.yml",
     }
     actual_files = {p.name for p in WORKFLOWS_DIR.glob("*.yml")}
@@ -105,7 +106,7 @@ def test_cross_workflow_contracts_and_retired_legacy_inputs() -> None:
     assert "github.event_name" in lt_steps and "--strict" in lt_steps
 
     # All Python workflows pin 3.11.15 + constraints-tft.txt, and no Node-20 legacy tags remain.
-    for filename in ("tests.yml", "tft-training.yml", "backtest.yml", "screener-schedule.yml", "long-term-audit.yml", "tft-deterministic-validation.yml", "hf-sync.yml"):
+    for filename in ("tests.yml", "tft-training.yml", "backtest.yml", "screener-schedule.yml", "long-term-audit.yml", "tft-deterministic-validation.yml", "tft-realtime-benchmark-audit.yml", "hf-sync.yml"):
         wf = _load_workflow(filename)
         for job_id, job in (wf.get("jobs") or {}).items():
             for step in job.get("steps") or []:

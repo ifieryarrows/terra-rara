@@ -1,0 +1,125 @@
+name: "Validation: 5D Real-Time Cutoffs & 8-Fold Benchmark Audit"
+
+on:
+  workflow_dispatch:
+
+env:
+  PYTHONPATH: backend
+  PYTHONHASHSEED: "42"
+  HF_XET_HIGH_PERFORMANCE: "1"
+  CUBLAS_WORKSPACE_CONFIG: ":4096:8"
+  OMP_NUM_THREADS: "1"
+  MKL_NUM_THREADS: "1"
+
+jobs:
+  audit-shard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [rt_0, rt_1, rt_2, fold_0, fold_1, fold_2, fold_3]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.11.15"
+          cache: "pip"
+          cache-dependency-path: |
+            backend/requirements.txt
+            backend/constraints-tft.txt
+
+      - name: Install backend dependencies
+        working-directory: backend
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt -c constraints-tft.txt
+
+      - name: Cache and build native Rust acceleration (copper_rust_accel)
+        uses: actions/cache@v6
+        id: rust-wheel-cache
+        with:
+          path: /tmp/rust-wheels
+          key: rust-wheel-${{ runner.os }}-abi3-${{ hashFiles('backend/rust_accel/Cargo.toml', 'backend/rust_accel/Cargo.lock', 'backend/rust_accel/src/**') }}
+
+      - name: Install native Rust acceleration (copper_rust_accel)
+        working-directory: backend
+        run: |
+          if [ "${{ steps.rust-wheel-cache.outputs.cache-hit }}" != "true" ]; then
+            pip install maturin
+            cd rust_accel && maturin build --release -i python --out /tmp/rust-wheels && cd ..
+          fi
+          pip install --no-cache-dir /tmp/rust-wheels/*.whl
+
+      - name: Run zero-leakage audit shard (${{ matrix.shard }})
+        working-directory: backend
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          TOKENIZERS_PARALLELISM: "false"
+        run: |
+          mkdir -p /tmp/audit_shards
+          python scripts/tft_realtime_benchmark_audit.py \
+            --mode shard \
+            --shard "${{ matrix.shard }}" \
+            --output "/tmp/audit_shards/${{ matrix.shard }}.json"
+
+      - name: Upload audit shard artifact
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: tft-audit-shard-${{ github.run_id }}-${{ matrix.shard }}
+          path: /tmp/audit_shards/${{ matrix.shard }}.json
+          retention-days: 14
+          if-no-files-found: error
+
+  aggregate:
+    needs: [audit-shard]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.11.15"
+          cache: "pip"
+          cache-dependency-path: |
+            backend/requirements.txt
+            backend/constraints-tft.txt
+
+      - name: Install backend dependencies
+        working-directory: backend
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt -c constraints-tft.txt
+
+      - name: Download all audit shard artifacts
+        uses: actions/download-artifact@v8
+        with:
+          pattern: tft-audit-shard-${{ github.run_id }}-*
+          path: /tmp/audit_shards/
+          merge-multiple: true
+
+      - name: Aggregate 18 RT cutoffs & 8-fold 2,000d benchmark
+        working-directory: backend
+        run: |
+          python scripts/tft_realtime_benchmark_audit.py \
+            --mode aggregate \
+            --input-dir /tmp/audit_shards \
+            --output /tmp/audit_results.json
+
+      - name: Upload aggregated audit artifact
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: tft-realtime-benchmark-audit-${{ github.run_id }}
+          path: /tmp/audit_results.json
+          retention-days: 30
+          if-no-files-found: error
