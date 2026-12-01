@@ -724,45 +724,52 @@ class TFTPredictor:
                 else member_preds[0]
             )
 
-            if self._hybrid_blend.get("enabled"):
-                from deep_learning.calibration.hybrid import apply_theta_hybrid_shift_to_path
-
-                prior_feat = str(self._hybrid_blend.get("prior_feature", "HG=F_theta_5d_prior"))
-                prior_candidates = (
-                    prior_feat,
-                    prior_feat.replace(".", "_").replace("-", "_"),
-                    prior_feat.replace(".", "_").replace("-", "_").replace("=", "_"),
+            if self._hybrid_blend.get("enabled") and not master_df.empty:
+                from deep_learning.calibration.hybrid import (
+                    apply_theta_hybrid_shift_to_path,
+                    resolve_hybrid_prior_values,
                 )
-                prior_col = next((c for c in prior_candidates if c in master_df.columns), None)
-                if prior_col is not None and not master_df.empty:
-                    theta_val = pd.to_numeric(master_df.iloc[-1].get(prior_col), errors="coerce")
-                    if pd.notna(theta_val) and np.isfinite(float(theta_val)):
-                        if "already_ordered" in inspect.signature(apply_theta_hybrid_shift_to_path).parameters:
-                            pred_for_format = apply_theta_hybrid_shift_to_path(
-                                pred_for_format,
-                                float(theta_val),
-                                hybrid_blend=self._hybrid_blend,
-                                quantiles=quantiles_tuple,
-                                horizon=int(self.cfg.forecast.primary_horizon_days),
-                                already_ordered=all_members_ordered,
-                            )
-                        elif all_members_ordered:
-                            w_theta = float(np.clip(float(self._hybrid_blend.get("w_theta", 0.0) or 0.0), 0.0, 1.0))
-                            w_tft = 1.0 - w_theta
-                            h = min(int(self.cfg.forecast.primary_horizon_days), pred_for_format.shape[0])
-                            if w_theta > 0.0 and h > 0:
-                                tft_med = float(pred_for_format[:h, median_idx].sum())
-                                blended = w_tft * tft_med + w_theta * float(theta_val)
-                                delta_per_day = (blended - tft_med) / float(max(h, 1))
-                                pred_for_format[:h, :] = pred_for_format[:h, :] + delta_per_day
-                        else:
-                            pred_for_format = apply_theta_hybrid_shift_to_path(
-                                pred_for_format,
-                                float(theta_val),
-                                hybrid_blend=self._hybrid_blend,
-                                quantiles=quantiles_tuple,
-                                horizon=int(self.cfg.forecast.primary_horizon_days),
-                            )
+
+                prior_arr = resolve_hybrid_prior_values(
+                    master_df,
+                    np.array([len(master_df) - 1], dtype=int),
+                    self._hybrid_blend,
+                )
+                if prior_arr is not None and len(prior_arr) > 0 and np.isfinite(float(prior_arr[0])):
+                    prior_scalar = float(prior_arr[0])
+                    if "already_ordered" in inspect.signature(apply_theta_hybrid_shift_to_path).parameters:
+                        pred_for_format = apply_theta_hybrid_shift_to_path(
+                            pred_for_format,
+                            prior_scalar,
+                            hybrid_blend=self._hybrid_blend,
+                            quantiles=quantiles_tuple,
+                            horizon=int(self.cfg.forecast.primary_horizon_days),
+                            already_ordered=all_members_ordered,
+                        )
+                    elif all_members_ordered:
+                        w_theta = float(np.clip(float(self._hybrid_blend.get("w_theta", 0.0) or 0.0), 0.0, 1.0))
+                        w_tft = 1.0 - w_theta
+                        tft_tr_mu = float(self._hybrid_blend.get("tft_train_mean", 0.0) or 0.0)
+                        if not np.isfinite(tft_tr_mu):
+                            tft_tr_mu = 0.0
+                        tft_scale = float(self._hybrid_blend.get("tft_scale", 1.0) or 1.0)
+                        if not np.isfinite(tft_scale) or tft_scale <= 0.0:
+                            tft_scale = 1.0
+                        h = min(int(self.cfg.forecast.primary_horizon_days), pred_for_format.shape[0])
+                        if w_theta > 0.0 and h > 0:
+                            tft_med = float(pred_for_format[:h, median_idx].sum())
+                            tft_adj = (tft_med - tft_tr_mu) * tft_scale
+                            blended = w_tft * tft_adj + w_theta * prior_scalar
+                            delta_per_day = (blended - tft_med) / float(max(h, 1))
+                            pred_for_format[:h, :] = pred_for_format[:h, :] + delta_per_day
+                    else:
+                        pred_for_format = apply_theta_hybrid_shift_to_path(
+                            pred_for_format,
+                            prior_scalar,
+                            hybrid_blend=self._hybrid_blend,
+                            quantiles=quantiles_tuple,
+                            horizon=int(self.cfg.forecast.primary_horizon_days),
+                        )
 
             foundation_applied = False
             if (

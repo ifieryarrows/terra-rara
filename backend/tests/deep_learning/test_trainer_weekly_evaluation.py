@@ -237,6 +237,32 @@ def test_hybrid_blend_macro_zscore_and_theta_rolling_invariance():
     assert skew_blend["w_theta"] == 0.0
     assert skew_blend["reason"] == "tft_standalone_preferred"
 
+    # Pareto-degrading Theta candidate (worse MAE + worse DA even if Sharpe increases) is rejected,
+    # and helpful Theta candidates are capped at w_theta <= 0.25 and must not worsen MAE or center skew.
+    y_mix = rng.normal(0.0, 0.03, size=100)
+    p_tft_base = 0.20 * y_mix + rng.normal(0.0, 0.004, size=100)
+    p_theta_pareto_worse = np.where(np.abs(y_mix) > 0.04, 0.25 * y_mix, -0.02 * np.sign(y_mix))
+    pareto_blend = fit_theta_hybrid_blend(y_mix, p_tft_base, p_theta_pareto_worse)
+    assert pareto_blend["w_theta"] <= 0.25
+    if pareto_blend["enabled"]:
+        assert not (
+            pareto_blend["val_hybrid_mae_vs_naive"] > pareto_blend["val_tft_mae_vs_naive"] + 1e-4
+            and pareto_blend["val_hybrid_da"] < pareto_blend["val_tft_da"] - 1e-4
+        )
+    p_theta_helpful = 0.35 * y_mix + rng.normal(0.0, 0.003, size=100)
+    capped_blend = fit_theta_hybrid_blend(y_mix, p_tft_base, p_theta_helpful)
+    assert capped_blend["enabled"] is True
+    assert capped_blend["w_theta"] <= 0.25
+    assert capped_blend["w_tft"] >= 0.75
+
+    # Reject Theta when it worsens MAE or worsens center skew even if validation DA/Sharpe rises
+    y_bull = rng.normal(0.005, 0.025, size=100)
+    p_tft_centered = 0.25 * (y_bull - np.mean(y_bull)) + rng.normal(0.0, 0.002, size=100)
+    p_theta_skew_mae = np.where(y_bull > -0.005, 0.008, -0.001)
+    rejected_skew = fit_theta_hybrid_blend(y_bull, p_tft_centered, p_theta_skew_mae)
+    assert rejected_skew["enabled"] is False
+    assert rejected_skew["w_theta"] == 0.0
+
 
 def test_ordered_space_ensemble_averaging_avoids_jensen_pi80_shrinkage():
     from types import SimpleNamespace
@@ -262,3 +288,371 @@ def test_ordered_space_ensemble_averaging_avoids_jensen_pi80_shrinkage():
     crossed = np.tile(np.array([[-2.5, -1.8, -1.5, 0.001, -1.5, -1.8, -2.5]]), (4, 5, 1))
     converted = ensure_ordered_quantiles_from_model_output(crossed, model=_DummyModel(crossed))
     assert np.all(np.diff(converted, axis=-1) > 0)
+
+
+def test_direct_predict_quantiles_matches_model_predict_bit_for_bit():
+    pytest.importorskip("pytorch_forecasting")
+    import pandas as pd
+    import torch
+    from deep_learning.data.dataset import build_datasets, create_eval_dataloader
+    from deep_learning.models.tft_copper import create_tft_model
+
+    n = 140
+    df = pd.DataFrame(
+        {
+            "time_idx": np.arange(n, dtype=int),
+            "group_id": "copper",
+            "HG=F_ret1": np.sin(np.linspace(0, 8, n)).astype(np.float32) * 0.01,
+            "day_of_week": (np.arange(n) % 5) / 4.0,
+            "target": np.cos(np.linspace(0, 8, n)).astype(np.float32) * 0.01,
+        }
+    )
+    cfg = get_tft_config()
+    tr_ds, va_ds, _ = build_datasets(df, ["HG=F_ret1"], ["day_of_week"], ["target"], cfg)
+    va_dl = create_eval_dataloader(va_ds, cfg)
+    mdl = create_tft_model(tr_ds, cfg, use_asro=True, weekly_target_scale=0.02)
+
+    direct_q, direct_y = _predict_quantiles_to_np(mdl, va_dl, cfg, return_y=True, ordered=True)
+    pred_out = mdl.predict(va_dl, mode="quantiles", return_y=True)
+    native_q = pred_out.output.detach().cpu().numpy()
+    native_y = pred_out.y[0].detach().cpu().numpy()
+
+    assert np.allclose(direct_q, native_q, atol=1e-6)
+    assert np.allclose(direct_y, native_y, atol=1e-6)
+    assert torch.is_grad_enabled()
+
+
+def test_create_tft_model_disables_logging_metrics_and_roundtrips_checkpoint(tmp_path):
+    pytest.importorskip("pytorch_forecasting")
+    import lightning.pytorch as pl
+    import pandas as pd
+    from deep_learning.data.dataset import build_datasets, create_dataloaders
+    from deep_learning.models.tft_copper import create_tft_model, load_tft_model
+
+    n = 140
+    df = pd.DataFrame(
+        {
+            "time_idx": np.arange(n, dtype=int),
+            "group_id": "copper",
+            "HG=F_ret1": np.sin(np.linspace(0, 8, n)).astype(np.float32) * 0.01,
+            "day_of_week": (np.arange(n) % 5) / 4.0,
+            "target": np.cos(np.linspace(0, 8, n)).astype(np.float32) * 0.01,
+        }
+    )
+    cfg = get_tft_config()
+    tr_ds, va_ds, _ = build_datasets(df, ["HG=F_ret1"], ["day_of_week"], ["target"], cfg)
+    tr_dl, va_dl, _ = create_dataloaders(tr_ds, va_ds, cfg=cfg)
+    mdl = create_tft_model(tr_ds, cfg, use_asro=True, weekly_target_scale=0.02)
+    assert len(mdl.logging_metrics) == 0
+    assert mdl.hparams.log_interval == -1
+
+    trainer = pl.Trainer(
+        max_epochs=1,
+        accelerator="cpu",
+        enable_checkpointing=False,
+        num_sanity_val_steps=0,
+        enable_progress_bar=False,
+        enable_model_summary=False,
+        logger=False,
+    )
+    trainer.fit(mdl, train_dataloaders=tr_dl, val_dataloaders=va_dl)
+    ckpt = tmp_path / "roundtrip.ckpt"
+    trainer.save_checkpoint(str(ckpt))
+    reloaded = load_tft_model(str(ckpt))
+    assert reloaded is not None
+    q_reloaded = _predict_quantiles_to_np(reloaded, va_dl, cfg, ordered=True)
+    assert q_reloaded.shape[1:] == (cfg.forecast.primary_horizon_days, len(cfg.model.quantiles))
+
+
+def test_filter_ensemble_members_rejects_constant_sign_collapsed_seed():
+    from deep_learning.training.trainer import _filter_ensemble_members
+
+    candidates = [
+        {
+            "seed": 42,
+            "path": "s0.ckpt",
+            "val_loss": 0.349,
+            "val_mae_vs_naive": 0.992,
+            "val_pred_mean": -0.00197,
+            "train_pred_mean": 0.00095,
+            "val_pred_pos_rate": 0.403,
+            "val_sign_corr": 0.228,
+        },
+        {
+            "seed": 137,
+            "path": "s1.ckpt",
+            "val_loss": 0.336,
+            "val_mae_vs_naive": 0.984,
+            "val_pred_mean": 0.00182,
+            "train_pred_mean": 0.00207,
+            "val_pred_pos_rate": 0.978,
+            "val_sign_corr": -0.029,
+        },
+        {
+            "seed": 256,
+            "path": "s2.ckpt",
+            "val_loss": 0.339,
+            "val_mae_vs_naive": 0.994,
+            "val_pred_mean": -0.00147,
+            "train_pred_mean": -0.00034,
+            "val_pred_pos_rate": 0.281,
+            "val_sign_corr": 0.258,
+        },
+    ]
+    accepted, diags = _filter_ensemble_members(candidates)
+    assert [c["seed"] for c in accepted] == [42, 256]
+    assert diags[1]["accepted"] is False
+    assert any("val_pred_pos_rate" in r for r in diags[1]["reject_reasons"])
+    assert any("val_sign_corr" in r for r in diags[1]["reject_reasons"])
+
+
+def test_fit_theta_hybrid_blend_rejects_zero_corr_bull_drift_prior():
+    from deep_learning.calibration.hybrid import fit_theta_hybrid_blend
+
+    rng = np.random.default_rng(77)
+    n = 140
+    # Bullish validation regime (+0.009/wk) where constant positive Theta improves MAE trivially
+    y = rng.normal(0.009, 0.032, size=n)
+    p_tft = 0.25 * (y - np.mean(y)) + rng.normal(0.0, 0.003, size=n)
+    p_theta_zero_corr = 0.003 + rng.normal(0.0, 0.004, size=n)  # uncorrelated bull intercept
+
+    blend = fit_theta_hybrid_blend(y, p_tft, p_theta_zero_corr)
+    assert blend["enabled"] is False
+    assert blend["w_theta"] == 0.0
+    assert abs(blend["val_theta_corr"]) < 0.25
+
+
+def test_compute_test_metrics_uses_causal_empirical_train_weekly_for_crps_skill():
+    from deep_learning.training.trainer import _compute_test_metrics_from_quantiles
+
+    rng = np.random.default_rng(12)
+    cfg = get_tft_config()
+    n = 40
+    # Test actuals have tight bear regime while causal historical train has wider bull regime
+    y_actual_path = rng.normal(-0.002, 0.005, size=(n, 5))
+    pred_np = np.tile(np.array([[-0.03, -0.02, -0.01, 0.0, 0.01, 0.02, 0.03]]) / 5.0, (n, 5, 1))
+    emp_hist = rng.normal(0.005, 0.045, size=200)
+
+    oracle_m = _compute_test_metrics_from_quantiles(y_actual_path, pred_np, cfg, already_ordered=True)
+    causal_m = _compute_test_metrics_from_quantiles(
+        y_actual_path,
+        pred_np,
+        cfg,
+        empirical_train_weekly=emp_hist,
+        already_ordered=True,
+    )
+    assert causal_m["weekly_crps_skill"] > oracle_m["weekly_crps_skill"]
+
+
+def test_fit_causal_linear_prior_is_strictly_causal_and_zero_intercept():
+    import json
+    import pandas as pd
+    from deep_learning.calibration.hybrid import (
+        fit_causal_linear_prior,
+        predict_causal_linear_prior,
+    )
+
+    rng = np.random.default_rng(101)
+    n = 320
+    f1 = rng.normal(0.0, 0.02, n)
+    f2 = rng.normal(0.0, 0.03, n)
+    f3 = rng.normal(0.0, 0.30, n)
+    f4 = rng.normal(0.0, 1.00, n)
+    y = 0.40 * f1 - 0.30 * f2 + 0.015 * f3 - 0.005 * f4 + rng.normal(0.0, 0.01, n)
+    df = pd.DataFrame(
+        {
+            "HG=F_ret5": f1,
+            "HG=F_close_sma_20_ratio": f2,
+            "HG=F_signed_vol_ratio": f3,
+            "macro_fair_value_zscore": f4,
+            "target_5d_log_return": y,
+        }
+    )
+
+    p1 = fit_causal_linear_prior(df, train_end_pos=220, horizon=5, ridge_alpha=100.0)
+    assert p1["enabled"] is True
+    assert p1["n_train"] == 215
+    # Verify JSON roundtrip purity
+    p1_rt = json.loads(json.dumps(p1))
+
+    # Mutate validation/test partition AND purge boundary severely; fit must be bit-identical
+    df_mut = df.copy()
+    df_mut.loc[215:, "target_5d_log_return"] = -9.9
+    df_mut.loc[215:, "HG=F_ret5"] = 99.0
+    p2 = fit_causal_linear_prior(df_mut, train_end_pos=220, horizon=5, ridge_alpha=100.0)
+    assert np.allclose(p1_rt["coef"], p2["coef"], atol=1e-12)
+    assert np.allclose(p1_rt["scaler_mean"], p2["scaler_mean"], atol=1e-12)
+
+    preds = predict_causal_linear_prior(df, np.arange(220, 320), p1_rt)
+    assert preds is not None
+    assert len(preds) == 100
+    # Zero-intercept centered predictions stay nearly balanced around zero
+    assert abs(float(np.mean(preds))) < 0.005
+
+
+def test_fit_linear_hybrid_blend_activates_when_skillful_and_rejects_weak_prior():
+    import pandas as pd
+    from deep_learning.calibration.hybrid import (
+        fit_linear_hybrid_blend,
+        resolve_hybrid_prior_values,
+    )
+
+    rng = np.random.default_rng(202)
+    n = 140
+    y = rng.normal(0.004, 0.025, n)
+    p_lin_good = 0.50 * (y - np.mean(y)) + rng.normal(0.0, 0.012, n)
+    p_tft = 0.15 * (y - np.mean(y)) + 0.003 + rng.normal(0.0, 0.010, n)
+    lin_params = {
+        "enabled": True,
+        "version": 1,
+        "model_family": "causal_zero_intercept_ridge_v1",
+        "features": ["HG=F_ret5", "macro_fair_value_zscore"],
+        "scaler_mean": [0.0, 0.0],
+        "scaler_scale": [1.0, 1.0],
+        "coef": [0.01, -0.01],
+        "alpha": 500.0,
+        "n_train": 500,
+    }
+
+    blend = fit_linear_hybrid_blend(y, p_tft, p_lin_good, linear_prior_params=lin_params)
+    assert blend["enabled"] is True
+    assert blend["prior_type"] == "causal_linear_ridge"
+    assert 0.10 <= blend["w_tft"] <= 0.25
+    assert 0.75 <= blend["w_theta"] <= 0.90
+    assert 0.10 <= blend["tft_scale"] <= 1.0
+
+    # Weak / uncorrelated prior must be rejected
+    p_lin_weak = rng.normal(0.0, 0.005, n)
+    weak = fit_linear_hybrid_blend(y, p_tft, p_lin_weak, linear_prior_params=lin_params)
+    assert weak["enabled"] is False
+    assert weak["w_tft"] == 1.0
+    assert weak["w_theta"] == 0.0
+
+    # resolve_hybrid_prior_values handles both linear ridge and legacy theta checkpoints
+    df_test = pd.DataFrame(
+        {
+            "HG=F_ret5": [1.0, -1.0],
+            "macro_fair_value_zscore": [0.5, -0.5],
+            "HG=F_theta_5d_prior": [0.012, -0.008],
+        }
+    )
+    resolved_lin = resolve_hybrid_prior_values(df_test, [0, 1], blend)
+    assert np.allclose(resolved_lin, [0.005, -0.005])
+    legacy_hb = {"enabled": True, "prior_feature": "HG=F_theta_5d_prior", "w_theta": 0.25}
+    resolved_th = resolve_hybrid_prior_values(df_test, [0, 1], legacy_hb)
+    assert np.allclose(resolved_th, [0.012, -0.008])
+
+
+def test_predictor_and_backtest_runner_parity_with_causal_linear_hybrid():
+    import pandas as pd
+    from deep_learning.calibration.hybrid import (
+        apply_theta_hybrid_shift_to_path,
+        resolve_hybrid_prior_values,
+    )
+
+    lin_hb = {
+        "enabled": True,
+        "prior_type": "causal_linear_ridge",
+        "prior_feature": "causal_core4_ridge_5d",
+        "w_tft": 0.40,
+        "w_theta": 0.60,
+        "linear_prior": {
+            "enabled": True,
+            "features": ["HG=F_ret5", "macro_fair_value_zscore"],
+            "scaler_mean": [0.0, 0.0],
+            "scaler_scale": [0.02, 1.0],
+            "coef": [-0.01, -0.01],
+        },
+    }
+    eval_df = pd.DataFrame(
+        {
+            "HG_F_ret5": [0.02, -0.02, 0.0],
+            "macro_fair_value_zscore": [1.0, -1.0, 0.5],
+        }
+    )
+    prior_batch = resolve_hybrid_prior_values(eval_df, [0, 1, 2], lin_hb)
+    prior_single = resolve_hybrid_prior_values(eval_df, [2], lin_hb)
+    assert prior_batch is not None and prior_single is not None
+    assert prior_batch[2] == pytest.approx(prior_single[0])
+
+    ord_path = np.tile(np.array([[-0.04, -0.02, -0.01, 0.002, 0.012, 0.022, 0.042]]), (3, 5, 1))
+    shifted_batch = apply_theta_hybrid_shift_to_path(ord_path, prior_batch, hybrid_blend=lin_hb, already_ordered=True)
+    shifted_single = apply_theta_hybrid_shift_to_path(ord_path[2], float(prior_single[0]), hybrid_blend=lin_hb, already_ordered=True)
+    assert np.all(np.diff(shifted_batch, axis=-1) > 0)
+    assert np.allclose(shifted_batch[2], shifted_single, atol=1e-12)
+
+
+def test_apply_theta_hybrid_shift_centers_train_mean_and_matches_variance():
+    from deep_learning.calibration.hybrid import apply_theta_hybrid_shift_to_path
+
+    # 3 samples x 5 days x 7 quantiles; raw weekly median is 5 * 0.002 = +0.010
+    ord_path = np.tile(
+        np.array([[-0.04, -0.02, -0.01, 0.002, 0.012, 0.022, 0.042]]),
+        (3, 5, 1),
+    )
+    prior_vals = np.array([0.005, -0.004, 0.0], dtype=np.float64)
+    hb = {
+        "enabled": True,
+        "w_tft": 0.30,
+        "w_theta": 0.70,
+        "tft_train_mean": 0.003,
+        "tft_scale": 0.50,
+    }
+    shifted_batch = apply_theta_hybrid_shift_to_path(
+        ord_path, prior_vals, hybrid_blend=hb, already_ordered=True
+    )
+    shifted_single = apply_theta_hybrid_shift_to_path(
+        ord_path[1], float(prior_vals[1]), hybrid_blend=hb, already_ordered=True
+    )
+    # tft_adj = (0.010 - 0.003) * 0.50 = 0.0035; blended = 0.30 * 0.0035 + 0.70 * prior
+    expected_weekly_med = 0.30 * ((0.010 - 0.003) * 0.50) + 0.70 * prior_vals
+    actual_weekly_med = shifted_batch[:, :, 3].sum(axis=1)
+    assert np.allclose(actual_weekly_med, expected_weekly_med, atol=1e-12)
+    assert np.all(np.diff(shifted_batch, axis=-1) > 0)
+    assert np.allclose(shifted_batch[1], shifted_single, atol=1e-12)
+
+
+def test_filter_ensemble_members_keeps_unbiased_high_corr_skew_and_rejects_collapse():
+    from deep_learning.training.trainer import _filter_ensemble_members
+
+    candidates = [
+        {
+            "seed": 42,
+            "path": "s0.ckpt",
+            "val_loss": 0.360,
+            "val_mae_vs_naive": 0.985,
+            "val_pred_mean": 0.0018,
+            "train_pred_mean": 0.0020,
+            "val_pred_pos_rate": 0.70,
+            "val_sign_corr": 0.08,
+        },
+        {
+            # High-correlation zero-train-bias seed on bullish validation window -> kept
+            "seed": 137,
+            "path": "s1.ckpt",
+            "val_loss": 0.353,
+            "val_mae_vs_naive": 0.968,
+            "val_pred_mean": 0.0008,
+            "train_pred_mean": 0.00004,
+            "val_pred_pos_rate": 0.892,
+            "val_sign_corr": 0.232,
+        },
+        {
+            # Hard constant sign collapse (> 0.92) -> rejected despite low train bias
+            "seed": 256,
+            "path": "s2.ckpt",
+            "val_loss": 0.361,
+            "val_mae_vs_naive": 0.990,
+            "val_pred_mean": 0.0015,
+            "train_pred_mean": 0.0002,
+            "val_pred_pos_rate": 0.978,
+            "val_sign_corr": 0.18,
+        },
+    ]
+    accepted, diags = _filter_ensemble_members(candidates)
+    assert [c["seed"] for c in accepted] == [42, 137]
+    assert diags[1]["accepted"] is True
+    assert diags[2]["accepted"] is False
+    assert any("val_pred_pos_rate" in r for r in diags[2]["reject_reasons"])
+
+

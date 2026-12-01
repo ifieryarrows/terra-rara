@@ -1009,14 +1009,11 @@ class TFTBacktestRunner:
         quantiles = list(getattr(getattr(model, "loss", None), "quantiles", cfg.model.quantiles))
 
         required_features = list(checkpoint_unknown + checkpoint_known)
-        prior_candidates: tuple[str, ...] = ()
-        if hybrid_blend.get("enabled"):
-            prior_feat = str(hybrid_blend.get("prior_feature", "HG=F_theta_5d_prior"))
-            prior_candidates = (
-                prior_feat,
-                prior_feat.replace(".", "_").replace("-", "_"),
-                prior_feat.replace(".", "_").replace("-", "_").replace("=", "_"),
-            )
+        if hybrid_blend.get("enabled") and hybrid_blend.get("prior_type") == "causal_linear_ridge":
+            lin_feats = list((hybrid_blend.get("linear_prior") or {}).get("features") or [])
+            for lf in lin_feats:
+                if lf not in required_features:
+                    required_features.append(lf)
 
         df = self._build_eval_dataframe(cfg, required_features)
 
@@ -1117,15 +1114,17 @@ class TFTBacktestRunner:
         anchor_dates = eval_df.index[origin_pos]
 
         if hybrid_blend.get("enabled"):
-            from deep_learning.calibration.hybrid import apply_theta_hybrid_shift_to_path
+            from deep_learning.calibration.hybrid import (
+                apply_theta_hybrid_shift_to_path,
+                resolve_hybrid_prior_values,
+            )
 
-            prior_col = next((c for c in prior_candidates if c in eval_df.columns), None)
-            if prior_col is not None:
-                theta_vals = eval_df[prior_col].to_numpy(dtype=float)[origin_pos]
+            prior_vals = resolve_hybrid_prior_values(eval_df, origin_pos, hybrid_blend)
+            if prior_vals is not None:
                 if "already_ordered" in inspect.signature(apply_theta_hybrid_shift_to_path).parameters:
                     pred_np = apply_theta_hybrid_shift_to_path(
                         pred_np,
-                        theta_vals,
+                        prior_vals,
                         hybrid_blend=hybrid_blend,
                         quantiles=quantiles_tuple,
                         horizon=horizon,
@@ -1134,11 +1133,18 @@ class TFTBacktestRunner:
                 else:
                     w_theta = float(np.clip(float(hybrid_blend.get("w_theta", 0.0) or 0.0), 0.0, 1.0))
                     w_tft = 1.0 - w_theta
+                    tft_tr_mu = float(hybrid_blend.get("tft_train_mean", 0.0) or 0.0)
+                    if not np.isfinite(tft_tr_mu):
+                        tft_tr_mu = 0.0
+                    tft_scale = float(hybrid_blend.get("tft_scale", 1.0) or 1.0)
+                    if not np.isfinite(tft_scale) or tft_scale <= 0.0:
+                        tft_scale = 1.0
                     h = min(int(horizon), pred_np.shape[1])
-                    valid = np.isfinite(theta_vals)
+                    valid = np.isfinite(prior_vals)
                     if w_theta > 0.0 and valid.any() and h > 0:
                         tft_med = pred_np[:, :h, median_idx].sum(axis=1)
-                        blended = np.where(valid, w_tft * tft_med + w_theta * theta_vals, tft_med)
+                        tft_adj = (tft_med - tft_tr_mu) * tft_scale
+                        blended = np.where(valid, w_tft * tft_adj + w_theta * prior_vals, tft_med)
                         delta_per_day = (blended - tft_med) / float(max(h, 1))
                         pred_np[:, :h, :] = pred_np[:, :h, :] + delta_per_day[:, None, None]
 

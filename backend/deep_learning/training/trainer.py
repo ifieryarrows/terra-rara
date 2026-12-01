@@ -149,12 +149,12 @@ KNOWN_GOOD_CONFIG = {
     "lambda_magnitude": 0.0,
     "lambda_naive": 0.0,
     "lambda_bias": 0.0,
-    "lambda_drift_prior": 0.25,
+    "lambda_drift_prior": 1.25,
     "lambda_directional": 0.12,
     "lambda_saturation": 0.0,
     "lambda_positive_rate": 0.0,
     "lambda_interval": 0.0,
-    "batch_size": 32,
+    "batch_size": 64,
 }
 
 CONTROLLED_WEEKLY_OPTUNA_PARAMS = (
@@ -356,6 +356,21 @@ def _validate_quantile_prediction_shape(pred_np: np.ndarray, cfg: TFTASROConfig)
         )
 
 
+def _move_batch_to_device(value, device):
+    """Recursively move batch tensors to ``device`` for direct forward inference."""
+    import torch
+
+    if torch.is_tensor(value):
+        return value.to(device)
+    if isinstance(value, dict):
+        return {k: _move_batch_to_device(v, device) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_move_batch_to_device(v, device) for v in value]
+    if isinstance(value, tuple):
+        return tuple(_move_batch_to_device(v, device) for v in value)
+    return value
+
+
 def _predict_quantiles_to_np(
     mdl,
     dataloader,
@@ -364,32 +379,67 @@ def _predict_quantiles_to_np(
     *,
     ordered: bool = False,
 ):
+    import torch
+
     y_actual_np = None
-    pred = None
-    try:
-        pred_out = mdl.predict(dataloader, mode="quantiles", return_y=True)
-        if hasattr(pred_out, "output") and hasattr(pred_out, "y"):
-            pred = pred_out.output
-            y_val = pred_out.y[0] if isinstance(pred_out.y, (list, tuple)) else pred_out.y
-            y_actual_np = y_val.cpu().numpy() if hasattr(y_val, "cpu") else np.asarray(y_val)
-        elif isinstance(pred_out, (list, tuple)) and len(pred_out) == 2:
-            pred, y_val = pred_out
-            y_val = y_val[0] if isinstance(y_val, (list, tuple)) else y_val
-            y_actual_np = y_val.cpu().numpy() if hasattr(y_val, "cpu") else np.asarray(y_val)
-        else:
-            pred = pred_out
-    except TypeError:
-        pred = mdl.predict(dataloader, mode="quantiles")
+    pred_np = None
+    if isinstance(mdl, torch.nn.Module) and callable(getattr(mdl, "to_quantiles", None)):
+        try:
+            device = next(mdl.parameters()).device
+        except (AttributeError, StopIteration):
+            device = torch.device("cpu")
+        was_training = bool(getattr(mdl, "training", False))
+        mdl.eval()
+        pred_parts: list[np.ndarray] = []
+        y_parts: list[np.ndarray] = []
+        try:
+            with torch.no_grad():
+                for batch in dataloader:
+                    x, y = batch
+                    x_dev = _move_batch_to_device(x, device)
+                    out = mdl(x_dev)
+                    q_batch = mdl.to_quantiles(out)
+                    pred_parts.append(q_batch.detach().cpu().numpy())
+                    if return_y:
+                        y_val = y[0] if isinstance(y, (list, tuple)) else y
+                        if y_val is not None:
+                            y_parts.append(
+                                y_val.detach().cpu().numpy()
+                                if hasattr(y_val, "detach")
+                                else np.asarray(y_val)
+                            )
+        finally:
+            if was_training:
+                mdl.train()
+        pred_np = np.concatenate(pred_parts, axis=0) if pred_parts else np.empty((0, 0, 0), dtype=np.float32)
+        if return_y and y_parts:
+            y_actual_np = np.concatenate(y_parts, axis=0)
+    else:
+        pred = None
+        try:
+            pred_out = mdl.predict(dataloader, mode="quantiles", return_y=True)
+            if hasattr(pred_out, "output") and hasattr(pred_out, "y"):
+                pred = pred_out.output
+                y_val = pred_out.y[0] if isinstance(pred_out.y, (list, tuple)) else pred_out.y
+                y_actual_np = y_val.cpu().numpy() if hasattr(y_val, "cpu") else np.asarray(y_val)
+            elif isinstance(pred_out, (list, tuple)) and len(pred_out) == 2:
+                pred, y_val = pred_out
+                y_val = y_val[0] if isinstance(y_val, (list, tuple)) else y_val
+                y_actual_np = y_val.cpu().numpy() if hasattr(y_val, "cpu") else np.asarray(y_val)
+            else:
+                pred = pred_out
+        except TypeError:
+            pred = mdl.predict(dataloader, mode="quantiles")
 
-    if return_y and y_actual_np is None:
-        y_parts = []
-        for batch in dataloader:
-            y_parts.append(batch[1][0] if isinstance(batch[1], (list, tuple)) else batch[1])
-        if y_parts:
-            import torch
-            y_actual_np = torch.cat(y_parts).cpu().numpy()
+        if return_y and y_actual_np is None:
+            y_parts_t = []
+            for batch in dataloader:
+                y_parts_t.append(batch[1][0] if isinstance(batch[1], (list, tuple)) else batch[1])
+            if y_parts_t:
+                y_actual_np = torch.cat(y_parts_t).cpu().numpy()
 
-    pred_np = pred.cpu().numpy() if hasattr(pred, "cpu") else np.asarray(pred)
+        pred_np = pred.cpu().numpy() if hasattr(pred, "cpu") else np.asarray(pred)
+
     _validate_quantile_prediction_shape(pred_np, cfg)
     if ordered:
         from deep_learning.models.tft_copper import ensure_ordered_quantiles_from_model_output
@@ -427,6 +477,7 @@ def _compute_test_metrics_from_quantiles(
     weekly_interval_conditioning_values: Optional[np.ndarray] = None,
     weekly_cqr_params: Optional[dict] = None,
     realized_vol: Optional[np.ndarray] = None,
+    empirical_train_weekly: Optional[np.ndarray] = None,
     already_ordered: bool = False,
 ) -> dict[str, float]:
     from deep_learning.training.metrics import evaluate_quantile_predictions
@@ -452,6 +503,8 @@ def _compute_test_metrics_from_quantiles(
         evaluator_kwargs["weekly_cqr_params"] = weekly_cqr_params
     if realized_vol is not None:
         evaluator_kwargs["realized_vol"] = realized_vol
+    if empirical_train_weekly is not None:
+        evaluator_kwargs["empirical_train_weekly"] = empirical_train_weekly
     if calibration.get("weekly_interval_conditioning_enabled"):
         if weekly_interval_conditioning_values is None:
             raise RuntimeError(
@@ -764,6 +817,8 @@ def _train_single_tft_seed(
             target_lambda_madl=cfg.asro.lambda_madl,
         ))
 
+    from deep_learning.training.reproducibility import lightning_deterministic_mode
+
     n_batches = len(train_dl)
     log_steps = max(1, min(5, n_batches))
     trainer = pl.Trainer(
@@ -773,7 +828,7 @@ def _train_single_tft_seed(
         callbacks=callbacks,
         enable_progress_bar=allow_soup,
         log_every_n_steps=log_steps,
-        deterministic=True,
+        deterministic=lightning_deterministic_mode(),
     )
     logger.info("Starting TFT-ASRO training (seed=%d) ...", int(seed))
     trainer.fit(model, train_dataloaders=train_dl, val_dataloaders=val_dl)
@@ -918,11 +973,19 @@ def _evaluate_seed_member_stats(
         wq_tr = aggregate_weekly_quantiles_np(ord_tr[:, :horizon, :], median_idx=median_idx)
         train_med_mean = float(np.mean(wq_tr[:, median_idx]))
 
+    if len(val_med) >= 5 and np.std(val_med) > 1e-12 and np.std(actual_w) > 1e-12:
+        raw_corr = float(np.corrcoef(actual_w, val_med)[0, 1])
+        val_sign_corr = raw_corr if np.isfinite(raw_corr) else 0.0
+    else:
+        val_sign_corr = 0.0
+
     return {
         "val_loss": float(val_loss),
         "val_mae_vs_naive": float(val_mae_ratio),
         "val_pred_mean": float(np.mean(val_med)) if len(val_med) else 0.0,
         "train_pred_mean": float(train_med_mean),
+        "val_pred_pos_rate": float(np.mean(val_med > 0.0)) if len(val_med) else 0.5,
+        "val_sign_corr": val_sign_corr,
     }
 
 
@@ -931,8 +994,11 @@ def _filter_ensemble_members(
     *,
     max_val_mae_vs_naive: float = 1.06,
     max_val_loss_ratio: float = 1.08,
-    max_abs_val_pred_mean: float = 0.010,
-    max_abs_train_pred_mean: float = 0.008,
+    max_abs_val_pred_mean: float = 0.006,
+    max_abs_train_pred_mean: float = 0.004,
+    min_val_pred_pos_rate: float = 0.15,
+    max_val_pred_pos_rate: float = 0.85,
+    min_val_sign_corr: float = -0.02,
 ) -> tuple[list[dict], list[dict]]:
     """Keep seeds passing validation skill, loss ratio, and train/val drift gates.
 
@@ -959,6 +1025,12 @@ def _filter_ensemble_members(
             else float("inf")
         )
     )
+    has_positive_corr_peer = any(
+        c.get("val_sign_corr") is not None
+        and np.isfinite(float(c["val_sign_corr"]))
+        and float(c["val_sign_corr"]) >= 0.05
+        for c in candidates
+    )
 
     accepted: list[dict] = []
     diagnostics: list[dict] = []
@@ -967,6 +1039,8 @@ def _filter_ensemble_members(
         v_mae = float(item.get("val_mae_vs_naive", float("inf")))
         v_mean = float(item.get("val_pred_mean", 0.0))
         t_mean = float(item.get("train_pred_mean", 0.0))
+        has_pos_rate = "val_pred_pos_rate" in item and item.get("val_pred_pos_rate") is not None
+        has_sign_corr = "val_sign_corr" in item and item.get("val_sign_corr") is not None
 
         reasons: list[str] = []
         if not np.isfinite(v_mae) or v_mae > float(max_val_mae_vs_naive):
@@ -977,6 +1051,32 @@ def _filter_ensemble_members(
             reasons.append(f"|val_pred_mean|={abs(v_mean):.5f}>{max_abs_val_pred_mean:.4f}")
         if not np.isfinite(t_mean) or abs(t_mean) > float(max_abs_train_pred_mean):
             reasons.append(f"|train_pred_mean|={abs(t_mean):.5f}>{max_abs_train_pred_mean:.4f}")
+        v_pos = None
+        v_corr = None
+        if has_sign_corr:
+            v_corr = float(item["val_sign_corr"])
+            if not np.isfinite(v_corr):
+                reasons.append("val_sign_corr=non_finite")
+            elif has_positive_corr_peer and v_corr < float(min_val_sign_corr):
+                reasons.append(f"val_sign_corr={v_corr:+.3f}<{min_val_sign_corr:+.2f}")
+        if has_pos_rate:
+            v_pos = float(item["val_pred_pos_rate"])
+            hard_collapse = not np.isfinite(v_pos) or v_pos < 0.08 or v_pos > 0.92
+            soft_skew = (
+                np.isfinite(v_pos)
+                and (v_pos < float(min_val_pred_pos_rate) or v_pos > float(max_val_pred_pos_rate))
+                and (
+                    v_corr is None
+                    or not np.isfinite(v_corr)
+                    or v_corr < 0.15
+                    or abs(t_mean) > 0.0015
+                )
+            )
+            if hard_collapse or soft_skew:
+                reasons.append(
+                    f"val_pred_pos_rate={v_pos:.3f} outside "
+                    f"[{min_val_pred_pos_rate:.2f},{max_val_pred_pos_rate:.2f}]"
+                )
 
         ok = len(reasons) == 0
         ckpt_obj = item.get("path")
@@ -987,6 +1087,8 @@ def _filter_ensemble_members(
             "val_mae_vs_naive": v_mae,
             "val_pred_mean": v_mean,
             "train_pred_mean": t_mean,
+            "val_pred_pos_rate": v_pos,
+            "val_sign_corr": v_corr,
             "accepted": ok,
             "reject_reasons": reasons,
         }
@@ -998,6 +1100,7 @@ def _filter_ensemble_members(
         ranked_indices = sorted(
             range(len(candidates)),
             key=lambda i: (
+                abs(float(candidates[i].get("train_pred_mean", 0.0))) > float(max_abs_train_pred_mean),
                 float(candidates[i].get("val_mae_vs_naive", float("inf")))
                 if np.isfinite(float(candidates[i].get("val_mae_vs_naive", float("inf"))))
                 else float("inf"),
@@ -1132,6 +1235,7 @@ def train_tft_model(
         )
         train_cutoff = int(bounds["train_cutoff"])
         train_end_pos = int(bounds["train_end_pos"])
+        val_end_pos = int(bounds["val_end_pos"])
         val_cutoff = int(bounds["val_cutoff"])
         max_time_idx = int(bounds["max_time_idx"])
         split_dates = _compute_split_dates(
@@ -1149,6 +1253,7 @@ def train_tft_model(
         val_size = int(n_rows * cfg.training.val_ratio)
         train_size = n_rows - val_size - test_size
         train_end_pos = max(0, train_size - 1)
+        val_end_pos = max(train_end_pos, min(train_size + val_size - 1, n_rows - 1))
         train_cutoff = int(master_df["time_idx"].iloc[train_end_pos])
         val_cutoff = int(master_df["time_idx"].iloc[train_size + val_size - 1])
         max_time_idx = int(master_df["time_idx"].iloc[-1])
@@ -1208,7 +1313,11 @@ def train_tft_model(
     # ---- 3-6. Multi-seed TFT-ASRO training & validation checkpoint promotion ----
     from deep_learning.calibration.hybrid import (
         apply_theta_hybrid_shift_to_path,
+        fit_causal_linear_prior,
+        fit_linear_hybrid_blend,
         fit_theta_hybrid_blend,
+        predict_causal_linear_prior,
+        resolve_hybrid_prior_values,
     )
     from deep_learning.models.tft_copper import load_tft_model
 
@@ -1347,10 +1456,15 @@ def train_tft_model(
         cumulative_horizon,
     )
 
-    train_eval_dl = training_ds.to_dataloader(
-        train=False,
-        batch_size=cfg.training.batch_size,
-        num_workers=0,
+    create_eval_dl_fn = getattr(_dataset_mod, "create_eval_dataloader", None)
+    train_eval_dl = (
+        create_eval_dl_fn(training_ds, cfg)
+        if callable(create_eval_dl_fn)
+        else training_ds.to_dataloader(
+            train=False,
+            batch_size=cfg.training.batch_size,
+            num_workers=0,
+        )
     )
     for rec_idx, rec in enumerate(candidate_records):
         if rec_idx == 0:
@@ -1379,13 +1493,15 @@ def train_tft_model(
         accepted_records, ensemble_member_diagnostics = _filter_ensemble_members(candidate_records)
         for diag in ensemble_member_diagnostics:
             logger.info(
-                "Ensemble seed=%s accepted=%s val_loss=%.4f val_mae/0=%.4f val_mean=%+.5f train_mean=%+.5f reasons=%s",
+                "Ensemble seed=%s accepted=%s val_loss=%.4f val_mae/0=%.4f val_mean=%+.5f train_mean=%+.5f pos_rate=%s corr=%s reasons=%s",
                 diag["seed"],
                 diag["accepted"],
                 diag["val_loss"],
                 diag["val_mae_vs_naive"],
                 diag["val_pred_mean"],
                 diag["train_pred_mean"],
+                f"{diag['val_pred_pos_rate']:.3f}" if diag.get("val_pred_pos_rate") is not None else "n/a",
+                f"{diag['val_sign_corr']:+.3f}" if diag.get("val_sign_corr") is not None else "n/a",
                 diag["reject_reasons"],
             )
     else:
@@ -1503,17 +1619,63 @@ def train_tft_model(
             horizon=cfg.forecast.primary_horizon_days,
         )
 
-        if val_theta_prior is not None:
+        val_origin_pos = _dataset_origin_row_positions(
+            master_df,
+            validation_ds,
+            horizon=cfg.forecast.primary_horizon_days,
+            start_exclusive=train_cutoff - 1,
+            end_inclusive=val_cutoff - cfg.forecast.primary_horizon_days,
+            expected_count=n_val,
+        )
+        linear_prior_params = fit_causal_linear_prior(
+            master_df,
+            train_end_pos=train_end_pos,
+            target_col=cfg.forecast.primary_target_col,
+            horizon=cfg.forecast.primary_horizon_days,
+        )
+        if linear_prior_params.get("enabled") and val_origin_pos is not None:
+            val_linear_pred = predict_causal_linear_prior(
+                master_df, val_origin_pos, linear_prior_params
+            )
+            if val_linear_pred is not None and len(val_linear_pred) >= n_val:
+                accepted_train_means = [
+                    float(rec["train_pred_mean"])
+                    for rec in accepted_records
+                    if rec.get("train_pred_mean") is not None
+                    and np.isfinite(float(rec["train_pred_mean"]))
+                ]
+                ensemble_train_pred_mean = (
+                    float(np.mean(accepted_train_means)) if accepted_train_means else 0.0
+                )
+                hybrid_blend = fit_linear_hybrid_blend(
+                    val_weekly_actual,
+                    val_weekly_q[:, median_idx],
+                    val_linear_pred[:n_val],
+                    linear_prior_params=linear_prior_params,
+                    tft_train_mean=ensemble_train_pred_mean,
+                    horizon=cfg.forecast.primary_horizon_days,
+                )
+
+        if not hybrid_blend.get("enabled") and val_theta_prior is not None:
             hybrid_blend = fit_theta_hybrid_blend(
                 val_weekly_actual,
                 val_weekly_q[:, median_idx],
                 val_theta_prior[:n_val],
                 horizon=cfg.forecast.primary_horizon_days,
             )
-            if hybrid_blend.get("enabled"):
+
+        if hybrid_blend.get("enabled"):
+            val_prior_vals = (
+                resolve_hybrid_prior_values(master_df, val_origin_pos, hybrid_blend)
+                if val_origin_pos is not None
+                else None
+            )
+            if val_prior_vals is None and val_theta_prior is not None and hybrid_blend.get("prior_type") != "causal_linear_ridge":
+                val_prior_vals = val_theta_prior[:n_val]
+            if val_prior_vals is not None and len(val_prior_vals) >= n_val:
                 val_pred_np[:n_val] = apply_theta_hybrid_shift_to_path(
                     val_pred_np[:n_val],
-                    val_theta_prior[:n_val],
+                    val_prior_vals[:n_val],
                     hybrid_blend=hybrid_blend,
                     quantiles=tuple(cfg.model.quantiles),
                     horizon=cfg.forecast.primary_horizon_days,
@@ -1688,27 +1850,46 @@ def train_tft_model(
         ensemble_size = len(ensemble_models)
         logger.info("Promoted ensemble evaluation: %d model(s)", ensemble_size)
 
-        if hybrid_blend.get("enabled") and theta_prior_col in master_df.columns:
+        if hybrid_blend.get("enabled"):
             try:
-                test_theta_prior = _dataset_origin_conditioning_values(
+                test_origin_pos_hb = _dataset_origin_row_positions(
                     master_df,
                     test_ds,
-                    feature_name=theta_prior_col,
                     horizon=cfg.forecast.primary_horizon_days,
                     start_exclusive=val_cutoff - 1,
                     end_inclusive=max_time_idx - cfg.forecast.primary_horizon_days,
                     expected_count=len(pred_np),
                 )
-                pred_np = apply_theta_hybrid_shift_to_path(
-                    pred_np,
-                    test_theta_prior,
-                    hybrid_blend=hybrid_blend,
-                    quantiles=tuple(cfg.model.quantiles),
-                    horizon=cfg.forecast.primary_horizon_days,
-                    already_ordered=True,
+                test_prior_vals = (
+                    resolve_hybrid_prior_values(master_df, test_origin_pos_hb, hybrid_blend)
+                    if test_origin_pos_hb is not None
+                    else None
                 )
+                if (
+                    test_prior_vals is None
+                    and hybrid_blend.get("prior_type") != "causal_linear_ridge"
+                    and theta_prior_col in master_df.columns
+                ):
+                    test_prior_vals = _dataset_origin_conditioning_values(
+                        master_df,
+                        test_ds,
+                        feature_name=theta_prior_col,
+                        horizon=cfg.forecast.primary_horizon_days,
+                        start_exclusive=val_cutoff - 1,
+                        end_inclusive=max_time_idx - cfg.forecast.primary_horizon_days,
+                        expected_count=len(pred_np),
+                    )
+                if test_prior_vals is not None and len(test_prior_vals) >= len(pred_np):
+                    pred_np = apply_theta_hybrid_shift_to_path(
+                        pred_np,
+                        test_prior_vals[:len(pred_np)],
+                        hybrid_blend=hybrid_blend,
+                        quantiles=tuple(cfg.model.quantiles),
+                        horizon=cfg.forecast.primary_horizon_days,
+                        already_ordered=True,
+                    )
             except Exception as th_test_exc:
-                logger.warning("Test Theta hybrid shift skipped: %s", th_test_exc)
+                logger.warning("Test hybrid shift skipped: %s", th_test_exc)
 
         if foundation_prior.get("enabled") and "target_close" in master_df.columns:
             try:
@@ -1796,12 +1977,25 @@ def train_tft_model(
             except Exception as har_test_exc:
                 logger.debug("Test HAR-GJR scale skipped (fail-open): %s", har_test_exc)
 
+        emp_train_weekly = None
+        if cfg.forecast.primary_target_col in master_df.columns and val_end_pos > 0:
+            emp_cutoff = max(0, val_end_pos - int(cfg.forecast.primary_horizon_days) + 1)
+            if emp_cutoff > 0:
+                _emp_raw = pd.to_numeric(
+                    master_df[cfg.forecast.primary_target_col].iloc[:emp_cutoff],
+                    errors="coerce",
+                ).to_numpy(dtype=np.float64)
+                _emp_fin = _emp_raw[np.isfinite(_emp_raw)]
+                if len(_emp_fin) >= 20:
+                    emp_train_weekly = _emp_fin
+
         test_metrics = _compute_test_metrics_from_quantiles(
             y_actual_path,
             pred_np,
             cfg,
             weekly_cqr_params=weekly_cqr_params,
             realized_vol=test_cqr_vol,
+            empirical_train_weekly=emp_train_weekly,
             already_ordered=True,
         )
         test_metrics["ensemble_size"] = ensemble_size
