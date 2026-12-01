@@ -1,8 +1,10 @@
+import json
+from dataclasses import replace
+
 import numpy as np
 import pandas as pd
+import pytest
 import torch
-from dataclasses import replace
-import json
 
 from deep_learning.calibration.conformal import (
     apply_conformal_interval,
@@ -248,13 +250,32 @@ def test_fit_weekly_cqr_records_n_eff_and_caps_outlier_level():
     cqr = fit_weekly_cqr(y, q_arr, realized_vol=vol, overlap_horizon=5)
 
     assert cqr["cqr_enabled"] is True
+    assert cqr["method"] == "mult_cqr_vol_normalized"
     assert cqr["overlap_horizon"] == 5
     assert cqr["n_eff"] == 20.0
-    assert cqr["base_vol_power"] == 0.40
-    assert cqr["prior_blend_lambda"] == 0.75
-    assert cqr["nexcp_gamma"] == 0.985
+    assert cqr["base_vol_power"] == 0.50
+    assert cqr["prior_blend_lambda"] == 0.50
+    assert cqr["nexcp_gamma"] == 1.0
+    assert float(cqr["k_80"]) <= 1.50
+    assert float(cqr["k_96"]) <= 1.65
+
+    cqr_v5 = fit_weekly_cqr(
+        y,
+        q_arr,
+        realized_vol=vol,
+        overlap_horizon=5,
+        prior_blend_lambda=0.75,
+        prior_student_t_df=6.0,
+        base_vol_power=0.40,
+        vol_clip_low=0.45,
+        vol_clip_high=2.80,
+        nexcp_gamma=0.985,
+        left_tail_extra=0.15,
+        method="ff_nexcp_vol_normalized",
+    )
+    assert cqr_v5["method"] == "ff_nexcp_vol_normalized"
     # Extreme single outlier (0.45 - 0.04 = 0.41) must not dominate capped conformal level
-    assert float(cqr["q_hat_96"]) < 0.20
+    assert float(cqr_v5["q_hat_96"]) < 0.20
 
 
 def test_apply_weekly_cqr_scales_inner_quartiles_proportionally():
@@ -310,13 +331,16 @@ def test_write_conformal_calibration_artifact_persists_base_vol_power(tmp_path):
         already_ordered=True,
     )
     loaded = json.loads(path.read_text(encoding="utf-8"))
-    assert loaded["base_vol_power"] == 0.40
-    assert loaded["prior_blend_lambda"] == 0.75
-    assert loaded["prior_student_t_df"] == 6.0
-    assert loaded["vol_clip_low"] == 0.45
-    assert loaded["vol_clip_high"] == 2.80
-    assert loaded["nexcp_gamma"] == 0.985
-    assert loaded["left_tail_extra"] == 0.15
+    assert loaded["method"] == "mult_cqr_vol_normalized"
+    assert loaded["base_vol_power"] == 0.50
+    assert loaded["prior_blend_lambda"] == 0.50
+    assert loaded["prior_student_t_df"] == 5.5
+    assert loaded["vol_clip_low"] == 0.50
+    assert loaded["vol_clip_high"] == 2.20
+    assert loaded["nexcp_gamma"] == 1.0
+    assert loaded["left_tail_extra"] == 0.0
+    assert loaded["k_80"] == pytest.approx(in_mem_cqr["k_80"])
+    assert loaded["k_96"] == pytest.approx(in_mem_cqr["k_96"])
     assert loaded["overlap_horizon"] == 5
     assert loaded["n_eff"] == in_mem_cqr["n_eff"]
 

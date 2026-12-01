@@ -740,9 +740,27 @@ def test_split_cqr_uses_damped_v5_power_and_allows_legacy_linear_override():
     pred = np.stack([-2 * vols, -vols, -0.5 * vols, np.zeros(n), 0.5 * vols, vols, 2 * vols], axis=1)
     cqr = fit_weekly_cqr(y, pred, realized_vol=vols)
     assert cqr["cqr_enabled"] is True
-    assert cqr["method"] == "ff_nexcp_vol_normalized"
-    assert cqr["base_vol_power"] == pytest.approx(0.40)
-    assert cqr["prior_blend_lambda"] == pytest.approx(0.75)
+    assert cqr["method"] == "mult_cqr_vol_normalized"
+    assert cqr["base_vol_power"] == pytest.approx(0.50)
+    assert cqr["prior_blend_lambda"] == pytest.approx(0.50)
+    assert float(cqr["k_80"]) > 0.0
+    assert float(cqr["k_96"]) > 0.0
+
+    cqr_v5 = fit_weekly_cqr(
+        y,
+        pred,
+        realized_vol=vols,
+        prior_blend_lambda=0.75,
+        prior_student_t_df=6.0,
+        base_vol_power=0.40,
+        vol_clip_low=0.45,
+        vol_clip_high=2.80,
+        nexcp_gamma=0.985,
+        left_tail_extra=0.15,
+        method="ff_nexcp_vol_normalized",
+    )
+    assert cqr_v5["method"] == "ff_nexcp_vol_normalized"
+    assert cqr_v5["base_vol_power"] == pytest.approx(0.40)
 
     cqr_legacy = fit_weekly_cqr(
         y,
@@ -754,6 +772,7 @@ def test_split_cqr_uses_damped_v5_power_and_allows_legacy_linear_override():
         vol_clip_high=2.0,
         nexcp_gamma=1.0,
         left_tail_extra=0.0,
+        method="ff_nexcp_vol_normalized",
     )
     assert cqr_legacy["base_vol_power"] == pytest.approx(1.0)
 
@@ -1876,11 +1895,16 @@ def test_feature_store_core_five_signals_and_news_decoupling_default(monkeypatch
     hg_px = _px_frame(4.5, 0.012)
     dxy_px = _px_frame(100.0, 0.007)
     clf_px = _px_frame(70.0, 0.015)
+    cew_px = _px_frame(18.0, 0.006)
+    gxc_px = _px_frame(75.0, 0.014)
     hg_feats = generate_symbol_features(hg_px, "HG=F", include_raw_ma=False)
 
-    monkeypatch.setattr(feature_store, "load_training_symbols", lambda: ["HG=F", "DX-Y.NYB", "CL=F"])
+    monkeypatch.setattr(feature_store, "load_training_symbols", lambda: ["HG=F", "DX-Y.NYB", "CL=F", "CEW", "GXC"])
     monkeypatch.setattr(feature_store, "_build_price_features", lambda *_a, **_kw: (hg_px, hg_feats))
-    monkeypatch.setattr("app.features.load_multi_price_data", lambda *_a, **_kw: {"DX-Y.NYB": dxy_px, "CL=F": clf_px})
+    monkeypatch.setattr(
+        "app.features.load_multi_price_data",
+        lambda *_a, **_kw: {"DX-Y.NYB": dxy_px, "CL=F": clf_px, "CEW": cew_px, "GXC": gxc_px},
+    )
     monkeypatch.setattr(
         "deep_learning.data.sentiment_market_date.build_market_date_sentiment_frame",
         lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("sentiment DB query should be skipped when include_news_features=False")),
@@ -1897,10 +1921,10 @@ def test_feature_store_core_five_signals_and_news_decoupling_default(monkeypatch
     assert tv_known == ["day_of_week"]
     for core_col in (
         "HG=F_ret1",
-        "HG=F_ret5",
-        "HG=F_close_sma_20_ratio",
         "HG=F_signed_vol_ratio",
-        "macro_fair_value_zscore",
+        "HG=F_emfx_stretch_10d",
+        "CL=F_risk_adj_ret10",
+        "GXC_ret20",
     ):
         assert core_col in tv_unknown
         assert core_col in master.columns
@@ -1908,6 +1932,14 @@ def test_feature_store_core_five_signals_and_news_decoupling_default(monkeypatch
     assert "HG=F_theta_5d_prior" not in (
         master.attrs.get("feature_selection_contract") or {}
     ).get("forced_unknown_features", [])
+
+    # Fallback when GXC is absent: backfills remaining Core-5 slots from fallback list
+    monkeypatch.setattr(feature_store, "load_training_symbols", lambda: ["HG=F", "DX-Y.NYB", "CL=F"])
+    monkeypatch.setattr("app.features.load_multi_price_data", lambda *_a, **_kw: {"DX-Y.NYB": dxy_px, "CL=F": clf_px})
+    master_fb, tv_u_fb, _, _, _ = feature_store.build_tft_dataframe(object(), cfg)
+    assert "HG=F_emfx_stretch_10d" in tv_u_fb
+    assert "HG=F_close_sma_20_ratio" in tv_u_fb
+    assert len(master_fb) > 0
 
 
 def test_weekly_asro_drift_prior_uses_smooth_l2_penalty():

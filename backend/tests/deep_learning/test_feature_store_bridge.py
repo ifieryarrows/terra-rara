@@ -203,11 +203,12 @@ def test_build_tft_dataframe_trims_warmup_excludes_proxies_and_includes_ret1(mon
     assert "HG=F_ret5" in tv_unknown
     assert "HG=F_close_sma_20_ratio" in tv_unknown
     assert "HG=F_signed_vol_ratio" in tv_unknown
+    assert "HG=F_emfx_stretch_10d" in tv_unknown
     assert "HG=F_theta_5d_prior" in master.columns
     assert "HG=F_theta_5d_prior" not in (
         raw_master.attrs.get("feature_selection_contract") or {}
     ).get("forced_unknown_features", [])
-    assert "macro_fair_value_zscore" in tv_unknown
+    assert "macro_fair_value_zscore" in master.columns
     assert "backwardation_flag" not in master.columns
     assert "futures_curve_slope" not in master.columns
     assert "proxy_vol_spike" not in master.columns
