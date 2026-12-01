@@ -848,11 +848,11 @@ def fit_linear_hybrid_blend(
 
     if prior_gate_ok and mode == "orthogonal_additive":
         orth_pairs = (
-            (0.45, 0.90),
-            (0.50, 0.95),
-            (0.55, 1.00),
-            (0.65, 1.00),
-            (0.40, 1.00),
+            (0.55, 1.10),
+            (0.60, 1.15),
+            (0.60, 1.20),
+            (0.65, 1.15),
+            (0.50, 1.15),
         )
         found = False
         for w_t, w_p in orth_pairs:
@@ -881,7 +881,7 @@ def fit_linear_hybrid_blend(
                 best_pos = float(blended_pos)
                 best_reg = reg_score
         if not found:
-            w_t_fb, w_p_fb = 0.50, 0.95
+            w_t_fb, w_p_fb = 0.60, 1.15
             blended_fb = w_t_fb * p_tft_adj + w_p_fb * p_lin
             pos_fb = float((blended_fb > 0.0).mean())
             stats_fb = _blend_validation_score(y, blended_fb, horizon=horizon)

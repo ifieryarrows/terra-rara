@@ -35,17 +35,17 @@ def test_modern_tft_defaults_and_hyperopt_search_space_guardrails():
     cfg = get_tft_config()
     assert cfg.model.output_head_lr_mult == pytest.approx(0.35)
     assert cfg.model.weight_decay == pytest.approx(1.5e-2)
-    assert cfg.weekly_loss.lambda_drift_prior == pytest.approx(0.35)
+    assert cfg.weekly_loss.lambda_drift_prior == pytest.approx(1.25)
     assert cfg.weekly_loss.lambda_directional == pytest.approx(0.12)
     assert cfg.feature_store.mrmr_top_k == 5
     assert cfg.foundation_prior.enabled is True
     assert cfg.foundation_prior.model_id == CHRONOS2_MODEL_ID
-    assert cfg.foundation_prior.weight == pytest.approx(0.35)
+    assert cfg.foundation_prior.weight == pytest.approx(0.25)
     assert cfg.foundation_prior.max_blend_mae_degradation == pytest.approx(0.025)
     assert cfg.foundation_prior.max_da_degradation == pytest.approx(0.04)
     assert cfg.foundation_prior.max_pos_rate_gap_increase == pytest.approx(0.12)
 
-    assert KNOWN_GOOD_TRIAL_PARAMS["lambda_drift_prior"] == pytest.approx(0.35)
+    assert KNOWN_GOOD_TRIAL_PARAMS["lambda_drift_prior"] == pytest.approx(0.75)
     assert KNOWN_GOOD_TRIAL_PARAMS["output_head_lr_mult"] == pytest.approx(0.35)
     assert KNOWN_GOOD_TRIAL_PARAMS["mrmr_top_k"] == 5
 
@@ -64,7 +64,7 @@ def test_modern_tft_defaults_and_hyperopt_search_space_guardrails():
 
     trial_cfg = create_trial_config(_FakeTrial(), cfg)
     assert recorded["mrmr_top_k"] == [5]
-    assert recorded["lambda_drift_prior"] == [0.25, 0.35, 0.55]
+    assert recorded["lambda_drift_prior"] == [0.75, 1.0, 1.25]
     assert 0.35 in recorded["output_head_lr_mult"]
     assert trial_cfg.feature_store.mrmr_top_k == 5
     assert trial_cfg.foundation_prior.enabled is True
@@ -285,7 +285,7 @@ def test_evaluate_foundation_prior_sanity_guards():
     orth_ok = evaluate_foundation_prior_on_validation(y, q_tft, q_good_fnd)
     assert orth_ok["combine_mode"] == "orthogonal_additive"
     assert orth_ok["enabled"] is True
-    assert orth_ok["weight"] == pytest.approx(0.35)
+    assert orth_ok["weight"] == pytest.approx(0.25)
 
     # Catastrophic anti-directional prior (da < 0.35) must still be rejected under orthogonal_additive
     orth_bad = evaluate_foundation_prior_on_validation(y_bal, q_strong_tft, q_drift_fnd)

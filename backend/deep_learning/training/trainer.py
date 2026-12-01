@@ -149,7 +149,7 @@ KNOWN_GOOD_CONFIG = {
     "lambda_magnitude": 0.0,
     "lambda_naive": 0.0,
     "lambda_bias": 0.0,
-    "lambda_drift_prior": 0.35,
+    "lambda_drift_prior": 1.25,
     "lambda_directional": 0.12,
     "lambda_saturation": 0.0,
     "lambda_positive_rate": 0.0,
@@ -1818,9 +1818,9 @@ def train_tft_model(
                     else 0.50
                 ),
                 "prior_vol_power": float(
-                    weekly_cqr_params.get("prior_vol_power", 1.0)
+                    weekly_cqr_params.get("prior_vol_power", 0.80)
                     if weekly_cqr_params.get("prior_vol_power") is not None
-                    else 1.0
+                    else 0.80
                 ),
                 "n_eff": float(weekly_cqr_params.get("n_eff", 0.0) or 0.0),
                 "validation_pi80_coverage": float(
@@ -2406,7 +2406,7 @@ def _write_conformal_calibration_artifact(
             "method": cqr_data.get("method", "mult_cqr_vol_normalized"),
             "k_80": float(cqr_data.get("k_80", 1.0) if cqr_data.get("k_80") is not None else 1.0),
             "k_96": float(cqr_data.get("k_96", 1.0) if cqr_data.get("k_96") is not None else 1.0),
-            "shrink_k": float(cqr_data.get("shrink_k", 0.40) if cqr_data.get("shrink_k") is not None else 0.40),
+            "shrink_k": float(cqr_data.get("shrink_k", 0.55) if cqr_data.get("shrink_k") is not None else 0.55),
             "alpha_80": float(cqr_data.get("alpha_80", 0.20) if cqr_data.get("alpha_80") is not None else 0.20),
             "alpha_96": float(cqr_data.get("alpha_96", 0.04) if cqr_data.get("alpha_96") is not None else 0.04),
             "q_hat_80": float(cqr_data.get("q_hat_80", 0.0) or 0.0),
@@ -2421,7 +2421,7 @@ def _write_conformal_calibration_artifact(
             "prior_vol_power": (
                 float(cqr_data["prior_vol_power"])
                 if cqr_data.get("prior_vol_power") is not None
-                else 1.0
+                else 0.80
             ),
             "prior_blend_lambda": (
                 float(cqr_data["prior_blend_lambda"])

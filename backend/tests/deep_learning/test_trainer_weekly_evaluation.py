@@ -519,8 +519,8 @@ def test_fit_linear_hybrid_blend_activates_when_skillful_and_rejects_weak_prior(
     assert orth["enabled"] is True
     assert orth["combine_mode"] == "orthogonal_additive"
     assert orth["prior_type"] == "causal_linear_ridge"
-    assert 0.40 <= orth["w_tft"] <= 0.65
-    assert 0.85 <= orth["w_prior"] <= 1.05
+    assert 0.45 <= orth["w_tft"] <= 0.70
+    assert 1.05 <= orth["w_prior"] <= 1.25
     assert 0.25 <= orth["tft_scale"] <= 1.0
 
     # Catastrophically anti-directional / failing prior is rejected in orthogonal mode

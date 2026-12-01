@@ -254,7 +254,7 @@ def test_fit_weekly_cqr_records_n_eff_and_caps_outlier_level():
     assert cqr["overlap_horizon"] == 5
     assert cqr["n_eff"] == 20.0
     assert cqr["base_vol_power"] == 0.50
-    assert cqr["prior_vol_power"] == 1.0
+    assert cqr["prior_vol_power"] == 0.80
     assert cqr["prior_blend_lambda"] == 0.35
     assert cqr["nexcp_gamma"] == 1.0
     assert float(cqr["k_80"]) <= 1.50
@@ -334,7 +334,7 @@ def test_write_conformal_calibration_artifact_persists_base_vol_power(tmp_path):
     loaded = json.loads(path.read_text(encoding="utf-8"))
     assert loaded["method"] == "mult_cqr_vol_normalized"
     assert loaded["base_vol_power"] == 0.50
-    assert loaded["prior_vol_power"] == 1.0
+    assert loaded["prior_vol_power"] == 0.80
     assert loaded["prior_blend_lambda"] == 0.35
     assert loaded["prior_student_t_df"] == 5.5
     assert loaded["vol_clip_low"] == 0.45

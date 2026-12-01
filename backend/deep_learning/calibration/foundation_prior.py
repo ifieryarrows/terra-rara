@@ -242,7 +242,7 @@ def evaluate_foundation_prior_on_validation(
     val_tft_weekly_q: np.ndarray,
     val_foundation_weekly_q: Optional[np.ndarray],
     *,
-    weight: float = 0.35,
+    weight: float = 0.25,
     model_id: str = CHRONOS2_MODEL_ID,
     context_len: int = 252,
     max_val_mae_vs_naive: float = 1.25,
@@ -403,7 +403,7 @@ def evaluate_foundation_prior_on_validation(
         if mode == "orthogonal_additive"
         else (fnd_mae_ratio > 1.0 and fnd_da < 0.50)
     )
-    ladder = (0.35, 0.25, 0.20, 0.15) if mode == "orthogonal_additive" else (0.35, 0.20, 0.10)
+    ladder = (0.35, 0.25, 0.20, 0.15, 0.10) if mode == "orthogonal_additive" else (0.35, 0.20, 0.10)
     if w <= 0.0:
         reason = "zero_configured_weight"
         _, _, blend_mae_ratio, blend_da, blend_pos = _check_candidate(0.0)

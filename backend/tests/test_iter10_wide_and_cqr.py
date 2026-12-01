@@ -247,7 +247,7 @@ def test_structural_6f_sign_guarded_wide_prior_and_blend_bounds():
     assert blend["enabled"] is True
     assert blend["combine_mode"] == "orthogonal_additive"
     assert blend["prior_feature"] == "causal_core6_structural_ridge_5d"
-    assert 0.85 <= float(blend["w_prior"]) <= 1.05
+    assert 1.05 <= float(blend["w_prior"]) <= 1.25
     assert 0.25 <= float(blend["tft_scale"]) <= 1.0
 
     # Verify apply_theta_hybrid_shift_to_path in both orthogonal_additive and legacy convex modes
@@ -311,7 +311,7 @@ def test_mult_cqr_invariance_monotonicity_stress_tightening_and_legacy_compat():
     pred_wide = q50[:, None] + offsets_wide[None, :]
     cqr_wide = fit_weekly_cqr(y, pred_wide, realized_vol=vols)
     assert cqr_wide["method"] == "mult_cqr_vol_normalized"
-    assert float(cqr_wide["prior_vol_power"]) == pytest.approx(1.0)
+    assert float(cqr_wide["prior_vol_power"]) == pytest.approx(0.80)
     assert float(cqr_wide["k_80"]) < 1.0
     cal_wide = apply_weekly_cqr(pred_wide, cqr_params=cqr_wide, realized_vol=vols)
     np.testing.assert_allclose(cal_wide[:, 3], q50, atol=1e-12)

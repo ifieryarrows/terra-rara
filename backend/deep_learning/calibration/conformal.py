@@ -315,12 +315,12 @@ def fit_weekly_cqr(
     prior_blend_lambda: float = 0.35,
     prior_student_t_df: float = 5.5,
     base_vol_power: float = 0.50,
-    prior_vol_power: float = 1.0,
+    prior_vol_power: float = 0.80,
     vol_clip_low: float = 0.45,
     vol_clip_high: float = 2.60,
     nexcp_gamma: float = 1.0,
     left_tail_extra: float = 0.0,
-    shrink_k: float = 0.40,
+    shrink_k: float = 0.55,
     method: str = "mult_cqr_vol_normalized",
 ) -> dict[str, float | int | bool | str | None]:
     """Fit single-scaled Multiplicative CQR (V6) or legacy FF-NexCP Split-CQR calibration.
@@ -417,10 +417,10 @@ def fit_weekly_cqr(
         v_hi80 = np.maximum(q_base[:, q90_idx] - v_med, min_step)
         ratio80 = np.where(y < v_med, (v_med - y) / v_lo80, (y - v_med) / v_hi80)
         clean80 = ratio80[np.isfinite(ratio80)]
-        level80 = min(1.0 - 0.5 * float(alpha_80), (1.0 - float(alpha_80)) + 0.01)
+        level80 = 1.0 - float(alpha_80)
         k80_raw = float(np.quantile(clean80, level80)) if clean80.size else 1.0
         shrink_f = min(max(float(shrink_k), 0.0), 1.0)
-        k_80 = float(np.clip(1.0 + shrink_f * (k80_raw - 1.0), 0.82, 1.20))
+        k_80 = float(np.clip(1.0 + shrink_f * (k80_raw - 1.0), 0.85, 1.30))
 
         v_lo96 = np.maximum(v_med - q_base[:, q02_idx], min_step)
         v_hi96 = np.maximum(q_base[:, q98_idx] - v_med, min_step)
@@ -429,7 +429,7 @@ def fit_weekly_cqr(
         level96 = min(0.975, (1.0 - float(alpha_96)) + 0.005)
         k96_raw = float(np.quantile(clean96, level96)) if clean96.size else 1.0
         k96_shrunk = 0.50 * k_80 + 0.50 * (1.0 + shrink_f * (k96_raw - 1.0))
-        k_96 = float(np.clip(k96_shrunk, max(0.85, k_80 * 1.02), min(1.38, k_80 * 1.20)))
+        k_96 = float(np.clip(k96_shrunk, max(0.86, k_80 * 1.02), min(1.45, k_80 * 1.20)))
 
         params: dict[str, float | int | bool | str | None] = {
             "cqr_enabled": True,
