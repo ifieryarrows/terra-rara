@@ -245,6 +245,56 @@ def _apply_feedforward_vol_scaling(
     return out
 
 
+def _build_mult_cqr_base_cone(
+    q_arr: np.ndarray,
+    q_list: list[float],
+    vol_factors: np.ndarray,
+    *,
+    median_val_vol: float | None,
+    lam: float,
+    student_t_df: float,
+    base_vol_power: float,
+    horizon: int = 5,
+) -> np.ndarray:
+    """Build the single-scaled base cone blending TFT quantiles with a Student-t HAR-GJR cone."""
+    out = np.asarray(q_arr, dtype=np.float64).copy()
+    med_idx = len(q_list) // 2
+    med = out[:, med_idx].copy()
+
+    vf = (
+        np.power(np.maximum(vol_factors, 1e-4), float(base_vol_power))
+        if float(base_vol_power) > 0.0
+        else np.ones_like(vol_factors)
+    )
+    q_tft_scaled = med[:, None] + (out - med[:, None]) * vf[:, None]
+
+    lam_f = min(max(float(lam), 0.0), 1.0)
+    if (
+        lam_f < 0.999
+        and median_val_vol is not None
+        and np.isfinite(float(median_val_vol))
+        and float(median_val_vol) > 1e-12
+    ):
+        vol5 = max(float(median_val_vol), 1e-4) * math.sqrt(float(max(horizon, 1))) * vf
+        df = max(float(student_t_df), 3.2)
+        t_scale = math.sqrt((df - 2.0) / df)
+        q_probs = np.clip(np.asarray(q_list, dtype=np.float64), 1e-4, 1.0 - 1e-4)
+        z_t = stats.t.ppf(q_probs, df=df) * t_scale
+        z_t = z_t - z_t[med_idx]
+        q_prior = med[:, None] + vol5[:, None] * z_t[None, :]
+        q_base = lam_f * q_tft_scaled + (1.0 - lam_f) * q_prior
+    else:
+        q_base = q_tft_scaled
+
+    q_base[:, med_idx] = med
+    min_step = 1e-4
+    for j in range(med_idx - 1, -1, -1):
+        q_base[:, j] = np.minimum(q_base[:, j], q_base[:, j + 1] - min_step)
+    for j in range(med_idx + 1, len(q_list)):
+        q_base[:, j] = np.maximum(q_base[:, j], q_base[:, j - 1] + min_step)
+    return q_base
+
+
 def fit_weekly_cqr(
     y_actual_weekly: np.ndarray,
     ordered_weekly_quantiles: np.ndarray,
@@ -255,23 +305,24 @@ def fit_weekly_cqr(
     alpha_96: float = 0.04,
     min_samples: int = 20,
     overlap_horizon: int = 5,
-    prior_blend_lambda: float = 0.75,
-    prior_student_t_df: float = 6.0,
-    base_vol_power: float = 0.40,
-    vol_clip_low: float = 0.45,
-    vol_clip_high: float = 2.80,
-    nexcp_gamma: float = 0.985,
-    left_tail_extra: float = 0.15,
+    prior_blend_lambda: float = 0.50,
+    prior_student_t_df: float = 5.5,
+    base_vol_power: float = 0.50,
+    vol_clip_low: float = 0.50,
+    vol_clip_high: float = 2.20,
+    nexcp_gamma: float = 1.0,
+    left_tail_extra: float = 0.0,
+    shrink_k: float = 0.75,
+    method: str = "mult_cqr_vol_normalized",
 ) -> dict[str, float | int | bool | str | None]:
-    """Fit Feedforward-Feedback NexCP / Split-CQR calibration on validation predictions.
+    """Fit single-scaled Multiplicative CQR (V6) or legacy FF-NexCP Split-CQR calibration.
 
-    Combines Benchmark-V5 validated design:
-    - Feedforward blend (`prior_blend_lambda=0.75`) of raw 65/35 quantiles with
-      heavy-tailed Student-t(df=6) volatility cones;
-    - Damped multiplicative volatility scaling (`base_vol_power=0.40`, clip `[0.45, 2.80]`)
-      + asymmetric downside stress expansion (`left_tail_extra=0.15`);
-    - Exponential-weighted NexCP conformal quantiles (`nexcp_gamma=0.985`) adjusted for
-      5-day overlapping MA(4) effective sample count.
+    Default V6 (``method="mult_cqr_vol_normalized"``):
+    - Applies volatility scaling ``vf = clip(vol / med_vol, lo, hi) ** base_vol_power``
+      once to both raw TFT half-widths and a Student-t(df=5.5) HAR-GJR volatility cone
+      (``prior_blend_lambda=0.50``), avoiding triple volatility compounding;
+    - Fits regularized multiplicative nonconformity scales ``k_80`` and ``k_96`` on
+      the validation split with finite-sample safeguards against 98th-percentile blowups.
 
     Preserves ``q50`` invariance and strict quantile monotonicity.
     """
@@ -280,13 +331,21 @@ def fit_weekly_cqr(
     q_list = list(quantiles)
     n = min(len(y), len(q_arr))
     n_eff = _effective_sample_size(n, overlap_horizon=overlap_horizon)
+    resolved_method = (
+        "ff_nexcp_vol_normalized"
+        if method == "ff_nexcp_vol_normalized"
+        else "mult_cqr_vol_normalized"
+    )
     if q_arr.ndim != 2 or q_arr.shape[1] != len(q_list) or n < int(min_samples):
         return {
             "cqr_enabled": False,
-            "method": "ff_nexcp_vol_normalized",
+            "method": resolved_method,
             "n_calibration": int(n),
             "n_eff": float(n_eff),
             "overlap_horizon": int(max(int(overlap_horizon), 1)),
+            "k_80": 1.0,
+            "k_96": 1.0,
+            "shrink_k": float(shrink_k),
             "q_hat_80": 0.0,
             "q_hat_96": 0.0,
             "median_val_vol": None,
@@ -330,59 +389,116 @@ def fit_weekly_cqr(
     q90_idx = q_list.index(0.90) if 0.90 in q_list else len(q_list) - 2
     q98_idx = q_list.index(0.98) if 0.98 in q_list else len(q_list) - 1
 
-    q_prior = _blend_studentt_prior_quantiles(
-        q_arr,
-        q_list,
-        vol_slice,
-        lam=prior_blend_lambda,
-        student_t_df=prior_student_t_df,
-        horizon=overlap_horizon,
-    )
-    bscale = (
-        np.clip(vol_factors, 0.25, 4.0) ** float(base_vol_power)
-        if float(base_vol_power) > 0.0
-        else np.ones_like(vol_factors)
-    )
-    scaled_q = _apply_feedforward_vol_scaling(
-        q_prior,
-        q_list,
-        bscale,
-        left_tail_extra=left_tail_extra,
-    )
+    if resolved_method == "mult_cqr_vol_normalized":
+        q_base = _build_mult_cqr_base_cone(
+            q_arr,
+            q_list,
+            vol_factors,
+            median_val_vol=median_val_vol,
+            lam=prior_blend_lambda,
+            student_t_df=prior_student_t_df,
+            base_vol_power=base_vol_power,
+            horizon=overlap_horizon,
+        )
+        v_med = q_base[:, med_idx]
+        min_step = 1e-4
 
-    scores_80 = compute_nonconformity(y, scaled_q[:, q10_idx], scaled_q[:, q90_idx]) / vol_factors
-    scores_96 = compute_nonconformity(y, scaled_q[:, q02_idx], scaled_q[:, q98_idx]) / vol_factors
+        v_lo80 = np.maximum(v_med - q_base[:, q10_idx], min_step)
+        v_hi80 = np.maximum(q_base[:, q90_idx] - v_med, min_step)
+        ratio80 = np.where(y < v_med, (v_med - y) / v_lo80, (y - v_med) / v_hi80)
+        clean80 = ratio80[np.isfinite(ratio80)]
+        level80 = min(1.0 - 0.5 * float(alpha_80), (1.0 - float(alpha_80)) + 0.01)
+        k80_raw = float(np.quantile(clean80, level80)) if clean80.size else 1.0
+        shrink_f = min(max(float(shrink_k), 0.0), 1.0)
+        k_80 = float(np.clip(1.0 + shrink_f * (k80_raw - 1.0), 0.65, 1.50))
 
-    gamma_f = float(nexcp_gamma)
-    nexcp_weights = (
-        np.power(gamma_f, np.arange(n - 1, -1, -1, dtype=np.float64))
-        if 0.5 < gamma_f < 1.0
-        else None
-    )
-    q_hat_80 = _split_conformal_quantile(scores_80, alpha_80, overlap_horizon=overlap_horizon, weights=nexcp_weights)
-    q_hat_96 = _split_conformal_quantile(scores_96, alpha_96, overlap_horizon=overlap_horizon, weights=nexcp_weights)
+        v_lo96 = np.maximum(v_med - q_base[:, q02_idx], min_step)
+        v_hi96 = np.maximum(q_base[:, q98_idx] - v_med, min_step)
+        ratio96 = np.where(y < v_med, (v_med - y) / v_lo96, (y - v_med) / v_hi96)
+        clean96 = ratio96[np.isfinite(ratio96)]
+        level96 = min(0.975, (1.0 - float(alpha_96)) + 0.005)
+        k96_raw = float(np.quantile(clean96, level96)) if clean96.size else 1.0
+        k96_shrunk = 0.50 * k_80 + 0.50 * (1.0 + shrink_f * (k96_raw - 1.0))
+        k_96 = float(np.clip(k96_shrunk, max(0.75, k_80 * 1.05), min(1.65, k_80 * 1.22)))
 
-    params: dict[str, float | int | bool | str | None] = {
-        "cqr_enabled": True,
-        "method": "ff_nexcp_vol_normalized",
-        "n_calibration": int(n),
-        "n_eff": float(n_eff),
-        "overlap_horizon": int(max(int(overlap_horizon), 1)),
-        "q_hat_80": float(q_hat_80),
-        "q_hat_96": float(q_hat_96),
-        "median_val_vol": float(median_val_vol) if median_val_vol is not None else None,
-        "vol_normalized": median_val_vol is not None,
-        "base_vol_power": float(base_vol_power),
-        "prior_blend_lambda": float(prior_blend_lambda),
-        "prior_student_t_df": float(prior_student_t_df),
-        "vol_clip_low": float(vol_clip_low),
-        "vol_clip_high": float(vol_clip_high),
-        "nexcp_gamma": float(nexcp_gamma),
-        "left_tail_extra": float(left_tail_extra),
-        "alpha_80": float(alpha_80),
-        "alpha_96": float(alpha_96),
-        "min_half_width_retention": 0.35,
-    }
+        params: dict[str, float | int | bool | str | None] = {
+            "cqr_enabled": True,
+            "method": "mult_cqr_vol_normalized",
+            "n_calibration": int(n),
+            "n_eff": float(n_eff),
+            "overlap_horizon": int(max(int(overlap_horizon), 1)),
+            "k_80": float(k_80),
+            "k_96": float(k_96),
+            "shrink_k": float(shrink_f),
+            "q_hat_80": 0.0,
+            "q_hat_96": 0.0,
+            "median_val_vol": float(median_val_vol) if median_val_vol is not None else None,
+            "vol_normalized": median_val_vol is not None,
+            "base_vol_power": float(base_vol_power),
+            "prior_blend_lambda": float(prior_blend_lambda),
+            "prior_student_t_df": float(prior_student_t_df),
+            "vol_clip_low": float(vol_clip_low),
+            "vol_clip_high": float(vol_clip_high),
+            "nexcp_gamma": float(nexcp_gamma),
+            "left_tail_extra": float(left_tail_extra),
+            "alpha_80": float(alpha_80),
+            "alpha_96": float(alpha_96),
+            "min_half_width_retention": 0.35,
+        }
+    else:
+        q_prior = _blend_studentt_prior_quantiles(
+            q_arr,
+            q_list,
+            vol_slice,
+            lam=prior_blend_lambda,
+            student_t_df=prior_student_t_df,
+            horizon=overlap_horizon,
+        )
+        bscale = (
+            np.clip(vol_factors, 0.25, 4.0) ** float(base_vol_power)
+            if float(base_vol_power) > 0.0
+            else np.ones_like(vol_factors)
+        )
+        scaled_q = _apply_feedforward_vol_scaling(
+            q_prior,
+            q_list,
+            bscale,
+            left_tail_extra=left_tail_extra,
+        )
+
+        scores_80 = compute_nonconformity(y, scaled_q[:, q10_idx], scaled_q[:, q90_idx]) / vol_factors
+        scores_96 = compute_nonconformity(y, scaled_q[:, q02_idx], scaled_q[:, q98_idx]) / vol_factors
+
+        gamma_f = float(nexcp_gamma)
+        nexcp_weights = (
+            np.power(gamma_f, np.arange(n - 1, -1, -1, dtype=np.float64))
+            if 0.5 < gamma_f < 1.0
+            else None
+        )
+        q_hat_80 = _split_conformal_quantile(scores_80, alpha_80, overlap_horizon=overlap_horizon, weights=nexcp_weights)
+        q_hat_96 = _split_conformal_quantile(scores_96, alpha_96, overlap_horizon=overlap_horizon, weights=nexcp_weights)
+
+        params = {
+            "cqr_enabled": True,
+            "method": "ff_nexcp_vol_normalized",
+            "n_calibration": int(n),
+            "n_eff": float(n_eff),
+            "overlap_horizon": int(max(int(overlap_horizon), 1)),
+            "q_hat_80": float(q_hat_80),
+            "q_hat_96": float(q_hat_96),
+            "median_val_vol": float(median_val_vol) if median_val_vol is not None else None,
+            "vol_normalized": median_val_vol is not None,
+            "base_vol_power": float(base_vol_power),
+            "prior_blend_lambda": float(prior_blend_lambda),
+            "prior_student_t_df": float(prior_student_t_df),
+            "vol_clip_low": float(vol_clip_low),
+            "vol_clip_high": float(vol_clip_high),
+            "nexcp_gamma": float(nexcp_gamma),
+            "left_tail_extra": float(left_tail_extra),
+            "alpha_80": float(alpha_80),
+            "alpha_96": float(alpha_96),
+            "min_half_width_retention": 0.35,
+        }
     calibrated = apply_weekly_cqr(
         q_arr,
         quantiles=tuple(q_list),
@@ -411,11 +527,12 @@ def apply_weekly_cqr(
     cqr_params: dict | None = None,
     realized_vol: np.ndarray | float | None = None,
 ) -> np.ndarray:
-    """Apply validation-fitted CQR / FF-NexCP adjustments in ordered weekly quantile space.
+    """Apply validation-fitted CQR calibration in ordered weekly quantile space.
 
+    Supports V6 ``mult_cqr_vol_normalized`` as well as legacy V5
+    ``ff_nexcp_vol_normalized`` and V1 ``split_cqr_vol_normalized`` JSON artifacts.
     Preserves the weekly median (``q50``) exactly and guarantees strictly
     monotonic outer envelopes ``q02 < q10 < q25 < q50 < q75 < q90 < q98``.
-    Backward-compatible with legacy V1 ``split_cqr_vol_normalized`` artifacts.
     """
     arr = np.asarray(ordered_weekly_quantiles, dtype=np.float64).copy()
     was_1d = arr.ndim == 1
@@ -439,10 +556,14 @@ def apply_weekly_cqr(
     q90_idx = q_list.index(0.90) if 0.90 in q_list else max(med_idx + 1, q_dim - 2)
     q98_idx = q_list.index(0.98) if 0.98 in q_list else q_dim - 1
 
-    # Legacy V1 checkpoints omit V2 keys -> preserve exact V1 defaults when absent
+    # Legacy V1 checkpoints omit V2/V6 keys -> preserve exact V1 defaults when absent
     vol_clip_low = float(cqr_params.get("vol_clip_low", 0.5) or 0.5)
     vol_clip_high = float(cqr_params.get("vol_clip_high", 2.0) or 2.0)
-    prior_blend_lambda = float(cqr_params.get("prior_blend_lambda", 1.0) if cqr_params.get("prior_blend_lambda") is not None else 1.0)
+    prior_blend_lambda = float(
+        cqr_params.get("prior_blend_lambda", 1.0)
+        if cqr_params.get("prior_blend_lambda") is not None
+        else 1.0
+    )
     prior_student_t_df = float(cqr_params.get("prior_student_t_df", 6.0) or 6.0)
     left_tail_extra = float(cqr_params.get("left_tail_extra", 0.0) or 0.0)
     overlap_horizon = int(cqr_params.get("overlap_horizon", 5) or 5)
@@ -460,6 +581,51 @@ def apply_weekly_cqr(
         clip_low=vol_clip_low,
         clip_high=vol_clip_high,
     )
+    base_vol_power = float(cqr_params.get("base_vol_power", 0.0) or 0.0)
+    min_step = 1e-4
+
+    if cqr_params.get("method") == "mult_cqr_vol_normalized" and cqr_params.get("k_80") is not None:
+        k_80 = float(cqr_params.get("k_80", 1.0) or 1.0)
+        k_96 = float(cqr_params.get("k_96", k_80) or k_80)
+        base_cone = _build_mult_cqr_base_cone(
+            arr,
+            q_list,
+            vol_factors,
+            median_val_vol=float(median_val_vol) if median_val_vol is not None else None,
+            lam=prior_blend_lambda,
+            student_t_df=prior_student_t_df,
+            base_vol_power=base_vol_power,
+            horizon=overlap_horizon,
+        )
+        med = base_cone[:, med_idx]
+        lo80_e = np.maximum(med - base_cone[:, q10_idx], min_step) * k_80
+        hi80_e = np.maximum(base_cone[:, q90_idx] - med, min_step) * k_80
+        lo96_e = np.maximum(np.maximum(med - base_cone[:, q02_idx], min_step) * k_96, lo80_e + min_step)
+        hi96_e = np.maximum(np.maximum(base_cone[:, q98_idx] - med, min_step) * k_96, hi80_e + min_step)
+
+        out = base_cone.copy()
+        if q10_idx < q25_idx < med_idx:
+            inner_k = 0.4 + 0.6 * k_80
+            lo25_e = np.clip(
+                np.maximum(med - base_cone[:, q25_idx], min_step * 0.5) * inner_k,
+                min_step * 0.5,
+                np.maximum(lo80_e - min_step * 0.5, min_step * 0.5),
+            )
+            out[:, q25_idx] = np.clip(med - lo25_e, (med - lo80_e) + min_step * 0.5, med - min_step * 0.5)
+        if med_idx < q75_idx < q90_idx:
+            inner_k = 0.4 + 0.6 * k_80
+            hi75_e = np.clip(
+                np.maximum(base_cone[:, q75_idx] - med, min_step * 0.5) * inner_k,
+                min_step * 0.5,
+                np.maximum(hi80_e - min_step * 0.5, min_step * 0.5),
+            )
+            out[:, q75_idx] = np.clip(med + hi75_e, med + min_step * 0.5, (med + hi80_e) - min_step * 0.5)
+
+        out[:, q10_idx] = med - lo80_e
+        out[:, q90_idx] = med + hi80_e
+        out[:, q02_idx] = med - lo96_e
+        out[:, q98_idx] = med + hi96_e
+        return out[0] if was_1d else out
 
     arr = _blend_studentt_prior_quantiles(
         arr,
@@ -473,13 +639,11 @@ def apply_weekly_cqr(
     q_hat_80 = float(cqr_params.get("q_hat_80", 0.0) or 0.0)
     q_hat_96 = float(cqr_params.get("q_hat_96", 0.0) or 0.0)
     min_retention = float(cqr_params.get("min_half_width_retention", 0.35) or 0.35)
-    base_vol_power = float(cqr_params.get("base_vol_power", 0.0) or 0.0)
     base_vol_scale = (
         np.clip(vol_factors, 0.25, 4.0) ** base_vol_power
         if base_vol_power > 0.0
         else np.ones_like(vol_factors)
     )
-    min_step = 1e-4
 
     med = arr[:, med_idx]
     low_80_raw_unscaled = np.maximum(med - arr[:, q10_idx], min_step)

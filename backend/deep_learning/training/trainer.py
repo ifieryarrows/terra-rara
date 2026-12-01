@@ -1805,14 +1805,17 @@ def train_tft_model(
         interval_calibration.update(
             {
                 "cqr_enabled": bool(weekly_cqr_params.get("cqr_enabled", False)),
+                "cqr_method": str(weekly_cqr_params.get("method", "mult_cqr_vol_normalized")),
+                "k_80": float(weekly_cqr_params.get("k_80", 1.0) or 1.0),
+                "k_96": float(weekly_cqr_params.get("k_96", 1.0) or 1.0),
                 "q_hat_80": float(weekly_cqr_params.get("q_hat_80", 0.0) or 0.0),
                 "q_hat_96": float(weekly_cqr_params.get("q_hat_96", 0.0) or 0.0),
                 "vol_normalized": bool(weekly_cqr_params.get("vol_normalized", False)),
                 "vol_scale_source": "har_gjr" if har_gjr_params.get("enabled") else "realized_vol_20d",
                 "base_vol_power": float(
-                    weekly_cqr_params.get("base_vol_power", 0.40)
+                    weekly_cqr_params.get("base_vol_power", 0.50)
                     if weekly_cqr_params.get("base_vol_power") is not None
-                    else 0.40
+                    else 0.50
                 ),
                 "n_eff": float(weekly_cqr_params.get("n_eff", 0.0) or 0.0),
                 "validation_pi80_coverage": float(
@@ -2395,7 +2398,12 @@ def _write_conformal_calibration_artifact(
             "target": "weekly_5d_log_return",
             "alpha": 0.20,
             "cqr_enabled": bool(cqr_data.get("cqr_enabled", False)),
-            "method": cqr_data.get("method", "split_cqr_vol_normalized"),
+            "method": cqr_data.get("method", "mult_cqr_vol_normalized"),
+            "k_80": float(cqr_data.get("k_80", 1.0) if cqr_data.get("k_80") is not None else 1.0),
+            "k_96": float(cqr_data.get("k_96", 1.0) if cqr_data.get("k_96") is not None else 1.0),
+            "shrink_k": float(cqr_data.get("shrink_k", 0.75) if cqr_data.get("shrink_k") is not None else 0.75),
+            "alpha_80": float(cqr_data.get("alpha_80", 0.20) if cqr_data.get("alpha_80") is not None else 0.20),
+            "alpha_96": float(cqr_data.get("alpha_96", 0.04) if cqr_data.get("alpha_96") is not None else 0.04),
             "q_hat_80": float(cqr_data.get("q_hat_80", 0.0) or 0.0),
             "q_hat_96": float(cqr_data.get("q_hat_96", 0.0) or 0.0),
             "median_val_vol": cqr_data.get("median_val_vol"),
@@ -2403,37 +2411,37 @@ def _write_conformal_calibration_artifact(
             "base_vol_power": (
                 float(cqr_data["base_vol_power"])
                 if cqr_data.get("base_vol_power") is not None
-                else 0.40
+                else 0.50
             ),
             "prior_blend_lambda": (
                 float(cqr_data["prior_blend_lambda"])
                 if cqr_data.get("prior_blend_lambda") is not None
-                else 0.75
+                else 0.50
             ),
             "prior_student_t_df": (
                 float(cqr_data["prior_student_t_df"])
                 if cqr_data.get("prior_student_t_df") is not None
-                else 6.0
+                else 5.5
             ),
             "vol_clip_low": (
                 float(cqr_data["vol_clip_low"])
                 if cqr_data.get("vol_clip_low") is not None
-                else 0.45
+                else 0.50
             ),
             "vol_clip_high": (
                 float(cqr_data["vol_clip_high"])
                 if cqr_data.get("vol_clip_high") is not None
-                else 2.80
+                else 2.20
             ),
             "nexcp_gamma": (
                 float(cqr_data["nexcp_gamma"])
                 if cqr_data.get("nexcp_gamma") is not None
-                else 0.985
+                else 1.0
             ),
             "left_tail_extra": (
                 float(cqr_data["left_tail_extra"])
                 if cqr_data.get("left_tail_extra") is not None
-                else 0.15
+                else 0.0
             ),
             "n_eff": cqr_data.get("n_eff"),
             "overlap_horizon": int(
