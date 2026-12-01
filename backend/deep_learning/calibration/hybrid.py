@@ -431,10 +431,9 @@ def apply_theta_hybrid_shift_to_path(
         return out
 
     w_theta = float(hybrid_blend.get("w_theta", 0.0) or 0.0)
-    if not np.isfinite(w_theta) or w_theta <= 0.0:
+    if not np.isfinite(w_theta):
         return out
-    w_theta = float(np.clip(w_theta, 0.0, 1.0))
-    w_tft = 1.0 - w_theta
+    combine_mode = str(hybrid_blend.get("combine_mode", "convex") or "convex")
 
     tft_train_mean = float(hybrid_blend.get("tft_train_mean", 0.0) or 0.0)
     if not np.isfinite(tft_train_mean):
@@ -462,11 +461,22 @@ def apply_theta_hybrid_shift_to_path(
             f"theta_weekly_pred length {len(theta_arr)} != batch size {out.shape[0]}"
         )
 
+    if combine_mode == "orthogonal_additive":
+        w_prior = float(np.clip(hybrid_blend.get("w_prior", w_theta) or 0.0, 0.0, 1.25))
+        w_tft = float(np.clip(hybrid_blend.get("w_tft", 0.50) or 0.0, 0.0, 1.25))
+        if w_prior <= 0.0:
+            return out[0] if squeezed else out
+    else:
+        if w_theta <= 0.0:
+            return out[0] if squeezed else out
+        w_prior = float(np.clip(w_theta, 0.0, 1.0))
+        w_tft = 1.0 - w_prior
+
     valid = np.isfinite(theta_arr)
     if valid.any():
         tft_med = out[:, :h, median_idx].sum(axis=1)
         tft_adj = (tft_med - tft_train_mean) * tft_scale
-        blended = np.where(valid, w_tft * tft_adj + w_theta * theta_arr, tft_med)
+        blended = np.where(valid, w_tft * tft_adj + w_prior * theta_arr, tft_med)
         delta_per_day = (blended - tft_med) / float(max(h, 1))
         if already_ordered:
             out[:, :h, :] = out[:, :h, :] + delta_per_day[:, None, None]
@@ -568,7 +578,7 @@ def fit_causal_linear_prior(
     target_col: str = "target_5d_log_return",
     horizon: int = 5,
     feature_cols: Sequence[str] = CORE_LINEAR_PRIOR_FEATURES,
-    ridge_alpha: float = 180.0,
+    ridge_alpha: float = 45.0,
     min_samples: int = 120,
     sign_constraints: Optional[Mapping[str, int]] = None,
 ) -> dict:
@@ -747,13 +757,21 @@ def fit_linear_hybrid_blend(
     min_tft_weight: float = 0.15,
     max_prior_weight: float = 0.85,
     min_prior_weight: float = 0.50,
-    min_prior_corr: float = 0.05,
-    max_prior_mae_vs_naive: float = 1.005,
-    min_prior_da: float = 0.50,
+    min_prior_corr: float = -0.10,
+    max_prior_mae_vs_naive: float = 1.08,
+    min_prior_da: float = 0.40,
     max_mae_degradation: float = 0.045,
-    max_da_degradation: float = 0.04,
+    max_da_degradation: float = 0.05,
+    combine_mode: str = "orthogonal_additive",
 ) -> dict:
-    """Fit a Wide-&-Deep ``w_tft * ((TFT - tft_train_mean) * tft_scale) + w_prior * LinearPrior`` blend on validation only."""
+    """Fit a Wide-&-Deep blend on validation only.
+
+    - ``"orthogonal_additive"`` (default): combines centered/scaled TFT with
+      causal structural Ridge cleanly as ``w_tft * (TFT - train_mean) * scale + w_prior * LinearPrior``
+      without simplex double-shrinkage or brittle 30-week validation kill-switches.
+    - ``"convex"``: legacy convex ``(1 - w_p) * TFT_adj + w_p * LinearPrior``.
+    """
+    mode = "convex" if combine_mode == "convex" else "orthogonal_additive"
     y = np.asarray(val_actual_weekly, dtype=np.float64)
     p_tft = np.asarray(val_tft_weekly_median, dtype=np.float64)
     p_lin = np.asarray(val_linear_pred, dtype=np.float64)
@@ -766,6 +784,7 @@ def fit_linear_hybrid_blend(
         return {
             "enabled": False,
             "fit_split": "validation",
+            "combine_mode": mode,
             "prior_type": "causal_linear_ridge",
             "prior_feature": "causal_core6_structural_ridge_5d",
             "w_tft": 1.0,
@@ -781,7 +800,14 @@ def fit_linear_hybrid_blend(
     p_tft_centered = p_tft - tft_tr_mu
     tft_std = float(np.std(p_tft_centered))
     prior_std = float(np.std(p_lin))
-    tft_scale = float(np.clip(prior_std / max(tft_std, 1e-8), 0.25, 1.0)) if tft_std > 1e-8 else 1.0
+    if mode == "orthogonal_additive":
+        tft_scale = (
+            1.0
+            if (tft_std <= 1e-8 or tft_std <= 1.5 * prior_std)
+            else float(np.clip((1.5 * prior_std) / max(tft_std, 1e-8), 0.25, 1.0))
+        )
+    else:
+        tft_scale = float(np.clip(prior_std / max(tft_std, 1e-8), 0.25, 1.0)) if tft_std > 1e-8 else 1.0
     p_tft_adj = p_tft_centered * tft_scale
 
     base = _blend_validation_score(y, p_tft, horizon=horizon)
@@ -791,14 +817,24 @@ def fit_linear_hybrid_blend(
     prior_pos_rate = float((p_lin > 0.0).mean())
     tft_pos_rate = float((p_tft > 0.0).mean())
 
-    prior_gate_ok = bool(
-        prior_corr >= float(min_prior_corr)
-        and prior_base["mae_vs_naive"] <= float(max_prior_mae_vs_naive)
-        and prior_base["da"] >= float(min_prior_da)
-        and 0.25 <= prior_pos_rate <= 0.75
+    prior_gate_ok = (
+        bool(
+            prior_corr >= float(min_prior_corr)
+            and prior_base["mae_vs_naive"] <= float(max_prior_mae_vs_naive)
+            and prior_base["da"] >= float(min_prior_da)
+            and 0.15 <= prior_pos_rate <= 0.85
+        )
+        if mode == "orthogonal_additive"
+        else bool(
+            prior_corr >= float(min_prior_corr)
+            and prior_base["mae_vs_naive"] <= float(max_prior_mae_vs_naive)
+            and prior_base["da"] >= float(min_prior_da)
+            and 0.25 <= prior_pos_rate <= 0.75
+        )
     )
 
-    best_w = 0.0
+    best_w_prior = 0.0
+    best_w_tft = 1.0
     best_stats = base
     best_corr = tft_corr
     best_pos = tft_pos_rate
@@ -808,12 +844,57 @@ def fit_linear_hybrid_blend(
         - 0.25 * float(np.clip(tft_corr, -0.5, 0.5))
         + 0.35 * abs(tft_pos_rate - 0.50)
     )
+    anchor_used = False
 
-    if prior_gate_ok:
+    if prior_gate_ok and mode == "orthogonal_additive":
+        orth_pairs = (
+            (0.45, 0.90),
+            (0.50, 0.95),
+            (0.55, 1.00),
+            (0.65, 1.00),
+            (0.40, 1.00),
+        )
+        found = False
+        for w_t, w_p in orth_pairs:
+            blended = float(w_t) * p_tft_adj + float(w_p) * p_lin
+            blended_pos = float((blended > 0.0).mean())
+            blended_corr = _safe_corr(y, blended)
+            stats = _blend_validation_score(y, blended, horizon=horizon)
+            if not (0.20 <= blended_pos <= 0.80):
+                continue
+            if stats["mae_vs_naive"] > max(1.025, base["mae_vs_naive"] + float(max_mae_degradation)):
+                continue
+            if stats["da"] < max(0.45, base["da"] - float(max_da_degradation)):
+                continue
+            reg_score = (
+                0.55 * float(stats["mae_vs_naive"])
+                - 0.35 * (float(stats["da"]) - 0.50)
+                - 0.25 * float(np.clip(blended_corr, -0.5, 0.5))
+                + 0.35 * abs(blended_pos - 0.50)
+            )
+            if (not found) or (reg_score < best_reg):
+                found = True
+                best_w_tft = float(w_t)
+                best_w_prior = float(w_p)
+                best_stats = stats
+                best_corr = float(blended_corr)
+                best_pos = float(blended_pos)
+                best_reg = reg_score
+        if not found:
+            w_t_fb, w_p_fb = 0.50, 0.95
+            blended_fb = w_t_fb * p_tft_adj + w_p_fb * p_lin
+            pos_fb = float((blended_fb > 0.0).mean())
+            stats_fb = _blend_validation_score(y, blended_fb, horizon=horizon)
+            if stats_fb["mae_vs_naive"] <= 1.06 and 0.18 <= pos_fb <= 0.82:
+                anchor_used = True
+                best_w_tft = w_t_fb
+                best_w_prior = w_p_fb
+                best_stats = stats_fb
+                best_corr = float(_safe_corr(y, blended_fb))
+                best_pos = pos_fb
+    elif prior_gate_ok:
         upper_p = min(float(max_prior_weight), 1.0 - max(0.0, float(min_tft_weight)))
         lower_p = max(0.0, float(min_prior_weight))
-        # Bates-Granger dominance floor: if the 4-factor macro Ridge strongly beats Pure TFT
-        # on both MAE and DA, keep a >=75% anchor weight while leaving room for TFT synergy.
         if (
             prior_base["mae_vs_naive"] < base["mae_vs_naive"] - 0.003
             and prior_base["da"] > base["da"] + 0.02
@@ -847,22 +928,33 @@ def fit_linear_hybrid_blend(
             )
             if (not found) or (reg_score < best_reg):
                 found = True
-                best_w = float(w_p)
+                best_w_prior = float(w_p)
+                best_w_tft = float(round(1.0 - best_w_prior, 4))
                 best_stats = stats
                 best_corr = float(blended_corr)
                 best_pos = float(blended_pos)
                 best_reg = reg_score
 
-    enabled = bool(best_w > 0.0)
-    selected_tft = float(round(1.0 - best_w, 4))
+    enabled = bool(best_w_prior > 0.0)
+    selected_tft = float(round(best_w_tft if enabled else 1.0, 4))
+    reason = (
+        "orthogonal_anchor_fallback"
+        if (enabled and anchor_used)
+        else (
+            "orthogonal_additive_enabled"
+            if (enabled and mode == "orthogonal_additive")
+            else ("causal_linear_stabilizer_enabled" if enabled else "prior_validation_gate_not_met")
+        )
+    )
     return {
         "enabled": enabled,
         "fit_split": "validation",
+        "combine_mode": mode,
         "prior_type": "causal_linear_ridge",
         "prior_feature": "causal_core6_structural_ridge_5d",
         "w_tft": selected_tft,
-        "w_theta": float(round(best_w, 4)),
-        "w_prior": float(round(best_w, 4)),
+        "w_theta": float(round(best_w_prior, 4)),
+        "w_prior": float(round(best_w_prior, 4)),
         "tft_train_mean": round(tft_tr_mu, 6) if enabled else 0.0,
         "tft_scale": round(tft_scale, 4) if enabled else 1.0,
         "linear_prior": dict(linear_prior_params) if enabled else None,
@@ -883,5 +975,5 @@ def fit_linear_hybrid_blend(
         "val_prior_mae_vs_naive": round(prior_base["mae_vs_naive"], 4),
         "val_prior_pos_rate": round(prior_pos_rate, 4),
         "val_hybrid_pos_rate": round(best_pos, 4),
-        "reason": "causal_linear_stabilizer_enabled" if enabled else "prior_validation_gate_not_met",
+        "reason": reason,
     }

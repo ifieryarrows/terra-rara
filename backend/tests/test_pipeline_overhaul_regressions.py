@@ -742,7 +742,8 @@ def test_split_cqr_uses_damped_v5_power_and_allows_legacy_linear_override():
     assert cqr["cqr_enabled"] is True
     assert cqr["method"] == "mult_cqr_vol_normalized"
     assert cqr["base_vol_power"] == pytest.approx(0.50)
-    assert cqr["prior_blend_lambda"] == pytest.approx(0.50)
+    assert cqr["prior_vol_power"] == pytest.approx(1.0)
+    assert cqr["prior_blend_lambda"] == pytest.approx(0.35)
     assert float(cqr["k_80"]) > 0.0
     assert float(cqr["k_96"]) > 0.0
 

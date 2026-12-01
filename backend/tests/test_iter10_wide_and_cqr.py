@@ -23,6 +23,7 @@ from app.features import generate_symbol_features
 from deep_learning.calibration.conformal import apply_weekly_cqr, fit_weekly_cqr
 from deep_learning.calibration.hybrid import (
     CORE_LINEAR_PRIOR_FEATURES,
+    apply_theta_hybrid_shift_to_path,
     fit_causal_linear_prior,
     fit_linear_hybrid_blend,
     predict_causal_linear_prior,
@@ -221,7 +222,7 @@ def test_structural_6f_sign_guarded_wide_prior_and_blend_bounds():
     prior = fit_causal_linear_prior(df, train_end_pos=200)
     assert prior["enabled"] is True
     assert prior["model_family"] == "causal_sign_guarded_ridge_v3"
-    assert prior["alpha"] == pytest.approx(180.0)
+    assert prior["alpha"] == pytest.approx(45.0)
     assert tuple(prior["features"]) == CORE_LINEAR_PRIOR_FEATURES
     # Verify convex sign constraints: positive factors >= 0, clv_1d <= 0, wrong-sign f4 clamped to 0.0
     coefs = dict(zip(prior["features"], prior["coef"]))
@@ -244,9 +245,43 @@ def test_structural_6f_sign_guarded_wide_prior_and_blend_bounds():
         tft_train_mean=0.004,
     )
     assert blend["enabled"] is True
+    assert blend["combine_mode"] == "orthogonal_additive"
     assert blend["prior_feature"] == "causal_core6_structural_ridge_5d"
-    assert 0.50 <= float(blend["w_prior"]) <= 0.85
+    assert 0.85 <= float(blend["w_prior"]) <= 1.05
     assert 0.25 <= float(blend["tft_scale"]) <= 1.0
+
+    # Verify apply_theta_hybrid_shift_to_path in both orthogonal_additive and legacy convex modes
+    base_path = np.tile(np.array([[-0.006, -0.004, -0.002, 0.002, 0.004, 0.006, 0.008]]), (3, 5, 1))
+    prior_vec = np.array([0.010, -0.015, 0.005])
+    orth_blend = {
+        "enabled": True,
+        "combine_mode": "orthogonal_additive",
+        "w_tft": 0.50,
+        "w_theta": 0.95,
+        "w_prior": 0.95,
+        "tft_train_mean": 0.002,
+        "tft_scale": 1.0,
+    }
+    shifted_orth = apply_theta_hybrid_shift_to_path(
+        base_path, prior_vec, hybrid_blend=orth_blend, already_ordered=True
+    )
+    expected_orth = 0.50 * (0.010 - 0.002) + 0.95 * prior_vec
+    np.testing.assert_allclose(shifted_orth[:, :, 3].sum(axis=1), expected_orth, atol=1e-10)
+    assert np.all(np.diff(shifted_orth, axis=-1) > 0.0)
+
+    legacy_conv_blend = {
+        "enabled": True,
+        "w_tft": 0.20,
+        "w_theta": 0.80,
+        "tft_train_mean": 0.002,
+        "tft_scale": 1.0,
+    }
+    shifted_conv = apply_theta_hybrid_shift_to_path(
+        base_path, prior_vec, hybrid_blend=legacy_conv_blend, already_ordered=True
+    )
+    expected_conv = 0.20 * (0.010 - 0.002) + 0.80 * prior_vec
+    np.testing.assert_allclose(shifted_conv[:, :, 3].sum(axis=1), expected_conv, atol=1e-10)
+    assert np.all(np.diff(shifted_conv, axis=-1) > 0.0)
 
     # Minimal legacy DataFrame automatically falls back to legacy core features
     df_legacy = pd.DataFrame(
@@ -276,6 +311,7 @@ def test_mult_cqr_invariance_monotonicity_stress_tightening_and_legacy_compat():
     pred_wide = q50[:, None] + offsets_wide[None, :]
     cqr_wide = fit_weekly_cqr(y, pred_wide, realized_vol=vols)
     assert cqr_wide["method"] == "mult_cqr_vol_normalized"
+    assert float(cqr_wide["prior_vol_power"]) == pytest.approx(1.0)
     assert float(cqr_wide["k_80"]) < 1.0
     cal_wide = apply_weekly_cqr(pred_wide, cqr_params=cqr_wide, realized_vol=vols)
     np.testing.assert_allclose(cal_wide[:, 3], q50, atol=1e-12)

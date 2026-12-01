@@ -514,16 +514,36 @@ def test_fit_linear_hybrid_blend_activates_when_skillful_and_rejects_weak_prior(
         "n_train": 500,
     }
 
-    blend = fit_linear_hybrid_blend(y, p_tft, p_lin_good, linear_prior_params=lin_params)
+    # Default orthogonal_additive mode preserves centered TFT alongside Ridge prior
+    orth = fit_linear_hybrid_blend(y, p_tft, p_lin_good, linear_prior_params=lin_params)
+    assert orth["enabled"] is True
+    assert orth["combine_mode"] == "orthogonal_additive"
+    assert orth["prior_type"] == "causal_linear_ridge"
+    assert 0.40 <= orth["w_tft"] <= 0.65
+    assert 0.85 <= orth["w_prior"] <= 1.05
+    assert 0.25 <= orth["tft_scale"] <= 1.0
+
+    # Catastrophically anti-directional / failing prior is rejected in orthogonal mode
+    p_lin_anti = -0.60 * (y - np.mean(y))
+    anti = fit_linear_hybrid_blend(y, p_tft, p_lin_anti, linear_prior_params=lin_params)
+    assert anti["enabled"] is False
+    assert anti["w_prior"] == 0.0
+
+    # Legacy convex mode preserves simplex bounds and strict weak-prior gate
+    blend = fit_linear_hybrid_blend(
+        y, p_tft, p_lin_good, linear_prior_params=lin_params, combine_mode="convex"
+    )
     assert blend["enabled"] is True
+    assert blend["combine_mode"] == "convex"
     assert blend["prior_type"] == "causal_linear_ridge"
     assert 0.10 <= blend["w_tft"] <= 0.25
     assert 0.75 <= blend["w_theta"] <= 0.90
     assert 0.10 <= blend["tft_scale"] <= 1.0
 
-    # Weak / uncorrelated prior must be rejected
     p_lin_weak = rng.normal(0.0, 0.005, n)
-    weak = fit_linear_hybrid_blend(y, p_tft, p_lin_weak, linear_prior_params=lin_params)
+    weak = fit_linear_hybrid_blend(
+        y, p_tft, p_lin_weak, linear_prior_params=lin_params, combine_mode="convex"
+    )
     assert weak["enabled"] is False
     assert weak["w_tft"] == 1.0
     assert weak["w_theta"] == 0.0

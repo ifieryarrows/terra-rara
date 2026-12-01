@@ -898,6 +898,7 @@ def run_rt_indices(
                 "chronos2": round(float(c2_med[0]), 5) if np.isfinite(c2_med[0]) else None,
                 "hybrid_type": str(bundle["hybrid_blend"].get("prior_type", "none")),
                 "hybrid_reason": str(bundle["hybrid_blend"].get("reason", "")),
+                "w_tft": float(bundle["hybrid_blend"].get("w_tft", 1.0) or 1.0),
                 "hybrid_w_prior": float(bundle["hybrid_blend"].get("w_prior", 0.0) or 0.0),
                 "fnd_reason": str(bundle["foundation_prior"].get("reason", "")),
                 "fnd_w": float(bundle["foundation_prior"].get("weight", 0.0) or 0.0),
@@ -1090,6 +1091,7 @@ def run_fold_indices(
                 "qcross": round(float(tm.get("weekly_quantile_crossing_rate", 0.0) or 0.0), 4),
                 "hybrid_type": str(bundle["hybrid_blend"].get("prior_type", "none")),
                 "hybrid_reason": str(bundle["hybrid_blend"].get("reason", "")),
+                "w_tft": float(bundle["hybrid_blend"].get("w_tft", 1.0) or 1.0),
                 "w_prior": float(bundle["hybrid_blend"].get("w_prior", 0.0) or 0.0),
                 "fnd_reason": str(bundle["foundation_prior"].get("reason", "")),
                 "w_fnd": float(bundle["foundation_prior"].get("weight", 0.0) or 0.0),
@@ -1397,6 +1399,8 @@ def aggregate_shards(shard_payloads: list[dict], output_path: Path) -> dict:
     rb_noov = rb_all[::5]
     med_vol5 = float(np.median(hat_vol5_noov))
     vol_w = sign_noov * np.clip(med_vol5 / np.maximum(hat_vol5_noov, 1e-4), 0.35, 1.8) * rb_noov
+    med_abs_noov = max(float(np.median(np.abs(q50_noov))), 1e-4) if len(q50_noov) else 1e-4
+    conv_w = np.tanh(q50_noov / med_abs_noov) * np.clip(med_vol5 / np.maximum(hat_vol5_noov, 1e-4), 0.35, 1.8) * rb_noov
 
     s1_summary = {
         "pillar1_directional_and_gates": {
@@ -1465,6 +1469,8 @@ def aggregate_shards(shard_payloads: list[dict], output_path: Path) -> dict:
             "unscaled_sign_4bp": _portfolio_stats(y_noov, sign_noov, 4.0),
             "vol_budget_4bp": _portfolio_stats(y_noov, vol_w, 4.0),
             "vol_budget_8bp": _portfolio_stats(y_noov, vol_w, 8.0),
+            "conviction_vol_budget_4bp": _portfolio_stats(y_noov, conv_w, 4.0),
+            "conviction_vol_budget_8bp": _portfolio_stats(y_noov, conv_w, 8.0),
         },
     }
 

@@ -242,24 +242,27 @@ def evaluate_foundation_prior_on_validation(
     val_tft_weekly_q: np.ndarray,
     val_foundation_weekly_q: Optional[np.ndarray],
     *,
-    weight: float = 0.65,
+    weight: float = 0.35,
     model_id: str = CHRONOS2_MODEL_ID,
     context_len: int = 252,
     max_val_mae_vs_naive: float = 1.25,
-    max_blend_mae_degradation: float = 0.015,
-    max_da_degradation: float = 0.03,
+    max_blend_mae_degradation: float = 0.025,
+    max_da_degradation: float = 0.04,
     max_pos_rate_gap_increase: float = 0.12,
+    combine_mode: str = "orthogonal_additive",
     quantiles: Sequence[float] = (0.02, 0.10, 0.25, 0.50, 0.75, 0.90, 0.98),
 ) -> dict[str, Any]:
     """Run zero-DoF validation sanity check with conservative step-down ladder."""
     from deep_learning.training.metrics import directional_accuracy
 
+    mode = "convex" if combine_mode == "convex" else "orthogonal_additive"
     base_meta: dict[str, Any] = {
         "enabled": False,
         "provider": "chronos2",
         "model_id": str(model_id),
         "weight": 0.0,
         "configured_weight": float(weight),
+        "combine_mode": mode,
         "context_len": int(context_len),
         "fit_split": "validation",
         "sample_count": 0,
@@ -303,7 +306,11 @@ def evaluate_foundation_prior_on_validation(
     balanced_actual = bool(0.30 <= actual_pos <= 0.70)
 
     def _check_candidate(cand_w: float) -> tuple[bool, str, float, float, float]:
-        p_cand = (1.0 - cand_w) * p_tft + cand_w * p_fnd
+        p_cand = (
+            p_tft + cand_w * p_fnd
+            if mode == "orthogonal_additive"
+            else (1.0 - cand_w) * p_tft + cand_w * p_fnd
+        )
         cand_mae_ratio = float(np.mean(np.abs(y - p_cand)) / naive_mae)
         cand_da = float(directional_accuracy(y, p_cand))
         cand_pos = float((p_cand > 0.0).mean())
@@ -322,25 +329,46 @@ def evaluate_foundation_prior_on_validation(
                 cand_da,
                 cand_pos,
             )
-        if cand_w > 0.0 and cand_mae_ratio > tft_mae_ratio + 1e-4 and cand_da < tft_da - 1e-4:
-            return (
-                False,
-                (
-                    f"blend_pareto_degraded:mae={cand_mae_ratio:.4f}>{tft_mae_ratio:.4f},"
-                    f"da={cand_da:.4f}<{tft_da:.4f}"
-                ),
-                cand_mae_ratio,
-                cand_da,
-                cand_pos,
-            )
-        if tft_mae_ratio <= 1.0 and cand_mae_ratio > 1.0:
-            return (
-                False,
-                f"blend_mae_worse_than_zero:{cand_mae_ratio:.4f}>1.0000",
-                cand_mae_ratio,
-                cand_da,
-                cand_pos,
-            )
+        if mode == "orthogonal_additive":
+            if cand_w > 0.0 and cand_mae_ratio > tft_mae_ratio + 0.008 and cand_da < tft_da - 0.015:
+                return (
+                    False,
+                    (
+                        f"blend_pareto_degraded:mae={cand_mae_ratio:.4f}>{tft_mae_ratio:.4f},"
+                        f"da={cand_da:.4f}<{tft_da:.4f}"
+                    ),
+                    cand_mae_ratio,
+                    cand_da,
+                    cand_pos,
+                )
+            if tft_mae_ratio <= 1.0 and cand_mae_ratio > 1.025:
+                return (
+                    False,
+                    f"blend_mae_worse_than_zero:{cand_mae_ratio:.4f}>1.0250",
+                    cand_mae_ratio,
+                    cand_da,
+                    cand_pos,
+                )
+        else:
+            if cand_w > 0.0 and cand_mae_ratio > tft_mae_ratio + 1e-4 and cand_da < tft_da - 1e-4:
+                return (
+                    False,
+                    (
+                        f"blend_pareto_degraded:mae={cand_mae_ratio:.4f}>{tft_mae_ratio:.4f},"
+                        f"da={cand_da:.4f}<{tft_da:.4f}"
+                    ),
+                    cand_mae_ratio,
+                    cand_da,
+                    cand_pos,
+                )
+            if tft_mae_ratio <= 1.0 and cand_mae_ratio > 1.0:
+                return (
+                    False,
+                    f"blend_mae_worse_than_zero:{cand_mae_ratio:.4f}>1.0000",
+                    cand_mae_ratio,
+                    cand_da,
+                    cand_pos,
+                )
         if cand_da < tft_da - float(max_da_degradation):
             return (
                 False,
@@ -370,13 +398,19 @@ def evaluate_foundation_prior_on_validation(
     w = float(np.clip(weight, 0.0, 0.85))
     enabled = False
     chosen_w = 0.0
+    no_skill = (
+        ((fnd_mae_ratio > 1.12 and fnd_da < 0.45) or fnd_da < 0.35)
+        if mode == "orthogonal_additive"
+        else (fnd_mae_ratio > 1.0 and fnd_da < 0.50)
+    )
+    ladder = (0.35, 0.25, 0.20, 0.15) if mode == "orthogonal_additive" else (0.35, 0.20, 0.10)
     if w <= 0.0:
         reason = "zero_configured_weight"
         _, _, blend_mae_ratio, blend_da, blend_pos = _check_candidate(0.0)
     elif not np.isfinite(fnd_mae_ratio) or fnd_mae_ratio > float(max_val_mae_vs_naive):
         reason = f"foundation_mae_exceeded:{fnd_mae_ratio:.4f}>{max_val_mae_vs_naive:.2f}"
         _, _, blend_mae_ratio, blend_da, blend_pos = _check_candidate(w)
-    elif fnd_mae_ratio > 1.0 and fnd_da < 0.50:
+    elif no_skill:
         reason = f"foundation_no_skill:mae={fnd_mae_ratio:.4f},da={fnd_da:.4f}"
         _, _, blend_mae_ratio, blend_da, blend_pos = _check_candidate(w)
     else:
@@ -389,7 +423,7 @@ def evaluate_foundation_prior_on_validation(
         else:
             reason = cfg_reason
             blend_mae_ratio, blend_da, blend_pos = cfg_mae_ratio, cfg_da, cfg_pos
-            for cw in (0.35, 0.20, 0.10):
+            for cw in ladder:
                 if cw >= w - 1e-9:
                     continue
                 ok_step, _, step_mae_ratio, step_da, step_pos = _check_candidate(cw)
@@ -406,6 +440,7 @@ def evaluate_foundation_prior_on_validation(
         "model_id": str(model_id),
         "weight": chosen_w if enabled else 0.0,
         "configured_weight": w,
+        "combine_mode": mode,
         "context_len": int(context_len),
         "fit_split": "validation",
         "sample_count": int(len(y)),
@@ -471,7 +506,16 @@ def apply_foundation_prior_to_ordered_path(
 
     ordered_slice = np.maximum.accumulate(out[:, :h, :], axis=-1)
     w_tft = aggregate_weekly_quantiles_np(ordered_slice, median_idx=median_idx)
-    w_target = (1.0 - w) * w_tft + w * np.maximum.accumulate(f_arr, axis=-1)
+    f_ordered = np.maximum.accumulate(f_arr, axis=-1)
+    combine_mode = str(foundation_prior.get("combine_mode", "convex") or "convex")
+    if combine_mode == "orthogonal_additive":
+        base_med = w_tft[:, median_idx : median_idx + 1]
+        fnd_med = f_ordered[:, median_idx : median_idx + 1]
+        target_med = base_med + w * fnd_med
+        target_offsets = (1.0 - w) * (w_tft - base_med) + w * (f_ordered - fnd_med)
+        w_target = np.maximum.accumulate(target_med + target_offsets, axis=-1)
+    else:
+        w_target = (1.0 - w) * w_tft + w * f_ordered
 
     idx_arr = np.where(valid_rows)[0]
     med_tft = ordered_slice[idx_arr, :, median_idx]

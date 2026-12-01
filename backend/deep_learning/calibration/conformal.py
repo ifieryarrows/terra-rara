@@ -254,6 +254,7 @@ def _build_mult_cqr_base_cone(
     lam: float,
     student_t_df: float,
     base_vol_power: float,
+    prior_vol_power: float | None = None,
     horizon: int = 5,
 ) -> np.ndarray:
     """Build the single-scaled base cone blending TFT quantiles with a Student-t HAR-GJR cone."""
@@ -261,12 +262,12 @@ def _build_mult_cqr_base_cone(
     med_idx = len(q_list) // 2
     med = out[:, med_idx].copy()
 
-    vf = (
+    vf_tft = (
         np.power(np.maximum(vol_factors, 1e-4), float(base_vol_power))
         if float(base_vol_power) > 0.0
         else np.ones_like(vol_factors)
     )
-    q_tft_scaled = med[:, None] + (out - med[:, None]) * vf[:, None]
+    q_tft_scaled = med[:, None] + (out - med[:, None]) * vf_tft[:, None]
 
     lam_f = min(max(float(lam), 0.0), 1.0)
     if (
@@ -275,7 +276,13 @@ def _build_mult_cqr_base_cone(
         and np.isfinite(float(median_val_vol))
         and float(median_val_vol) > 1e-12
     ):
-        vol5 = max(float(median_val_vol), 1e-4) * math.sqrt(float(max(horizon, 1))) * vf
+        p_pow = float(base_vol_power if prior_vol_power is None else prior_vol_power)
+        vf_prior = (
+            np.power(np.maximum(vol_factors, 1e-4), p_pow)
+            if p_pow > 0.0
+            else np.ones_like(vol_factors)
+        )
+        vol5 = max(float(median_val_vol), 1e-4) * math.sqrt(float(max(horizon, 1))) * vf_prior
         df = max(float(student_t_df), 3.2)
         t_scale = math.sqrt((df - 2.0) / df)
         q_probs = np.clip(np.asarray(q_list, dtype=np.float64), 1e-4, 1.0 - 1e-4)
@@ -305,22 +312,23 @@ def fit_weekly_cqr(
     alpha_96: float = 0.04,
     min_samples: int = 20,
     overlap_horizon: int = 5,
-    prior_blend_lambda: float = 0.50,
+    prior_blend_lambda: float = 0.35,
     prior_student_t_df: float = 5.5,
     base_vol_power: float = 0.50,
-    vol_clip_low: float = 0.50,
-    vol_clip_high: float = 2.20,
+    prior_vol_power: float = 1.0,
+    vol_clip_low: float = 0.45,
+    vol_clip_high: float = 2.60,
     nexcp_gamma: float = 1.0,
     left_tail_extra: float = 0.0,
-    shrink_k: float = 0.75,
+    shrink_k: float = 0.40,
     method: str = "mult_cqr_vol_normalized",
 ) -> dict[str, float | int | bool | str | None]:
     """Fit single-scaled Multiplicative CQR (V6) or legacy FF-NexCP Split-CQR calibration.
 
     Default V6 (``method="mult_cqr_vol_normalized"``):
     - Applies volatility scaling ``vf = clip(vol / med_vol, lo, hi) ** base_vol_power``
-      once to both raw TFT half-widths and a Student-t(df=5.5) HAR-GJR volatility cone
-      (``prior_blend_lambda=0.50``), avoiding triple volatility compounding;
+      to raw TFT half-widths and ``prior_vol_power`` (default 1.0) to the Student-t(df=5.5)
+      HAR-GJR volatility cone (``prior_blend_lambda=0.35``), giving crisp crisis-regime adaptation;
     - Fits regularized multiplicative nonconformity scales ``k_80`` and ``k_96`` on
       the validation split with finite-sample safeguards against 98th-percentile blowups.
 
@@ -351,6 +359,7 @@ def fit_weekly_cqr(
             "median_val_vol": None,
             "vol_normalized": False,
             "base_vol_power": float(base_vol_power),
+            "prior_vol_power": float(prior_vol_power),
             "prior_blend_lambda": float(prior_blend_lambda),
             "prior_student_t_df": float(prior_student_t_df),
             "vol_clip_low": float(vol_clip_low),
@@ -398,6 +407,7 @@ def fit_weekly_cqr(
             lam=prior_blend_lambda,
             student_t_df=prior_student_t_df,
             base_vol_power=base_vol_power,
+            prior_vol_power=prior_vol_power,
             horizon=overlap_horizon,
         )
         v_med = q_base[:, med_idx]
@@ -410,7 +420,7 @@ def fit_weekly_cqr(
         level80 = min(1.0 - 0.5 * float(alpha_80), (1.0 - float(alpha_80)) + 0.01)
         k80_raw = float(np.quantile(clean80, level80)) if clean80.size else 1.0
         shrink_f = min(max(float(shrink_k), 0.0), 1.0)
-        k_80 = float(np.clip(1.0 + shrink_f * (k80_raw - 1.0), 0.65, 1.50))
+        k_80 = float(np.clip(1.0 + shrink_f * (k80_raw - 1.0), 0.82, 1.20))
 
         v_lo96 = np.maximum(v_med - q_base[:, q02_idx], min_step)
         v_hi96 = np.maximum(q_base[:, q98_idx] - v_med, min_step)
@@ -419,7 +429,7 @@ def fit_weekly_cqr(
         level96 = min(0.975, (1.0 - float(alpha_96)) + 0.005)
         k96_raw = float(np.quantile(clean96, level96)) if clean96.size else 1.0
         k96_shrunk = 0.50 * k_80 + 0.50 * (1.0 + shrink_f * (k96_raw - 1.0))
-        k_96 = float(np.clip(k96_shrunk, max(0.75, k_80 * 1.05), min(1.65, k_80 * 1.22)))
+        k_96 = float(np.clip(k96_shrunk, max(0.85, k_80 * 1.02), min(1.38, k_80 * 1.20)))
 
         params: dict[str, float | int | bool | str | None] = {
             "cqr_enabled": True,
@@ -435,6 +445,7 @@ def fit_weekly_cqr(
             "median_val_vol": float(median_val_vol) if median_val_vol is not None else None,
             "vol_normalized": median_val_vol is not None,
             "base_vol_power": float(base_vol_power),
+            "prior_vol_power": float(prior_vol_power),
             "prior_blend_lambda": float(prior_blend_lambda),
             "prior_student_t_df": float(prior_student_t_df),
             "vol_clip_low": float(vol_clip_low),
@@ -587,6 +598,7 @@ def apply_weekly_cqr(
     if cqr_params.get("method") == "mult_cqr_vol_normalized" and cqr_params.get("k_80") is not None:
         k_80 = float(cqr_params.get("k_80", 1.0) or 1.0)
         k_96 = float(cqr_params.get("k_96", k_80) or k_80)
+        raw_prior_vp = cqr_params.get("prior_vol_power")
         base_cone = _build_mult_cqr_base_cone(
             arr,
             q_list,
@@ -595,6 +607,7 @@ def apply_weekly_cqr(
             lam=prior_blend_lambda,
             student_t_df=prior_student_t_df,
             base_vol_power=base_vol_power,
+            prior_vol_power=(float(raw_prior_vp) if raw_prior_vp is not None else None),
             horizon=overlap_horizon,
         )
         med = base_cone[:, med_idx]

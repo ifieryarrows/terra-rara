@@ -35,17 +35,17 @@ def test_modern_tft_defaults_and_hyperopt_search_space_guardrails():
     cfg = get_tft_config()
     assert cfg.model.output_head_lr_mult == pytest.approx(0.35)
     assert cfg.model.weight_decay == pytest.approx(1.5e-2)
-    assert cfg.weekly_loss.lambda_drift_prior == pytest.approx(1.25)
+    assert cfg.weekly_loss.lambda_drift_prior == pytest.approx(0.35)
     assert cfg.weekly_loss.lambda_directional == pytest.approx(0.12)
     assert cfg.feature_store.mrmr_top_k == 5
     assert cfg.foundation_prior.enabled is True
     assert cfg.foundation_prior.model_id == CHRONOS2_MODEL_ID
-    assert cfg.foundation_prior.weight == pytest.approx(0.65)
-    assert cfg.foundation_prior.max_blend_mae_degradation == pytest.approx(0.015)
-    assert cfg.foundation_prior.max_da_degradation == pytest.approx(0.03)
+    assert cfg.foundation_prior.weight == pytest.approx(0.35)
+    assert cfg.foundation_prior.max_blend_mae_degradation == pytest.approx(0.025)
+    assert cfg.foundation_prior.max_da_degradation == pytest.approx(0.04)
     assert cfg.foundation_prior.max_pos_rate_gap_increase == pytest.approx(0.12)
 
-    assert KNOWN_GOOD_TRIAL_PARAMS["lambda_drift_prior"] == pytest.approx(0.75)
+    assert KNOWN_GOOD_TRIAL_PARAMS["lambda_drift_prior"] == pytest.approx(0.35)
     assert KNOWN_GOOD_TRIAL_PARAMS["output_head_lr_mult"] == pytest.approx(0.35)
     assert KNOWN_GOOD_TRIAL_PARAMS["mrmr_top_k"] == 5
 
@@ -64,7 +64,7 @@ def test_modern_tft_defaults_and_hyperopt_search_space_guardrails():
 
     trial_cfg = create_trial_config(_FakeTrial(), cfg)
     assert recorded["mrmr_top_k"] == [5]
-    assert recorded["lambda_drift_prior"] == [0.75, 1.0, 1.25]
+    assert recorded["lambda_drift_prior"] == [0.25, 0.35, 0.55]
     assert 0.35 in recorded["output_head_lr_mult"]
     assert trial_cfg.feature_store.mrmr_top_k == 5
     assert trial_cfg.foundation_prior.enabled is True
@@ -204,13 +204,14 @@ def test_evaluate_foundation_prior_sanity_guards():
         [y * 0.5 - 0.04, y * 0.5 - 0.025, y * 0.5 - 0.01, y * 0.5, y * 0.5 + 0.01, y * 0.5 + 0.025, y * 0.5 + 0.04],
         axis=-1,
     )
-    ok_res = evaluate_foundation_prior_on_validation(y, q_tft, q_good_fnd, weight=0.65)
+    ok_res = evaluate_foundation_prior_on_validation(y, q_tft, q_good_fnd, weight=0.65, combine_mode="convex")
     assert ok_res["enabled"] is True
     assert ok_res["weight"] == pytest.approx(0.65)
+    assert ok_res["combine_mode"] == "convex"
 
     # Exploding foundation error must trip guard
     q_bad_fnd = q_good_fnd + 0.20
-    bad_res = evaluate_foundation_prior_on_validation(y, q_tft, q_bad_fnd, weight=0.65)
+    bad_res = evaluate_foundation_prior_on_validation(y, q_tft, q_bad_fnd, weight=0.65, combine_mode="convex")
     assert bad_res["enabled"] is False
     assert bad_res["weight"] == 0.0
 
@@ -228,7 +229,7 @@ def test_evaluate_foundation_prior_sanity_guards():
         [fnd_med - 0.04, fnd_med - 0.025, fnd_med - 0.01, fnd_med, fnd_med + 0.01, fnd_med + 0.025, fnd_med + 0.04],
         axis=-1,
     )
-    drift_res = evaluate_foundation_prior_on_validation(y_bal, q_strong_tft, q_drift_fnd, weight=0.65)
+    drift_res = evaluate_foundation_prior_on_validation(y_bal, q_strong_tft, q_drift_fnd, weight=0.65, combine_mode="convex")
     assert drift_res["enabled"] is False
     assert drift_res["weight"] == 0.0
 
@@ -246,7 +247,7 @@ def test_evaluate_foundation_prior_sanity_guards():
         [fnd_step_med - 0.03, fnd_step_med - 0.02, fnd_step_med - 0.01, fnd_step_med, fnd_step_med + 0.01, fnd_step_med + 0.02, fnd_step_med + 0.03],
         axis=-1,
     )
-    step_res = evaluate_foundation_prior_on_validation(y_step, q_step_tft, q_step_fnd, weight=0.65)
+    step_res = evaluate_foundation_prior_on_validation(y_step, q_step_tft, q_step_fnd, weight=0.65, combine_mode="convex")
     assert step_res["enabled"] is True
     assert 0.0 < step_res["weight"] <= 0.35
     assert step_res["reason"].startswith("weight_stepped_down:")
@@ -264,7 +265,7 @@ def test_evaluate_foundation_prior_sanity_guards():
         [fnd_ns_med - 0.02, fnd_ns_med - 0.01, fnd_ns_med - 0.005, fnd_ns_med, fnd_ns_med + 0.005, fnd_ns_med + 0.01, fnd_ns_med + 0.02],
         axis=-1,
     )
-    ns_res = evaluate_foundation_prior_on_validation(y_ns, q_ns_tft, q_ns_fnd, weight=0.65)
+    ns_res = evaluate_foundation_prior_on_validation(y_ns, q_ns_tft, q_ns_fnd, weight=0.65, combine_mode="convex")
     assert ns_res["enabled"] is False
     assert ns_res["weight"] == 0.0
     assert ns_res["reason"].startswith("foundation_no_skill:")
@@ -276,9 +277,39 @@ def test_evaluate_foundation_prior_sanity_guards():
     fnd_par = np.where(np.arange(80) < 2, -0.012 * np.sign(y_par), 0.004 * np.sign(y_par))
     q_par_tft = np.stack([tft_par - 0.02] * 3 + [tft_par] + [tft_par + 0.02] * 3, axis=-1)
     q_par_fnd = np.stack([fnd_par - 0.02] * 3 + [fnd_par] + [fnd_par + 0.02] * 3, axis=-1)
-    par_res = evaluate_foundation_prior_on_validation(y_par, q_par_tft, q_par_fnd, weight=0.65)
+    par_res = evaluate_foundation_prior_on_validation(y_par, q_par_tft, q_par_fnd, weight=0.65, combine_mode="convex")
     assert par_res["enabled"] is False
     assert par_res["weight"] == 0.0
+
+    # Iteration 12 default orthogonal_additive mode: additive median + convex spreads + monotonic RSS
+    orth_ok = evaluate_foundation_prior_on_validation(y, q_tft, q_good_fnd)
+    assert orth_ok["combine_mode"] == "orthogonal_additive"
+    assert orth_ok["enabled"] is True
+    assert orth_ok["weight"] == pytest.approx(0.35)
+
+    # Catastrophic anti-directional prior (da < 0.35) must still be rejected under orthogonal_additive
+    orth_bad = evaluate_foundation_prior_on_validation(y_bal, q_strong_tft, q_drift_fnd)
+    assert orth_bad["combine_mode"] == "orthogonal_additive"
+    assert orth_bad["enabled"] is False
+    assert orth_bad["weight"] == 0.0
+
+    # Verify apply_foundation_prior_to_ordered_path orthogonal_additive adds w * fnd_med and convex-blends spreads
+    pred_path = np.tile(np.array([[-0.015, -0.01, -0.005, 0.001, 0.005, 0.01, 0.015]]), (2, 5, 1))
+    fnd_w = np.tile(np.array([[-0.06, -0.04, -0.02, 0.010, 0.02, 0.04, 0.06]]), (2, 1))
+    w_before = aggregate_weekly_quantiles_np(pred_path, median_idx=3)
+    blended_orth = apply_foundation_prior_to_ordered_path(
+        pred_path,
+        fnd_w,
+        foundation_prior={"enabled": True, "weight": 0.35, "combine_mode": "orthogonal_additive"},
+        quantiles=QUANTILES,
+        horizon=5,
+    )
+    w_orth = aggregate_weekly_quantiles_np(blended_orth, median_idx=3)
+    assert np.all(np.diff(blended_orth, axis=-1) >= -1e-12)
+    assert np.all(np.diff(w_orth, axis=-1) >= -1e-12)
+    np.testing.assert_allclose(w_orth[:, 3], w_before[:, 3] + 0.35 * fnd_w[:, 3], atol=1e-6)
+    expected_spread_10 = 0.65 * (w_before[:, 3] - w_before[:, 1]) + 0.35 * (fnd_w[:, 3] - fnd_w[:, 1])
+    np.testing.assert_allclose(w_orth[:, 3] - w_orth[:, 1], expected_spread_10, atol=1e-6)
 
 
 def test_predictor_and_backtest_apply_foundation_prior_identically(tmp_path, monkeypatch):
