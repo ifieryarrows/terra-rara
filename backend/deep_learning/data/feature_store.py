@@ -603,6 +603,7 @@ def build_tft_dataframe(
     ).diff()
 
     from deep_learning.calibration.hybrid import (
+        _find_feature_column,
         compute_causal_macro_fair_value_zscore,
         compute_causal_theta_5d_series,
     )
@@ -610,6 +611,32 @@ def build_tft_dataframe(
     price_features["macro_fair_value_zscore"] = compute_causal_macro_fair_value_zscore(
         price_features,
         target_prefix=target_symbol,
+    )
+
+    # Strictly causal bounded EMFX/copper 10-day relative stretch (zero future rows)
+    target_ret1_s = pd.to_numeric(
+        price_features[f"{target_symbol}_ret1"], errors="coerce"
+    ).fillna(0.0)
+    rv20_s = (
+        target_ret1_s.rolling(20, min_periods=5)
+        .std()
+        .ffill()
+        .fillna(0.012)
+        .clip(lower=1e-4)
+    )
+    hg_ret10_col = _find_feature_column(price_features.columns, target_symbol, "ret10")
+    cew_ret10_col = _find_feature_column(price_features.columns, "CEW", "ret10")
+    if cew_ret10_col is not None and hg_ret10_col is not None:
+        raw_spread = pd.to_numeric(
+            price_features[cew_ret10_col], errors="coerce"
+        ) - pd.to_numeric(price_features[hg_ret10_col], errors="coerce")
+    elif hg_ret10_col is not None:
+        raw_spread = -pd.to_numeric(price_features[hg_ret10_col], errors="coerce")
+    else:
+        raw_spread = -target_ret1_s.rolling(10, min_periods=3).sum()
+    stretch_z = (raw_spread / (rv20_s * np.sqrt(10.0))).clip(-5.0, 5.0)
+    price_features[f"{target_symbol}_emfx_stretch_10d"] = (
+        np.tanh(stretch_z / 2.0).fillna(0.0).astype(float)
     )
 
     target_index = price_df.index
@@ -917,19 +944,24 @@ def build_tft_dataframe(
 
     target_prefix = target_symbol.replace(".", "_").replace("-", "_")
     theta_prior_col = f"{target_prefix}_theta_5d_prior"
-    core_target_candidates = [
-        *(
-            f"{target_prefix}_{suffix}"
-            for suffix in (
-                "ret1",
-                "ret5",
-                "close_sma_20_ratio",
-                "signed_vol_ratio",
-            )
-        ),
+    primary_core_candidates = [
+        f"{target_prefix}_ret1",
+        f"{target_prefix}_signed_vol_ratio",
+        f"{target_prefix}_emfx_stretch_10d",
+        "CL=F_risk_adj_ret10",
+        "GXC_ret20",
+    ]
+    fallback_core_candidates = [
+        f"{target_prefix}_close_sma_20_ratio",
+        f"{target_prefix}_ret5",
         "macro_fair_value_zscore",
     ]
-    forced_unknown = [c for c in core_target_candidates if c in master.columns]
+    forced_unknown = [c for c in primary_core_candidates if c in master.columns]
+    for fb_col in fallback_core_candidates:
+        if len(forced_unknown) >= 5:
+            break
+        if fb_col in master.columns and fb_col not in forced_unknown:
+            forced_unknown.append(fb_col)
     time_varying_unknown = sorted(set(time_varying_unknown) | set(forced_unknown))
 
     missing_regime = [c for c in REGIME_FEATURES if c not in master.columns]
@@ -971,6 +1003,13 @@ def build_tft_dataframe(
         f"{target_prefix}_RSI_14",
         f"{target_prefix}_rsi_14_c",
         f"{target_prefix}_dd_60",
+        f"{target_prefix}_signed_vol_ratio",
+        f"{target_prefix}_emfx_stretch_10d",
+        "CL=F_risk_adj_ret10",
+        "GXC_ret20",
+        f"{target_prefix}_ret5",
+        f"{target_prefix}_close_sma_20_ratio",
+        "macro_fair_value_zscore",
         "DX_Y_NYB_ret5",
         "CL=F_ret5",
     )

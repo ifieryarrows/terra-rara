@@ -476,6 +476,13 @@ def apply_theta_hybrid_shift_to_path(
 
 
 CORE_LINEAR_PRIOR_FEATURES: tuple[str, ...] = (
+    "HG=F_signed_vol_ratio",
+    "HG=F_emfx_stretch_10d",
+    "CL=F_risk_adj_ret10",
+    "GXC_ret20",
+)
+
+LEGACY_CORE_LINEAR_PRIOR_FEATURES: tuple[str, ...] = (
     "HG=F_ret5",
     "HG=F_close_sma_20_ratio",
     "HG=F_signed_vol_ratio",
@@ -502,7 +509,7 @@ def fit_causal_linear_prior(
     target_col: str = "target_5d_log_return",
     horizon: int = 5,
     feature_cols: Sequence[str] = CORE_LINEAR_PRIOR_FEATURES,
-    ridge_alpha: float = 500.0,
+    ridge_alpha: float = 100.0,
     min_samples: int = 120,
 ) -> dict:
     """Fit a pure-JSON zero-intercept causal Ridge prior strictly on training rows.
@@ -524,6 +531,15 @@ def fit_causal_linear_prior(
         if col is not None and col not in resolved_cols:
             resolved_names.append(str(feat))
             resolved_cols.append(col)
+
+    if tuple(feature_cols) == CORE_LINEAR_PRIOR_FEATURES and len(resolved_cols) < 3:
+        for legacy_feat in LEGACY_CORE_LINEAR_PRIOR_FEATURES:
+            if len(resolved_cols) >= 4:
+                break
+            col = _resolve_feature_column(master_df, str(legacy_feat))
+            if col is not None and col not in resolved_cols:
+                resolved_names.append(str(legacy_feat))
+                resolved_cols.append(col)
 
     if len(resolved_cols) < 2:
         return {
@@ -564,7 +580,7 @@ def fit_causal_linear_prior(
     return {
         "enabled": True,
         "version": 1,
-        "model_family": "causal_zero_intercept_ridge_v1",
+        "model_family": "causal_zero_intercept_ridge_v2",
         "features": resolved_names,
         "scaler_mean": [float(v) for v in mean],
         "scaler_scale": [float(v) for v in scale],
@@ -642,9 +658,9 @@ def fit_linear_hybrid_blend(
     linear_prior_params: dict,
     tft_train_mean: float = 0.0,
     horizon: int = 5,
-    min_tft_weight: float = 0.10,
-    max_prior_weight: float = 0.90,
-    min_prior_weight: float = 0.75,
+    min_tft_weight: float = 0.15,
+    max_prior_weight: float = 0.85,
+    min_prior_weight: float = 0.50,
     min_prior_corr: float = 0.05,
     max_prior_mae_vs_naive: float = 1.005,
     min_prior_da: float = 0.50,
@@ -665,7 +681,7 @@ def fit_linear_hybrid_blend(
             "enabled": False,
             "fit_split": "validation",
             "prior_type": "causal_linear_ridge",
-            "prior_feature": "causal_core4_ridge_5d",
+            "prior_feature": "causal_core4_macro_ridge_5d",
             "w_tft": 1.0,
             "w_theta": 0.0,
             "w_prior": 0.0,
@@ -679,7 +695,7 @@ def fit_linear_hybrid_blend(
     p_tft_centered = p_tft - tft_tr_mu
     tft_std = float(np.std(p_tft_centered))
     prior_std = float(np.std(p_lin))
-    tft_scale = float(np.clip(prior_std / max(tft_std, 1e-8), 0.10, 1.0)) if tft_std > 1e-8 else 1.0
+    tft_scale = float(np.clip(prior_std / max(tft_std, 1e-8), 0.25, 1.0)) if tft_std > 1e-8 else 1.0
     p_tft_adj = p_tft_centered * tft_scale
 
     base = _blend_validation_score(y, p_tft, horizon=horizon)
@@ -710,16 +726,16 @@ def fit_linear_hybrid_blend(
     if prior_gate_ok:
         upper_p = min(float(max_prior_weight), 1.0 - max(0.0, float(min_tft_weight)))
         lower_p = max(0.0, float(min_prior_weight))
-        # Bates-Granger dominance floor: if Core-4 Ridge beats Pure TFT on both MAE and DA,
-        # keep TFT bounded to a 10-15% median refinement rather than drowning the linear anchor.
+        # Bates-Granger dominance floor: if the 4-factor macro Ridge strongly beats Pure TFT
+        # on both MAE and DA, keep a >=75% anchor weight while leaving room for TFT synergy.
         if (
-            prior_base["mae_vs_naive"] < base["mae_vs_naive"] - 0.002
-            and prior_base["da"] > base["da"] + 0.01
+            prior_base["mae_vs_naive"] < base["mae_vs_naive"] - 0.003
+            and prior_base["da"] > base["da"] + 0.02
         ):
-            lower_p = max(lower_p, min(0.85, upper_p))
+            lower_p = max(lower_p, min(0.75, upper_p))
         grid = [
             round(float(w), 2)
-            for w in (0.75, 0.80, 0.85, 0.90)
+            for w in (0.50, 0.60, 0.70, 0.75, 0.80, 0.85)
             if lower_p - 1e-9 <= w <= upper_p + 1e-9
         ]
         found = False
@@ -740,8 +756,8 @@ def fit_linear_hybrid_blend(
                 0.55 * float(stats["mae_vs_naive"])
                 - 0.35 * (float(stats["da"]) - 0.50)
                 - 0.25 * float(np.clip(blended_corr, -0.5, 0.5))
-                + 0.40 * abs(blended_pos - 0.50)
-                - 0.04 * float(w_p)
+                + 0.35 * abs(blended_pos - 0.50)
+                - 0.03 * float(w_p)
             )
             if (not found) or (reg_score < best_reg):
                 found = True
@@ -757,7 +773,7 @@ def fit_linear_hybrid_blend(
         "enabled": enabled,
         "fit_split": "validation",
         "prior_type": "causal_linear_ridge",
-        "prior_feature": "causal_core4_ridge_5d",
+        "prior_feature": "causal_core4_macro_ridge_5d",
         "w_tft": selected_tft,
         "w_theta": float(round(best_w, 4)),
         "w_prior": float(round(best_w, 4)),
