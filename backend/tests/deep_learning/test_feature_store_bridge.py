@@ -199,11 +199,11 @@ def test_build_tft_dataframe_trims_warmup_excludes_proxies_and_includes_ret1(mon
     monkeypatch.delenv("TFT_FEATURE_SNAPSHOT_PATH", raising=False)
     master, tv_unknown, tv_known, _, _ = build_tft_dataframe(object(), cfg)
     assert tv_known == ["day_of_week"]
-    assert "HG=F_ret1" in tv_unknown
-    assert "HG=F_ret5" in tv_unknown
-    assert "HG=F_close_sma_20_ratio" in tv_unknown
+    assert "HG=F_macro_equity_lead_1d" in tv_unknown
+    assert "HG=F_miner_copper_lead_5d" in tv_unknown
+    assert "HG=F_fx_copper_val_20d" in tv_unknown
     assert "HG=F_signed_vol_ratio" in tv_unknown
-    assert "HG=F_emfx_stretch_10d" in tv_unknown
+    assert "HG=F_ret1" in tv_unknown
     assert "HG=F_theta_5d_prior" in master.columns
     assert "HG=F_theta_5d_prior" not in (
         raw_master.attrs.get("feature_selection_contract") or {}

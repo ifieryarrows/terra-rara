@@ -641,7 +641,7 @@ def test_tft_causal_target_eliminates_one_day_double_shift(monkeypatch):
     assert tv_known == ["day_of_week"]
     assert "cal_sin_day" not in tv_known
     assert "cal_sin_day" not in tv_unknown
-    assert "HG=F_ret5" in tv_unknown
+    assert "HG=F_macro_equity_lead_1d" in tv_unknown
     assert "HG=F_signed_vol_ratio" in tv_unknown
     assert "HG=F_theta_5d_prior" in tv_unknown
 
@@ -1887,23 +1887,41 @@ def test_feature_store_core_five_signals_and_news_decoupling_default(monkeypatch
 
     def _px_frame(base: float, scale: float) -> pd.DataFrame:
         close = pd.Series(base * np.exp(np.cumsum(rng.normal(0.0, scale, len(dates)))), index=dates)
+        open_ = close.shift(1).fillna(close * 0.998)
+        high = np.maximum(open_, close) * (1.0 + rng.uniform(0.002, 0.012, len(dates)))
+        low = np.minimum(open_, close) * (1.0 - rng.uniform(0.002, 0.012, len(dates)))
         return pd.DataFrame(
-            {"open": close, "high": close * 1.01, "low": close * 0.99, "close": close, "volume": np.full(len(dates), 10000.0)},
+            {"open": open_, "high": high, "low": low, "close": close, "volume": np.full(len(dates), 10000.0)},
             index=dates,
         )
 
     hg_px = _px_frame(4.5, 0.012)
     dxy_px = _px_frame(100.0, 0.007)
+    bhp_px = _px_frame(55.0, 0.015)
+    fxi_px = _px_frame(30.0, 0.014)
+    plf_px = _px_frame(950.0, 0.013)
+    spy_px = _px_frame(500.0, 0.010)
     clf_px = _px_frame(70.0, 0.015)
     cew_px = _px_frame(18.0, 0.006)
-    gxc_px = _px_frame(75.0, 0.014)
     hg_feats = generate_symbol_features(hg_px, "HG=F", include_raw_ma=False)
 
-    monkeypatch.setattr(feature_store, "load_training_symbols", lambda: ["HG=F", "DX-Y.NYB", "CL=F", "CEW", "GXC"])
+    monkeypatch.setattr(
+        feature_store,
+        "load_training_symbols",
+        lambda: ["HG=F", "DX-Y.NYB", "BHP", "FXI", "PL=F", "SPY", "CL=F", "CEW"],
+    )
     monkeypatch.setattr(feature_store, "_build_price_features", lambda *_a, **_kw: (hg_px, hg_feats))
     monkeypatch.setattr(
         "app.features.load_multi_price_data",
-        lambda *_a, **_kw: {"DX-Y.NYB": dxy_px, "CL=F": clf_px, "CEW": cew_px, "GXC": gxc_px},
+        lambda *_a, **_kw: {
+            "DX-Y.NYB": dxy_px,
+            "BHP": bhp_px,
+            "FXI": fxi_px,
+            "PL=F": plf_px,
+            "SPY": spy_px,
+            "CL=F": clf_px,
+            "CEW": cew_px,
+        },
     )
     monkeypatch.setattr(
         "deep_learning.data.sentiment_market_date.build_market_date_sentiment_frame",
@@ -1920,25 +1938,27 @@ def test_feature_store_core_five_signals_and_news_decoupling_default(monkeypatch
     master, tv_unknown, tv_known, _, _ = feature_store.build_tft_dataframe(object(), cfg)
     assert tv_known == ["day_of_week"]
     for core_col in (
-        "HG=F_ret1",
+        "HG=F_macro_equity_lead_1d",
+        "HG=F_miner_copper_lead_5d",
+        "HG=F_fx_copper_val_20d",
         "HG=F_signed_vol_ratio",
-        "HG=F_emfx_stretch_10d",
-        "CL=F_risk_adj_ret10",
-        "GXC_ret20",
+        "HG=F_clv_1d",
     ):
         assert core_col in tv_unknown
         assert core_col in master.columns
+    assert "HG=F_metal_pl_spread_10d" in master.columns
     assert "HG=F_theta_5d_prior" in master.columns
     assert "HG=F_theta_5d_prior" not in (
         master.attrs.get("feature_selection_contract") or {}
     ).get("forced_unknown_features", [])
 
-    # Fallback when GXC is absent: backfills remaining Core-5 slots from fallback list
-    monkeypatch.setattr(feature_store, "load_training_symbols", lambda: ["HG=F", "DX-Y.NYB", "CL=F"])
-    monkeypatch.setattr("app.features.load_multi_price_data", lambda *_a, **_kw: {"DX-Y.NYB": dxy_px, "CL=F": clf_px})
+    # Fallback when cross-asset proxies are absent: backfills remaining Core-5 slots from fallback list
+    monkeypatch.setattr(feature_store, "load_training_symbols", lambda: ["HG=F", "CL=F"])
+    monkeypatch.setattr("app.features.load_multi_price_data", lambda *_a, **_kw: {"CL=F": clf_px})
     master_fb, tv_u_fb, _, _, _ = feature_store.build_tft_dataframe(object(), cfg)
-    assert "HG=F_emfx_stretch_10d" in tv_u_fb
-    assert "HG=F_close_sma_20_ratio" in tv_u_fb
+    assert "HG=F_ret1" in tv_u_fb
+    assert "HG=F_macro_equity_lead_1d" in tv_u_fb
+    assert "HG=F_emfx_stretch_10d" in master_fb.columns
     assert len(master_fb) > 0
 
 

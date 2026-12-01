@@ -1,6 +1,6 @@
-"""Regression & contract tests for Iteration 10 upgrades:
-- Causal HG=F_emfx_stretch_10d feature & Core-5 fallback
-- Orthogonal 4-factor Wide prior & Wide-and-Deep blend bounds
+"""Regression & contract tests for Iteration 10 & 11 upgrades:
+- Causal HG=F_emfx_stretch_10d & Iteration 11 structural copper factors + Core-5 fallback
+- Sign-guarded 6-factor Wide prior & Wide-and-Deep blend bounds + legacy fallback
 - V6 Single-Scaled Multiplicative CQR & legacy V1/V5 backward compatibility
 """
 
@@ -35,11 +35,15 @@ def _make_px_df(seed: int, start_price: float, daily_vol: float, n: int = 240) -
     rng = np.random.default_rng(seed)
     dates = pd.bdate_range("2024-01-02", periods=n)
     close = start_price * np.exp(np.cumsum(rng.normal(0.0, daily_vol, n)))
+    open_ = np.roll(close, 1)
+    open_[0] = start_price * 0.998
+    high = np.maximum(open_, close) * (1.0 + rng.uniform(0.002, 0.012, n))
+    low = np.minimum(open_, close) * (1.0 - rng.uniform(0.002, 0.012, n))
     return pd.DataFrame(
         {
-            "open": close,
-            "high": close * 1.01,
-            "low": close * 0.99,
+            "open": open_,
+            "high": high,
+            "low": low,
             "close": close,
             "adj_close": close,
             "volume": np.full(n, 1000.0),
@@ -108,34 +112,125 @@ def test_emfx_stretch_10d_strictly_causal_bounded_and_single_symbol_fallback(mon
     monkeypatch.setattr("app.features.load_multi_price_data", lambda *_a, **_kw: {})
     df_single, tv_u_single, _, _, _ = feature_store.build_tft_dataframe(object(), cfg, use_snapshot=False)
     assert "HG=F_emfx_stretch_10d" in df_single.columns
-    assert "HG=F_emfx_stretch_10d" in tv_u_single
+    assert "HG=F_ret1" in tv_u_single
+    assert "HG=F_macro_equity_lead_1d" in tv_u_single
 
 
-def test_orthogonal_4f_wide_prior_legacy_fallback_and_blend_bounds():
+def test_iter11_structural_copper_factors_strictly_causal_and_bounded(monkeypatch):
+    cfg = replace(
+        get_tft_config(),
+        feature_store=replace(get_tft_config().feature_store, include_news_features=False, mrmr_top_k=5),
+        training=replace(get_tft_config().training, val_ratio=0.12, test_ratio=0.10),
+    )
+
+    hg_a = _make_px_df(201, 4.5, 0.014)
+    bhp_a = _make_px_df(202, 55.0, 0.015)
+    fxi_a = _make_px_df(203, 30.0, 0.014)
+    dxy_a = _make_px_df(204, 100.0, 0.007)
+    pl_a = _make_px_df(205, 950.0, 0.013)
+    cl_a = _make_px_df(206, 72.0, 0.016)
+    cew_a = _make_px_df(207, 18.0, 0.006)
+
+    cutoff = 160
+    n_after = len(hg_a) - (cutoff + 1)
+    ramp_up = np.power(1.018, np.arange(1, n_after + 1))
+    ramp_dn = np.power(0.982, np.arange(1, n_after + 1))
+
+    def _shock(df: pd.DataFrame, ramp: np.ndarray) -> pd.DataFrame:
+        out = df.copy()
+        for col in ("open", "high", "low", "close", "adj_close"):
+            out.iloc[cutoff + 1 :, out.columns.get_loc(col)] *= ramp
+        return out
+
+    hg_b = _shock(hg_a, ramp_up)
+    bhp_b = _shock(bhp_a, ramp_dn)
+    fxi_b = _shock(fxi_a, ramp_dn)
+    dxy_b = _shock(dxy_a, ramp_up)
+    pl_b = _shock(pl_a, ramp_dn)
+
+    monkeypatch.setattr(
+        feature_store,
+        "load_training_symbols",
+        lambda: ["HG=F", "BHP", "FXI", "DX-Y.NYB", "PL=F", "CL=F", "CEW"],
+    )
+    monkeypatch.setattr("deep_learning.data.lme_warehouse.fetch_lme_data", lambda *_a, **_kw: pd.DataFrame())
+    monkeypatch.setattr("deep_learning.data.futures_curve.build_futures_features_from_yfinance", lambda *_a, **_kw: pd.DataFrame())
+
+    monkeypatch.setattr(
+        feature_store,
+        "_build_price_features",
+        lambda *_a, **_kw: (hg_a, generate_symbol_features(hg_a, "HG=F", include_raw_ma=False)),
+    )
+    monkeypatch.setattr(
+        "app.features.load_multi_price_data",
+        lambda *_a, **_kw: {"BHP": bhp_a, "FXI": fxi_a, "DX-Y.NYB": dxy_a, "PL=F": pl_a, "CL=F": cl_a, "CEW": cew_a},
+    )
+    df_a, _, _, _, _ = feature_store.build_tft_dataframe(object(), cfg, apply_mrmr=False, use_snapshot=False)
+
+    monkeypatch.setattr(
+        feature_store,
+        "_build_price_features",
+        lambda *_a, **_kw: (hg_b, generate_symbol_features(hg_b, "HG=F", include_raw_ma=False)),
+    )
+    monkeypatch.setattr(
+        "app.features.load_multi_price_data",
+        lambda *_a, **_kw: {"BHP": bhp_b, "FXI": fxi_b, "DX-Y.NYB": dxy_b, "PL=F": pl_b, "CL=F": cl_a, "CEW": cew_a},
+    )
+    df_b, _, _, _, _ = feature_store.build_tft_dataframe(object(), cfg, apply_mrmr=False, use_snapshot=False)
+
+    common_pre = df_a.index[df_a.index <= hg_a.index[cutoff]]
+    for col in (
+        "HG=F_macro_equity_lead_1d",
+        "HG=F_miner_copper_lead_5d",
+        "HG=F_fx_copper_val_20d",
+        "HG=F_clv_1d",
+        "HG=F_metal_pl_spread_10d",
+    ):
+        assert col in df_a.columns
+        assert float(df_a[col].std()) > 1e-8
+        assert float(df_a[col].min()) >= -6.0 and float(df_a[col].max()) <= 6.0
+        np.testing.assert_allclose(df_a.loc[common_pre, col], df_b.loc[common_pre, col], atol=1e-12)
+    assert float(df_a["HG=F_clv_1d"].min()) >= -1.0 and float(df_a["HG=F_clv_1d"].max()) <= 1.0
+
+
+def test_structural_6f_sign_guarded_wide_prior_and_blend_bounds():
     rng = np.random.default_rng(42)
     n = 280
     dates = pd.bdate_range("2024-01-02", periods=n)
-    f1 = rng.normal(0.0, 1.0, n)
-    f2 = rng.normal(0.0, 0.5, n)
-    f3 = rng.normal(0.0, 1.0, n)
-    f4 = rng.normal(0.0, 0.04, n)
-    y = 0.010 * f1 + 0.008 * f2 - 0.012 * f3 - 0.010 * f4 + rng.normal(0.0, 0.015, n)
+    f1 = rng.normal(0.0, 1.0, n)   # macro_equity_lead_1d (+)
+    f2 = rng.normal(0.0, 1.0, n)   # miner_copper_lead_5d (+)
+    f3 = rng.normal(0.0, 1.0, n)   # fx_copper_val_20d (+)
+    f4 = rng.normal(0.0, 1.0, n)   # signed_vol_ratio (+)
+    f5 = rng.normal(0.0, 0.5, n)   # clv_1d (-)
+    f6 = rng.normal(0.0, 1.0, n)   # metal_pl_spread_10d (+)
+    # True weights respect structural signs except f4 which intentionally has wrong negative sample corr
+    y = 0.010 * f1 + 0.009 * f2 + 0.008 * f3 - 0.012 * f4 - 0.010 * f5 + 0.009 * f6 + rng.normal(0.0, 0.012, n)
 
     df = pd.DataFrame(
         {
-            "HG=F_signed_vol_ratio": f1,
-            "HG=F_emfx_stretch_10d": f2,
-            "CL=F_risk_adj_ret10": f3,
-            "GXC_ret20": f4,
+            "HG=F_macro_equity_lead_1d": f1,
+            "HG=F_miner_copper_lead_5d": f2,
+            "HG=F_fx_copper_val_20d": f3,
+            "HG=F_signed_vol_ratio": f4,
+            "HG=F_clv_1d": f5,
+            "HG=F_metal_pl_spread_10d": f6,
             "target_5d_log_return": y,
         },
         index=dates,
     )
     prior = fit_causal_linear_prior(df, train_end_pos=200)
     assert prior["enabled"] is True
-    assert prior["model_family"] == "causal_zero_intercept_ridge_v2"
-    assert prior["alpha"] == pytest.approx(100.0)
+    assert prior["model_family"] == "causal_sign_guarded_ridge_v3"
+    assert prior["alpha"] == pytest.approx(180.0)
     assert tuple(prior["features"]) == CORE_LINEAR_PRIOR_FEATURES
+    # Verify convex sign constraints: positive factors >= 0, clv_1d <= 0, wrong-sign f4 clamped to 0.0
+    coefs = dict(zip(prior["features"], prior["coef"]))
+    assert coefs["HG=F_macro_equity_lead_1d"] > 0.0
+    assert coefs["HG=F_miner_copper_lead_5d"] > 0.0
+    assert coefs["HG=F_fx_copper_val_20d"] > 0.0
+    assert coefs["HG=F_signed_vol_ratio"] == pytest.approx(0.0, abs=1e-12)
+    assert coefs["HG=F_clv_1d"] < 0.0
+    assert coefs["HG=F_metal_pl_spread_10d"] > 0.0
 
     val_pred = predict_causal_linear_prior(df, np.arange(205, 260), prior)
     assert val_pred is not None and len(val_pred) == 55
@@ -149,6 +244,7 @@ def test_orthogonal_4f_wide_prior_legacy_fallback_and_blend_bounds():
         tft_train_mean=0.004,
     )
     assert blend["enabled"] is True
+    assert blend["prior_feature"] == "causal_core6_structural_ridge_5d"
     assert 0.50 <= float(blend["w_prior"]) <= 0.85
     assert 0.25 <= float(blend["tft_scale"]) <= 1.0
 
@@ -157,7 +253,7 @@ def test_orthogonal_4f_wide_prior_legacy_fallback_and_blend_bounds():
         {
             "HG=F_ret5": rng.normal(0.0, 0.02, n),
             "HG=F_close_sma_20_ratio": rng.normal(0.0, 0.03, n),
-            "HG=F_signed_vol_ratio": f1,
+            "HG=F_signed_vol_ratio": np.abs(f1) + rng.normal(0.0, 0.2, n),
             "macro_fair_value_zscore": rng.normal(0.0, 1.0, n),
             "target_5d_log_return": y,
         },
