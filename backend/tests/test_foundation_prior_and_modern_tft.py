@@ -35,7 +35,7 @@ def test_modern_tft_defaults_and_hyperopt_search_space_guardrails():
     cfg = get_tft_config()
     assert cfg.model.output_head_lr_mult == pytest.approx(0.35)
     assert cfg.model.weight_decay == pytest.approx(1.5e-2)
-    assert cfg.weekly_loss.lambda_drift_prior == pytest.approx(0.25)
+    assert cfg.weekly_loss.lambda_drift_prior == pytest.approx(1.25)
     assert cfg.weekly_loss.lambda_directional == pytest.approx(0.12)
     assert cfg.feature_store.mrmr_top_k == 5
     assert cfg.foundation_prior.enabled is True
@@ -45,7 +45,7 @@ def test_modern_tft_defaults_and_hyperopt_search_space_guardrails():
     assert cfg.foundation_prior.max_da_degradation == pytest.approx(0.03)
     assert cfg.foundation_prior.max_pos_rate_gap_increase == pytest.approx(0.12)
 
-    assert KNOWN_GOOD_TRIAL_PARAMS["lambda_drift_prior"] == pytest.approx(0.25)
+    assert KNOWN_GOOD_TRIAL_PARAMS["lambda_drift_prior"] == pytest.approx(0.75)
     assert KNOWN_GOOD_TRIAL_PARAMS["output_head_lr_mult"] == pytest.approx(0.35)
     assert KNOWN_GOOD_TRIAL_PARAMS["mrmr_top_k"] == 5
 
@@ -64,7 +64,7 @@ def test_modern_tft_defaults_and_hyperopt_search_space_guardrails():
 
     trial_cfg = create_trial_config(_FakeTrial(), cfg)
     assert recorded["mrmr_top_k"] == [5]
-    assert min(recorded["lambda_drift_prior"]) >= 0.25
+    assert recorded["lambda_drift_prior"] == [0.75, 1.0, 1.25]
     assert 0.35 in recorded["output_head_lr_mult"]
     assert trial_cfg.feature_store.mrmr_top_k == 5
     assert trial_cfg.foundation_prior.enabled is True
@@ -250,6 +250,35 @@ def test_evaluate_foundation_prior_sanity_guards():
     assert step_res["enabled"] is True
     assert 0.0 < step_res["weight"] <= 0.35
     assert step_res["reason"].startswith("weight_stepped_down:")
+
+    # Standalone no-skill foundation prior (MAE > 1.0 and DA < 0.50) must be disabled outright
+    rng3 = np.random.default_rng(7)
+    y_ns = rng3.choice([-0.02, 0.02], size=80)
+    tft_ns_med = 0.008 * np.sign(y_ns)
+    q_ns_tft = np.stack(
+        [tft_ns_med - 0.02, tft_ns_med - 0.01, tft_ns_med - 0.005, tft_ns_med, tft_ns_med + 0.005, tft_ns_med + 0.01, tft_ns_med + 0.02],
+        axis=-1,
+    )
+    fnd_ns_med = -0.002 * np.sign(y_ns)
+    q_ns_fnd = np.stack(
+        [fnd_ns_med - 0.02, fnd_ns_med - 0.01, fnd_ns_med - 0.005, fnd_ns_med, fnd_ns_med + 0.005, fnd_ns_med + 0.01, fnd_ns_med + 0.02],
+        axis=-1,
+    )
+    ns_res = evaluate_foundation_prior_on_validation(y_ns, q_ns_tft, q_ns_fnd, weight=0.65)
+    assert ns_res["enabled"] is False
+    assert ns_res["weight"] == 0.0
+    assert ns_res["reason"].startswith("foundation_no_skill:")
+
+    # Pareto-harmful blend (MAE worse than TFT AND DA worse than TFT within legacy tolerances)
+    # must NOT pass even at w=0.20 or w=0.10.
+    y_par = np.where(np.arange(80) % 2 == 0, 0.02, -0.02)
+    tft_par = np.where(np.arange(80) < 2, 0.001 * np.sign(y_par), 0.005 * np.sign(y_par))
+    fnd_par = np.where(np.arange(80) < 2, -0.012 * np.sign(y_par), 0.004 * np.sign(y_par))
+    q_par_tft = np.stack([tft_par - 0.02] * 3 + [tft_par] + [tft_par + 0.02] * 3, axis=-1)
+    q_par_fnd = np.stack([fnd_par - 0.02] * 3 + [fnd_par] + [fnd_par + 0.02] * 3, axis=-1)
+    par_res = evaluate_foundation_prior_on_validation(y_par, q_par_tft, q_par_fnd, weight=0.65)
+    assert par_res["enabled"] is False
+    assert par_res["weight"] == 0.0
 
 
 def test_predictor_and_backtest_apply_foundation_prior_identically(tmp_path, monkeypatch):

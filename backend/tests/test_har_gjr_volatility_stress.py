@@ -328,11 +328,14 @@ def test_feature_store_retains_har_gjr_auxiliary_cols_after_mrmr(monkeypatch):
         lambda _s, syms, _sd, _ed: {sym: px_map[sym].copy() for sym in syms if sym in px_map},
     )
 
+    from dataclasses import replace
+
     cfg = get_tft_config()
     assert cfg.feature_store.mrmr_top_k == 5
+    cfg_tight = replace(cfg, feature_store=replace(cfg.feature_store, mrmr_top_k=5))
     master, unknown_feats, _, _, _ = fs_mod.build_tft_dataframe(
         None,
-        cfg,
+        cfg_tight,
         drop_missing_target=True,
         apply_mrmr=True,
         use_snapshot=False,

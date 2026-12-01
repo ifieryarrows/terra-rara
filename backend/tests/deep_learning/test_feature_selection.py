@@ -251,3 +251,50 @@ def test_select_features_defers_severely_non_stationary_forced_prior():
     )
     assert "stationary_prior" in unknown
     assert "drifting_prior" not in unknown
+
+
+def test_mrmr_4block_stability_and_external_group_diversification():
+    rng = np.random.default_rng(123)
+    n = 320
+    y = rng.normal(0.0, 0.02, size=n)
+    # Regime-consistent external signals across all 4 quartiles
+    ext_a1 = 0.45 * y + rng.normal(0.0, 0.012, size=n)
+    ext_a2 = 0.44 * y + rng.normal(0.0, 0.012, size=n)
+    ext_b1 = 0.40 * y + rng.normal(0.0, 0.013, size=n)
+    # Single-block extreme spike that flips negative in other quartiles (avg full corr ~0.18, unstable!)
+    ext_flip = np.concatenate([
+        -0.45 * y[:240] + rng.normal(0.0, 0.01, size=240),
+        0.95 * y[240:] + rng.normal(0.0, 0.004, size=80),
+    ])
+    df = pd.DataFrame(
+        {
+            "time_idx": np.arange(n),
+            "group_id": "copper",
+            "target_5d_log_return": y,
+            "HG=F_ret5": 0.30 * y + rng.normal(0.0, 0.015, size=n),
+            "CL_F_f1": ext_a1,
+            "CL_F_f2": ext_a2,
+            "BHP_f1": ext_b1,
+            "DXY_flip": ext_flip,
+        }
+    )
+    df.attrs["feature_selection_contract"] = {
+        "known_features": [],
+        "forced_unknown_features": ["HG=F_ret5"],
+        "forbidden_features": [],
+        "preserve_features": [],
+        "max_per_group": 1,
+        "max_pairwise_corr": 0.70,
+        "group_prefixes": ["HG=F", "CL_F", "BHP", "DXY"],
+    }
+    _, unknown, _ = build_fold_scoped_features(
+        df,
+        train_end_pos=n,
+        target_col="target_5d_log_return",
+        mrmr_top_k=3,
+        horizon=5,
+    )
+    assert "HG=F_ret5" in unknown
+    assert sum(c.startswith("CL_F_") for c in unknown) == 1
+    assert "BHP_f1" in unknown
+    assert "DXY_flip" not in unknown

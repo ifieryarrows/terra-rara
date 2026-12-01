@@ -322,6 +322,17 @@ def evaluate_foundation_prior_on_validation(
                 cand_da,
                 cand_pos,
             )
+        if cand_w > 0.0 and cand_mae_ratio > tft_mae_ratio + 1e-4 and cand_da < tft_da - 1e-4:
+            return (
+                False,
+                (
+                    f"blend_pareto_degraded:mae={cand_mae_ratio:.4f}>{tft_mae_ratio:.4f},"
+                    f"da={cand_da:.4f}<{tft_da:.4f}"
+                ),
+                cand_mae_ratio,
+                cand_da,
+                cand_pos,
+            )
         if tft_mae_ratio <= 1.0 and cand_mae_ratio > 1.0:
             return (
                 False,
@@ -364,6 +375,9 @@ def evaluate_foundation_prior_on_validation(
         _, _, blend_mae_ratio, blend_da, blend_pos = _check_candidate(0.0)
     elif not np.isfinite(fnd_mae_ratio) or fnd_mae_ratio > float(max_val_mae_vs_naive):
         reason = f"foundation_mae_exceeded:{fnd_mae_ratio:.4f}>{max_val_mae_vs_naive:.2f}"
+        _, _, blend_mae_ratio, blend_da, blend_pos = _check_candidate(w)
+    elif fnd_mae_ratio > 1.0 and fnd_da < 0.50:
+        reason = f"foundation_no_skill:mae={fnd_mae_ratio:.4f},da={fnd_da:.4f}"
         _, _, blend_mae_ratio, blend_da, blend_pos = _check_candidate(w)
     else:
         ok_cfg, cfg_reason, cfg_mae_ratio, cfg_da, cfg_pos = _check_candidate(w)

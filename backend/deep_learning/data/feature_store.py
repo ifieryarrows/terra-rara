@@ -925,7 +925,6 @@ def build_tft_dataframe(
                 "ret5",
                 "close_sma_20_ratio",
                 "signed_vol_ratio",
-                "theta_5d_prior",
             )
         ),
         "macro_fair_value_zscore",
@@ -948,6 +947,8 @@ def build_tft_dataframe(
         "forced_unknown_features": list(forced_unknown),
         "forbidden_features": sorted(forbidden_cols),
         "preserve_features": sorted(non_feature_cols),
+        "max_per_group": 1,
+        "max_pairwise_corr": 0.65,
         "group_prefixes": group_prefixes,
         "theta_prior_col": theta_prior_col,
     }
@@ -1004,7 +1005,8 @@ def build_tft_dataframe(
             forbidden_features=sorted(forbidden_cols),
             preserve_features=sorted(non_feature_cols),
             selection_df=master.iloc[:selection_end],
-            max_per_group=2,
+            max_per_group=1,
+            max_pairwise_corr=0.65,
             group_prefixes=group_prefixes,
         )
     if theta_prior_backup is not None and theta_prior_col not in master.columns:

@@ -1896,14 +1896,18 @@ def test_feature_store_core_five_signals_and_news_decoupling_default(monkeypatch
     master, tv_unknown, tv_known, _, _ = feature_store.build_tft_dataframe(object(), cfg)
     assert tv_known == ["day_of_week"]
     for core_col in (
+        "HG=F_ret1",
         "HG=F_ret5",
         "HG=F_close_sma_20_ratio",
         "HG=F_signed_vol_ratio",
-        "HG=F_theta_5d_prior",
         "macro_fair_value_zscore",
     ):
         assert core_col in tv_unknown
         assert core_col in master.columns
+    assert "HG=F_theta_5d_prior" in master.columns
+    assert "HG=F_theta_5d_prior" not in (
+        master.attrs.get("feature_selection_contract") or {}
+    ).get("forced_unknown_features", [])
 
 
 def test_weekly_asro_drift_prior_uses_smooth_l2_penalty():

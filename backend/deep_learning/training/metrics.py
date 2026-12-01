@@ -1629,6 +1629,7 @@ def evaluate_quantile_predictions(
     weekly_interval_conditioning_max_scale: float = 2.50,
     weekly_cqr_params: dict | None = None,
     realized_vol: np.ndarray | None = None,
+    empirical_train_weekly: np.ndarray | None = None,
     already_ordered: bool = False,
 ) -> dict[str, float]:
     """
@@ -1709,6 +1710,8 @@ def evaluate_quantile_predictions(
         weekly_metrics_kwargs["weekly_cqr_params"] = weekly_cqr_params
     if realized_vol is not None:
         weekly_metrics_kwargs["realized_vol"] = realized_vol[:n_path]
+    if empirical_train_weekly is not None:
+        weekly_metrics_kwargs["empirical_train_weekly"] = empirical_train_weekly
     weekly_metrics = compute_weekly_metrics(
         y_actual_path[:n_path],
         eval_pred_np[:n_path],

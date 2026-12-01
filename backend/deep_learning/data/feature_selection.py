@@ -66,7 +66,9 @@ def _hybrid_relevance(
     y_vals = y.to_numpy(dtype=np.float64)
     y_constant = np.nanstd(y_vals) < 1e-12
     n_obs = len(y_vals)
-    check_subperiod = n_obs >= 80
+    check_4block = n_obs >= 240
+    check_subperiod = 80 <= n_obs < 240
+    q_edges = np.linspace(0, n_obs, 5, dtype=int) if check_4block else None
     mid = n_obs // 2
     y_h1, y_h2 = y_vals[:mid], y_vals[mid:]
     h1_const = not check_subperiod or np.nanstd(y_h1) < 1e-12
@@ -89,8 +91,28 @@ def _hybrid_relevance(
             sp_vals.append(0.0)
             stab_vals.append(0.0)
             continue
-        sp_full = abs(_safe_spearman(col_vals, y_vals))
-        sp_vals.append(sp_full)
+        r_full = _safe_spearman(col_vals, y_vals)
+        sp_vals.append(abs(r_full))
+        if check_4block and q_edges is not None:
+            if abs(r_full) <= 1e-12:
+                stab_vals.append(0.20)
+                continue
+            qs = [
+                _safe_spearman(col_vals[q_edges[q] : q_edges[q + 1]], y_vals[q_edges[q] : q_edges[q + 1]])
+                for q in range(4)
+            ]
+            sgn = float(np.sign(r_full))
+            agree = sum(1 for r in qs if r * sgn > 0 and abs(r) >= 0.01)
+            opp = sum(1 for r in qs if r * sgn < 0 and abs(r) >= 0.04)
+            if agree == 4 and opp == 0:
+                stab_vals.append(1.0)
+            elif agree >= 3 and opp == 0:
+                stab_vals.append(0.70)
+            elif agree >= 3:
+                stab_vals.append(0.45)
+            else:
+                stab_vals.append(0.20)
+            continue
         if not check_subperiod or h1_const or h2_const:
             stab_vals.append(1.0)
             continue
@@ -450,6 +472,7 @@ def select_features(
     preserve_features: Optional[list[str]] = None,
     selection_df: Optional[pd.DataFrame] = None,
     max_per_group: Optional[int] = None,
+    max_pairwise_corr: float = 0.85,
     group_prefixes: Optional[Sequence[str]] = None,
 ) -> tuple[pd.DataFrame, list[str], list[str]]:
     """
@@ -535,6 +558,7 @@ def select_features(
     mrmr_kwargs: dict = {
         "target_col": target_col,
         "top_k": mrmr_top_k,
+        "max_pairwise_corr": float(max_pairwise_corr),
         "exclude_cols": list(
             preserve_cols | forbidden | (set(unknown_candidates) - set(effective_candidates))
         ),
@@ -573,7 +597,8 @@ def build_fold_scoped_features(
     forced_unknown_features: Optional[Sequence[str]] = None,
     forbidden_features: Optional[Sequence[str]] = None,
     preserve_features: Optional[Sequence[str]] = None,
-    max_per_group: Optional[int] = 2,
+    max_per_group: Optional[int] = None,
+    max_pairwise_corr: Optional[float] = None,
     group_prefixes: Optional[Sequence[str]] = None,
     theta_prior_col: Optional[str] = None,
 ) -> tuple[pd.DataFrame, list[str], list[str]]:
@@ -602,6 +627,16 @@ def build_fold_scoped_features(
         preserve_features
         if preserve_features is not None
         else contract.get("preserve_features", [])
+    )
+    resolved_max_per_group = (
+        int(max_per_group)
+        if max_per_group is not None
+        else int(contract.get("max_per_group", 1))
+    )
+    resolved_max_pairwise_corr = (
+        float(max_pairwise_corr)
+        if max_pairwise_corr is not None
+        else float(contract.get("max_pairwise_corr", 0.65))
     )
     resolved_prefixes = list(
         group_prefixes if group_prefixes is not None else contract.get("group_prefixes", [])
@@ -654,7 +689,8 @@ def build_fold_scoped_features(
         forbidden_features=resolved_forbidden,
         preserve_features=resolved_preserve,
         selection_df=selection_df,
-        max_per_group=max_per_group,
+        max_per_group=resolved_max_per_group,
+        max_pairwise_corr=resolved_max_pairwise_corr,
         group_prefixes=resolved_prefixes or None,
     )
     if theta_backup is not None and resolved_theta_col not in filtered.columns:
