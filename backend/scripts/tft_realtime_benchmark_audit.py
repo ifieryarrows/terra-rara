@@ -260,7 +260,6 @@ def _train_and_calibrate_cutoff(
     from deep_learning.models.monotonic_quantiles import aggregate_weekly_quantiles_np
     from deep_learning.models.tft_copper import get_variable_importance, load_tft_model
     from deep_learning.training.metrics import (
-        WEEKLY_INTERVAL_CONDITIONING_FEATURE,
         apply_weekly_median_cap_np,
         cumulative_horizon,
         directional_accuracy,
@@ -268,6 +267,7 @@ def _train_and_calibrate_cutoff(
         summarize_dataloader_target_scale,
     )
     from deep_learning.training.trainer import (
+        WEEKLY_INTERVAL_CONDITIONING_FEATURE,
         _evaluate_seed_member_stats,
         _filter_ensemble_members,
         _predict_quantiles_to_np,
@@ -586,7 +586,8 @@ def _apply_stack_to_weekly_predictions(
     from deep_learning.calibration.hybrid import apply_theta_hybrid_shift_to_path, resolve_hybrid_prior_values
     from deep_learning.calibration.volatility_stress import resolve_cqr_vol_scale
     from deep_learning.models.monotonic_quantiles import aggregate_weekly_quantiles_np
-    from deep_learning.training.metrics import WEEKLY_INTERVAL_CONDITIONING_FEATURE, apply_weekly_median_cap_np
+    from deep_learning.training.metrics import apply_weekly_median_cap_np
+    from deep_learning.training.trainer import WEEKLY_INTERVAL_CONDITIONING_FEATURE
 
     cfg = bundle["cfg"]
     q_levels = tuple(cfg.model.quantiles)
@@ -894,8 +895,8 @@ def run_fold_indices(
     from deep_learning.data.dataset import create_eval_dataloader
     from deep_learning.data.feature_store import build_tft_dataframe
     from deep_learning.inference.predictor import _resolve_weekly_signal_bands
-    from deep_learning.training.metrics import WEEKLY_INTERVAL_CONDITIONING_FEATURE, cumulative_horizon
-    from deep_learning.training.trainer import _compute_test_metrics_from_quantiles, _predict_quantiles_to_np
+    from deep_learning.training.metrics import cumulative_horizon
+    from deep_learning.training.trainer import WEEKLY_INTERVAL_CONDITIONING_FEATURE, _compute_test_metrics_from_quantiles, _predict_quantiles_to_np
 
     os.environ["DATABASE_URL"] = f"sqlite:///{db_path.as_posix()}"
     os.environ["TFT_DATA_AS_OF"] = "2026-11-28T23:59:59Z"
@@ -1194,11 +1195,10 @@ def _portfolio_stats(noov_actual, weights, bps_cost: float) -> dict:
 def aggregate_shards(shard_payloads: list[dict], output_path: Path) -> dict:
     import numpy as np
 
-    from app.eval_metrics import crps_skill
+    from app.eval_metrics import crps_skill, mincer_zarnowitz_diagnostics
     from deep_learning.config import get_tft_config
     from deep_learning.training.metrics import (
         directional_accuracy,
-        mincer_zarnowitz_regression,
         sharpe_ratio,
         sharpe_ratio_hac,
     )
@@ -1310,7 +1310,7 @@ def aggregate_shards(shard_payloads: list[dict], output_path: Path) -> dict:
     mean_abs_q50 = float(np.mean(abs_q50))
     p90_abs_q50 = float(np.quantile(abs_q50, 0.90))
     weekly_mr = float(np.std(q50_all) / max(float(np.std(y_all)), 1e-8))
-    _a, mz_beta, _r2 = mincer_zarnowitz_regression(y_all, q50_all)
+    _a, mz_beta, _r2 = mincer_zarnowitz_diagnostics(y_all, q50_all)
     p50_thr = float(np.median(abs_q50))
     p75_thr = float(np.quantile(abs_q50, 0.75))
 
