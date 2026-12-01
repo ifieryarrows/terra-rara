@@ -248,6 +248,7 @@ def _train_and_calibrate_cutoff(
         apply_theta_hybrid_shift_to_path,
         fit_causal_linear_prior,
         fit_linear_hybrid_blend,
+        fit_theta_hybrid_blend,
         predict_causal_linear_prior,
         resolve_hybrid_prior_values,
     )
@@ -268,6 +269,7 @@ def _train_and_calibrate_cutoff(
     )
     from deep_learning.training.trainer import (
         WEEKLY_INTERVAL_CONDITIONING_FEATURE,
+        _dataset_origin_row_positions,
         _evaluate_seed_member_stats,
         _filter_ensemble_members,
         _predict_quantiles_to_np,
@@ -293,11 +295,14 @@ def _train_and_calibrate_cutoff(
             cfg,
             apply_mrmr=True,
             use_snapshot=False,
-            drop_missing_target=False,
+            drop_missing_target=True,
         )
 
     assert master_df.index.max() <= pd.Timestamp(cutoff_date_str), (
         f"Leakage! max date {master_df.index.max()} > {cutoff_date_str}"
+    )
+    assert (pd.Timestamp(cutoff_date_str) - master_df.index.max()).days <= 4, (
+        f"Cutoff bar dropped! cutoff={cutoff_date_str}, max={master_df.index.max()}"
     )
 
     n_all = len(master_df)
@@ -411,13 +416,18 @@ def _train_and_calibrate_cutoff(
     )
     n_val = min(len(val_actual_path), len(val_pred_np))
 
-    enc_idx = validation_ds.index["index_end"].to_numpy(dtype=int) - 5
-    start_excl = train_cutoff - 1
-    end_incl = val_cutoff - 5
-    mask_val = (enc_idx > start_excl) & (enc_idx <= end_incl)
-    enc_val_time = enc_idx[mask_val]
-    time_to_pos = {int(t): int(i) for i, t in enumerate(master_df["time_idx"].to_numpy(dtype=int))}
-    val_origin_pos = np.asarray([time_to_pos[int(t)] for t in enc_val_time], dtype=int)[:n_val]
+    val_origin_pos = _dataset_origin_row_positions(
+        master_df,
+        validation_ds,
+        horizon=5,
+        start_exclusive=val_start_idx - 2,
+        end_inclusive=val_cutoff - 5,
+        expected_count=n_val,
+    )
+    assert val_origin_pos is not None and len(val_origin_pos) == n_val, (
+        f"val_origin_pos mismatch at {cutoff_date_str}: "
+        f"got {None if val_origin_pos is None else len(val_origin_pos)} vs n_val={n_val}"
+    )
 
     median_idx = len(cfg.model.quantiles) // 2
     val_ordered, _ = apply_weekly_median_cap_np(
@@ -429,6 +439,12 @@ def _train_and_calibrate_cutoff(
     )
     val_weekly_q = aggregate_weekly_quantiles_np(val_ordered[:, :5, :], median_idx=median_idx)
     val_weekly_actual = cumulative_horizon(val_actual_path[:n_val], horizon=5)
+    expected_val_5d = pd.to_numeric(
+        master_df["target_5d_log_return"].iloc[val_origin_pos], errors="coerce"
+    ).to_numpy(dtype=np.float64)
+    assert np.allclose(val_weekly_actual, expected_val_5d, atol=1e-4, equal_nan=False), (
+        f"val_origin_pos alignment mismatch at {cutoff_date_str}!"
+    )
 
     linear_prior_params = fit_causal_linear_prior(
         master_df,
@@ -436,7 +452,7 @@ def _train_and_calibrate_cutoff(
         target_col="target_5d_log_return",
         horizon=5,
     )
-    hybrid_blend: dict = {"enabled": False, "w_tft": 1.0, "w_theta": 0.0, "w_prior": 0.0}
+    hybrid_blend: dict = {"enabled": False, "prior_type": "none", "w_tft": 1.0, "w_theta": 0.0, "w_prior": 0.0, "reason": "not_evaluated"}
     if linear_prior_params.get("enabled"):
         val_linear_pred = predict_causal_linear_prior(master_df, val_origin_pos, linear_prior_params)
         if val_linear_pred is not None and len(val_linear_pred) >= n_val:
@@ -454,6 +470,19 @@ def _train_and_calibrate_cutoff(
                 tft_train_mean=tr_mu,
                 horizon=5,
             )
+    theta_col = f"{cfg.feature_store.target_symbol.replace('.', '_').replace('-', '_')}_theta_5d_prior"
+    if not hybrid_blend.get("enabled") and theta_col in master_df.columns:
+        val_theta_prior = (
+            pd.to_numeric(master_df[theta_col].iloc[val_origin_pos], errors="coerce")
+            .fillna(0.0)
+            .to_numpy(dtype=np.float64)
+        )
+        hybrid_blend = fit_theta_hybrid_blend(
+            val_weekly_actual,
+            val_weekly_q[:, median_idx],
+            val_theta_prior[:n_val],
+            horizon=5,
+        )
 
     if hybrid_blend.get("enabled"):
         val_prior_vals = resolve_hybrid_prior_values(master_df, val_origin_pos, hybrid_blend)
@@ -558,6 +587,7 @@ def _train_and_calibrate_cutoff(
         "target_cols": target_cols,
         "last_close": float(last_close),
         "weekly_median_cap": weekly_median_cap,
+        "linear_prior_params": linear_prior_params,
         "hybrid_blend": hybrid_blend,
         "foundation_prior": foundation_prior,
         "har_gjr": har_gjr_params,
@@ -582,7 +612,11 @@ def _apply_stack_to_weekly_predictions(
 
     from deep_learning.calibration.conformal import apply_weekly_cqr
     from deep_learning.calibration.foundation_prior import apply_foundation_prior_to_ordered_path
-    from deep_learning.calibration.hybrid import apply_theta_hybrid_shift_to_path, resolve_hybrid_prior_values
+    from deep_learning.calibration.hybrid import (
+        apply_theta_hybrid_shift_to_path,
+        predict_causal_linear_prior,
+        resolve_hybrid_prior_values,
+    )
     from deep_learning.calibration.volatility_stress import resolve_cqr_vol_scale
     from deep_learning.models.monotonic_quantiles import aggregate_weekly_quantiles_np
     from deep_learning.training.metrics import apply_weekly_median_cap_np
@@ -595,16 +629,22 @@ def _apply_stack_to_weekly_predictions(
     pure_wq = aggregate_weekly_quantiles_np(raw_ensemble_path[:, :5, :], median_idx=med_idx)
     pure_med = pure_wq[:, med_idx].copy()
 
+    # Always compute standalone Wide Ridge prediction for diagnostics even if hybrid gate is off
+    wide_med = np.zeros(len(origin_pos), dtype=np.float64)
+    lpp = bundle.get("linear_prior_params") or {}
+    if lpp.get("enabled"):
+        raw_wide = predict_causal_linear_prior(master_df, origin_pos, lpp)
+        if raw_wide is not None and len(raw_wide) == len(origin_pos):
+            wide_med = np.asarray(raw_wide, dtype=np.float64)
+
     cur_path = raw_ensemble_path.copy()
     hb = bundle["hybrid_blend"]
-    prior_med = np.zeros(len(origin_pos), dtype=np.float64)
     if hb.get("enabled"):
         prior_vals = resolve_hybrid_prior_values(master_df, origin_pos, hb)
-        if prior_vals is not None:
-            prior_med = np.asarray(prior_vals, dtype=np.float64)
+        if prior_vals is not None and len(prior_vals) == len(origin_pos):
             cur_path = apply_theta_hybrid_shift_to_path(
                 cur_path,
-                prior_med,
+                np.asarray(prior_vals, dtype=np.float64),
                 hybrid_blend=hb,
                 quantiles=q_levels,
                 horizon=5,
@@ -655,10 +695,10 @@ def _apply_stack_to_weekly_predictions(
         cqr_params=bundle["cqr_params"],
         realized_vol=cqr_vol,
     )
-    return wq_post, pure_med, prior_med, c2_med
+    return wq_post, cur_path, pure_med, wide_med, c2_med, cqr_vol, rv20
 
 
-def _run_mutant_leakage_checks(cfg_base, chronos_pipe: Any, db_path: Path) -> tuple[float, Optional[float]]:
+def _run_mutant_leakage_checks(cfg_base, chronos_pipe: Any, db_path: Path) -> tuple[float, Optional[float], float]:
     import numpy as np
     import pandas as pd
     from sqlalchemy import create_engine
@@ -668,6 +708,7 @@ def _run_mutant_leakage_checks(cfg_base, chronos_pipe: Any, db_path: Path) -> tu
     from app.models import PriceBar
     from app.price_utils import sanitize_close_spikes
     from deep_learning.calibration.foundation_prior import predict_chronos2_weekly_log_quantiles
+    from deep_learning.calibration.volatility_stress import build_v2_vol_stress_features
     from deep_learning.data.feature_store import build_tft_dataframe
 
     mut_db = Path("/tmp/_tmp_mut_17y.db")
@@ -683,19 +724,38 @@ def _run_mutant_leakage_checks(cfg_base, chronos_pipe: Any, db_path: Path) -> tu
     os.environ["TFT_DATA_AS_OF"] = "2025-04-03T23:59:59Z"
     with SessionLocal() as s:
         df_clean, unk_c, _, _, _ = build_tft_dataframe(
-            s, cfg_base, apply_mrmr=False, use_snapshot=False, drop_missing_target=False
+            s, cfg_base, apply_mrmr=False, use_snapshot=False, drop_missing_target=True
         )
 
     mut_engine = create_engine(f"sqlite:///{mut_db.as_posix()}")
     MutSession = sessionmaker(bind=mut_engine)
     with MutSession() as sm:
         df_mut, _, _, _, _ = build_tft_dataframe(
-            sm, cfg_base, apply_mrmr=False, use_snapshot=False, drop_missing_target=False
+            sm, cfg_base, apply_mrmr=False, use_snapshot=False, drop_missing_target=True
         )
     num_cols = [c for c in unk_c if c in df_mut.columns]
     max_feat_diff = float(np.max(np.abs(df_clean[num_cols].to_numpy() - df_mut[num_cols].to_numpy())))
     mut_engine.dispose()
     mut_db.unlink(missing_ok=True)
+
+    # HAR-GJR V2 zero-leakage check: append mutated vs baseline future rows after 2025-04-03
+    pos_cut = len(df_clean) - 1
+    tail_a = df_clean.tail(25).copy()
+    tail_a.index = pd.bdate_range(df_clean.index[-1] + pd.Timedelta(days=1), periods=len(tail_a))
+    tail_b = tail_a.copy()
+    for col in tail_b.select_dtypes(include=[np.number]).columns:
+        if col != "time_idx":
+            tail_b[col] = tail_b[col] * 1.50 - 0.10
+    df_ext_a = pd.concat([df_clean, tail_a], axis=0)
+    df_ext_b = pd.concat([df_clean, tail_b], axis=0)
+    mat_a, _, _, anc_a = build_v2_vol_stress_features(df_ext_a)
+    mat_b, _, _, anc_b = build_v2_vol_stress_features(df_ext_b)
+    har_gjr_diff = float(
+        max(
+            float(np.max(np.abs(mat_a[pos_cut] - mat_b[pos_cut]))),
+            float(abs(anc_a["ewma_094_var5"][pos_cut] - anc_b["ewma_094_var5"][pos_cut])),
+        )
+    )
 
     c2_diff: Optional[float] = None
     if chronos_pipe is not None:
@@ -723,8 +783,12 @@ def _run_mutant_leakage_checks(cfg_base, chronos_pipe: Any, db_path: Path) -> tu
         if q_orig is not None and q_mut is not None:
             c2_diff = float(np.max(np.abs(q_orig - q_mut)))
 
-    print(f"[MUTANT ZERO-LEAKAGE CHECK @ 2025-04-03] features={max_feat_diff:.2e} | chronos2={c2_diff}", flush=True)
-    return max_feat_diff, c2_diff
+    print(
+        f"[MUTANT ZERO-LEAKAGE CHECK @ 2025-04-03] features={max_feat_diff:.2e} | "
+        f"har_gjr={har_gjr_diff:.2e} | chronos2={c2_diff}",
+        flush=True,
+    )
+    return max_feat_diff, c2_diff, har_gjr_diff
 
 
 def run_rt_indices(
@@ -762,8 +826,9 @@ def run_rt_indices(
 
     max_feat_diff = None
     c2_mut_diff = None
+    har_mut_diff = None
     if run_mutant:
-        max_feat_diff, c2_mut_diff = _run_mutant_leakage_checks(cfg_base, chronos_pipe, db_path)
+        max_feat_diff, c2_mut_diff, har_mut_diff = _run_mutant_leakage_checks(cfg_base, chronos_pipe, db_path)
 
     rows_out: list[dict] = []
     for idx_ev in indices:
@@ -796,7 +861,7 @@ def run_rt_indices(
             ens_raw = np.mean(np.stack(raw_preds, axis=0), axis=0) if len(raw_preds) > 1 else raw_preds[0]
 
             origin_arr = np.asarray([len(m_df) - 1], dtype=int)
-            wq_post, pure_med, prior_med, c2_med = _apply_stack_to_weekly_predictions(
+            wq_post, _cur_path, pure_med, wide_med, c2_med, _cqr_vol, _rv20 = _apply_stack_to_weekly_predictions(
                 ens_raw, m_df, origin_arr, bundle, chronos_pipe, c2_memo
             )
 
@@ -829,10 +894,16 @@ def run_rt_indices(
                 "actual_5d": round(actual_5d, 5),
                 "q50": round(q50, 5),
                 "pure_tft": round(float(pure_med[0]), 5),
-                "wide_ridge": round(float(prior_med[0]), 5),
+                "wide_ridge": round(float(wide_med[0]), 5),
                 "chronos2": round(float(c2_med[0]), 5) if np.isfinite(c2_med[0]) else None,
+                "hybrid_type": str(bundle["hybrid_blend"].get("prior_type", "none")),
+                "hybrid_reason": str(bundle["hybrid_blend"].get("reason", "")),
                 "hybrid_w_prior": float(bundle["hybrid_blend"].get("w_prior", 0.0) or 0.0),
+                "fnd_reason": str(bundle["foundation_prior"].get("reason", "")),
                 "fnd_w": float(bundle["foundation_prior"].get("weight", 0.0) or 0.0),
+                "cqr_method": str((bundle["cqr_params"] or {}).get("method", "")),
+                "cqr_k80": round(float((bundle["cqr_params"] or {}).get("k_80", 1.0) or 1.0), 4),
+                "har_enabled": bool((bundle["har_gjr"] or {}).get("enabled", False)),
                 "q10": round(q10, 5),
                 "q90": round(q90, 5),
                 "q02": round(q02, 5),
@@ -853,7 +924,8 @@ def run_rt_indices(
             print(
                 f"  [RT idx={idx_ev:2d}] {cutoff_str} ({category:9s}) | "
                 f"q50={q50*100:+6.2f}% ({direction:7s}, nb={nb*100:.2f}%) | "
-                f"pure={pure_med[0]*100:+5.2f}% wide={prior_med[0]*100:+5.2f}% c2={c2s} (wf={row['fnd_w']}) | "
+                f"pure={pure_med[0]*100:+5.2f}% wide={wide_med[0]*100:+5.2f}% c2={c2s} "
+                f"(wp={row['hybrid_w_prior']:.2f} wf={row['fnd_w']:.2f} {row['hybrid_reason']}/{row['fnd_reason']}) | "
                 f"act={actual_5d*100:+6.2f}% | HitDir={dir_hit} Hit80={hit80} [{regime} v5={hat_vol_5d*100:.2f}%] ({dt:.1f}s)",
                 flush=True,
             )
@@ -864,6 +936,7 @@ def run_rt_indices(
         "kind": "rt",
         "max_leakage_diff": max_feat_diff,
         "chronos2_mutant_diff": c2_mut_diff,
+        "har_gjr_mutant_diff": har_mut_diff,
         "events": rows_out,
     }
 
@@ -881,21 +954,13 @@ def run_fold_indices(
 
     from app.db import SessionLocal
     from app.quality_gate import evaluate_quality_gate_v2
-    from deep_learning.calibration.foundation_prior import apply_foundation_prior_to_ordered_path
-    from deep_learning.calibration.hybrid import (
-        apply_theta_hybrid_shift_to_path,
-        compute_causal_theta_5d_series,
-        resolve_hybrid_prior_values,
-    )
-    from deep_learning.calibration.volatility_stress import (
-        predict_har_gjr_volatility_stress,
-        resolve_cqr_vol_scale,
-    )
+    from deep_learning.calibration.hybrid import compute_causal_theta_5d_series
+    from deep_learning.calibration.volatility_stress import predict_har_gjr_volatility_stress
     from deep_learning.data.dataset import create_eval_dataloader
     from deep_learning.data.feature_store import build_tft_dataframe
     from deep_learning.inference.predictor import _resolve_weekly_signal_bands
     from deep_learning.training.metrics import cumulative_horizon
-    from deep_learning.training.trainer import WEEKLY_INTERVAL_CONDITIONING_FEATURE, _compute_test_metrics_from_quantiles, _predict_quantiles_to_np
+    from deep_learning.training.trainer import _compute_test_metrics_from_quantiles, _predict_quantiles_to_np
 
     os.environ["DATABASE_URL"] = f"sqlite:///{db_path.as_posix()}"
     os.environ["TFT_DATA_AS_OF"] = "2026-11-28T23:59:59Z"
@@ -905,7 +970,7 @@ def run_fold_indices(
     )
     with SessionLocal() as s:
         full_df, _, _, _, _ = build_tft_dataframe(
-            s, cfg_full, apply_mrmr=False, use_snapshot=False, drop_missing_target=False
+            s, cfg_full, apply_mrmr=False, use_snapshot=False, drop_missing_target=True
         )
 
     target_close = pd.to_numeric(full_df["target_close"], errors="coerce").to_numpy(dtype=np.float64)
@@ -967,9 +1032,8 @@ def run_fold_indices(
             ens_raw = np.mean(np.stack(preds_raw, axis=0), axis=0) if len(preds_raw) > 1 else preds_raw[0]
             assert len(ens_raw) == 250, f"Fold {k} expected 250 test origins, got {len(ens_raw)}"
 
-            origin_sub = np.arange(enc_len - 1, enc_len - 1 + 250, dtype=int)
-            wq_post, pure_med, prior_med, c2_med = _apply_stack_to_weekly_predictions(
-                ens_raw, eval_sub, origin_sub, bundle, chronos_pipe, c2_memo
+            wq_post, cur_path, pure_med, wide_med, c2_med, cqr_vol, rv20_full = _apply_stack_to_weekly_predictions(
+                ens_raw, full_df, f_pos, bundle, chronos_pipe, c2_memo
             )
             y_w = cumulative_horizon(y_actual_path[:250], horizon=5)
             assert np.allclose(y_w, true_5d[f_pos], atol=1e-4), f"Fold {k} 5D target alignment mismatch!"
@@ -978,33 +1042,7 @@ def run_fold_indices(
             emp_y = emp_y[np.isfinite(emp_y)]
             emp_q_vec = np.quantile(emp_y, list(q_levels)).astype(np.float64)
 
-            rv20_sub = pd.to_numeric(
-                eval_sub[WEEKLY_INTERVAL_CONDITIONING_FEATURE], errors="coerce"
-            ).to_numpy(dtype=np.float64)[origin_sub]
-            cqr_vol = resolve_cqr_vol_scale(eval_sub, origin_sub, har_gjr_params=bundle["har_gjr"], fallback_vol=rv20_sub)
-            stress_sub = predict_har_gjr_volatility_stress(eval_sub, bundle["har_gjr"], positions=origin_sub)
-
-            cur_path = ens_raw.copy()
-            if bundle["hybrid_blend"].get("enabled"):
-                pv = resolve_hybrid_prior_values(eval_sub, origin_sub, bundle["hybrid_blend"])
-                if pv is not None:
-                    cur_path = apply_theta_hybrid_shift_to_path(
-                        cur_path, pv, hybrid_blend=bundle["hybrid_blend"], quantiles=q_levels, horizon=5, already_ordered=True
-                    )
-            if bundle["foundation_prior"].get("enabled") and "target_close" in eval_sub.columns:
-                closes_s = pd.to_numeric(eval_sub["target_close"], errors="coerce").to_numpy(dtype=np.float64)
-                fq_s = _predict_c2_cached(
-                    closes_s,
-                    eval_sub,
-                    origin_sub,
-                    context_len=int(bundle["foundation_prior"].get("context_len", 252)),
-                    chronos_pipe=chronos_pipe,
-                    memo=c2_memo,
-                )
-                if fq_s is not None:
-                    cur_path = apply_foundation_prior_to_ordered_path(
-                        cur_path, fq_s, foundation_prior=bundle["foundation_prior"], quantiles=q_levels, horizon=5
-                    )
+            stress_full = predict_har_gjr_volatility_stress(full_df, bundle["har_gjr"], positions=f_pos)
 
             tm = _compute_test_metrics_from_quantiles(
                 y_actual_path[:250],
@@ -1050,8 +1088,16 @@ def run_fold_indices(
                 "w80_r": round(float(tm.get("weekly_pi80_width_ratio", 0.0) or 0.0), 4),
                 "crps_skill": round(float(tm.get("weekly_crps_skill", 0.0) or 0.0), 4),
                 "qcross": round(float(tm.get("weekly_quantile_crossing_rate", 0.0) or 0.0), 4),
+                "hybrid_type": str(bundle["hybrid_blend"].get("prior_type", "none")),
+                "hybrid_reason": str(bundle["hybrid_blend"].get("reason", "")),
                 "w_prior": float(bundle["hybrid_blend"].get("w_prior", 0.0) or 0.0),
+                "fnd_reason": str(bundle["foundation_prior"].get("reason", "")),
                 "w_fnd": float(bundle["foundation_prior"].get("weight", 0.0) or 0.0),
+                "cqr_method": str((bundle["cqr_params"] or {}).get("method", "")),
+                "cqr_k80": round(float((bundle["cqr_params"] or {}).get("k_80", 1.0) or 1.0), 4),
+                "har_enabled": bool((bundle["har_gjr"] or {}).get("enabled", False)),
+                "val_da": round(float(bundle["val_da"]), 4),
+                "val_mr": round(float(bundle["val_mr"]), 4),
                 "neutral_pct": round(float(1.0 - np.mean(np.abs(q50) > nb)), 4),
                 "n_seeds": len(bundle["models"]),
             }
@@ -1059,7 +1105,9 @@ def run_fold_indices(
                 f"  Fold {k} ({f_start_str}..{f_end_str}): Gate={'PASS' if qg.passed else 'FAIL'} "
                 f"score={qg.quality_score:.1f} | DA={rep['da']:.3f} ShHAC={rep['sh_hac']:+.3f} "
                 f"MAE/0={rep['mae0']:.4f} med|q50|={rep['med_abs_q50']*100:.2f}% MR={rep['mr']:.3f} "
-                f"PI80={rep['pi80']:.3f} Neut={rep['neutral_pct']*100:.1f}% wp={rep['w_prior']} wf={rep['w_fnd']} ({dt:.1f}s)",
+                f"PI80={rep['pi80']:.3f} Neut={rep['neutral_pct']*100:.1f}% "
+                f"wp={rep['w_prior']:.2f}({rep['hybrid_reason']}) wf={rep['w_fnd']:.2f}({rep['fnd_reason']}) "
+                f"har={rep['har_enabled']} seeds={rep['n_seeds']} ({dt:.1f}s)",
                 flush=True,
             )
             folds_out.append(
@@ -1069,12 +1117,12 @@ def run_fold_indices(
                         "y_w": y_w.tolist(),
                         "wq_post": wq_post.tolist(),
                         "pure_med": pure_med.tolist(),
-                        "wide_med": prior_med.tolist(),
+                        "wide_med": wide_med.tolist(),
                         "c2_med": np.where(np.isfinite(c2_med), c2_med, 0.0).tolist(),
                         "theta_pred": theta_fold.tolist(),
-                        "rv20": rv20_sub.tolist(),
-                        "hat_vol_5d": stress_sub["hat_vol_5d"].tolist(),
-                        "risk_budget_mult": stress_sub["risk_budget_mult"].tolist(),
+                        "rv20": rv20_full.tolist(),
+                        "hat_vol_5d": stress_full["hat_vol_5d"].tolist(),
+                        "risk_budget_mult": stress_full["risk_budget_mult"].tolist(),
                         "emp_q_vec": emp_q_vec.tolist(),
                         "non_neutral_mask": (np.abs(q50) > nb).astype(int).tolist(),
                     },
@@ -1209,6 +1257,7 @@ def aggregate_shards(shard_payloads: list[dict], output_path: Path) -> dict:
     all_events: list[dict] = []
     max_leak_diff: Optional[float] = None
     c2_mut_diff: Optional[float] = None
+    har_mut_diff: Optional[float] = None
     all_folds: list[dict] = []
 
     for payload in shard_payloads:
@@ -1217,6 +1266,8 @@ def aggregate_shards(shard_payloads: list[dict], output_path: Path) -> dict:
                 max_leak_diff = float(payload["max_leakage_diff"])
             if payload.get("chronos2_mutant_diff") is not None:
                 c2_mut_diff = float(payload["chronos2_mutant_diff"])
+            if payload.get("har_gjr_mutant_diff") is not None:
+                har_mut_diff = float(payload["har_gjr_mutant_diff"])
             all_events.extend(payload.get("events") or [])
         elif payload.get("kind") == "fold":
             all_folds.extend(payload.get("folds") or [])
@@ -1232,6 +1283,7 @@ def aggregate_shards(shard_payloads: list[dict], output_path: Path) -> dict:
     rt_summary = {
         "max_leakage_diff": max_leak_diff,
         "chronos2_mutant_diff": c2_mut_diff,
+        "har_gjr_mutant_diff": har_mut_diff,
         "n_total": len(all_events),
         "n_directional": len(dir_rows),
         "directional_hit_count": sum(1 for r in dir_rows if r["dir_hit"]),
@@ -1365,14 +1417,19 @@ def aggregate_shards(shard_payloads: list[dict], output_path: Path) -> dict:
         "baselines_2000d": {
             "pure_tft_da": round(float(directional_accuracy(y_all, pure_all)), 4),
             "pure_tft_sh_hac": round(float(sharpe_ratio_hac(np.sign(pure_all) * y_all, annualisation=52.0, max_lag=4)), 4),
+            "pure_tft_mae0": round(float(np.mean(np.abs(y_all - pure_all)) / max(naive_mae, 1e-8)), 4),
+            "pure_tft_med_abs": round(float(np.median(np.abs(pure_all))), 5),
             "wide_ridge_da": round(float(directional_accuracy(y_all, wide_all)), 4),
             "wide_ridge_sh_hac": round(float(sharpe_ratio_hac(np.sign(wide_all) * y_all, annualisation=52.0, max_lag=4)), 4),
+            "wide_ridge_mae0": round(float(np.mean(np.abs(y_all - wide_all)) / max(naive_mae, 1e-8)), 4),
+            "wide_ridge_med_abs": round(float(np.median(np.abs(wide_all))), 5),
             "theta_126d_da": round(float(directional_accuracy(y_all, theta_all)), 4),
             "theta_126d_sh_hac": round(theta_sh_hac, 4),
             "theta_126d_mae0": round(theta_mae0, 4),
             "chronos2_zs_da": round(float(directional_accuracy(y_all, c2_all)), 4),
             "chronos2_zs_sh_hac": round(c2_sh_hac, 4),
             "chronos2_zs_mae0": round(c2_mae0, 4),
+            "chronos2_zs_med_abs": round(float(np.median(np.abs(c2_all))), 5),
         },
         "pillar2_amplitude_and_neutrality": {
             "med_abs_q50": round(med_abs_q50, 5),
