@@ -255,7 +255,7 @@ def _train_and_calibrate_cutoff(
         fit_har_gjr_volatility_stress,
         resolve_cqr_vol_scale,
     )
-    from deep_learning.data.dataset import create_eval_dataloader, create_train_dataloader
+    from deep_learning.data.dataset import _identity_target_normalizer, create_eval_dataloader, create_train_dataloader
     from deep_learning.data.feature_store import build_tft_dataframe
     from deep_learning.models.monotonic_quantiles import aggregate_weekly_quantiles_np
     from deep_learning.models.tft_copper import get_variable_importance, load_tft_model
@@ -323,6 +323,7 @@ def _train_and_calibrate_cutoff(
         time_varying_unknown_reals=tv_unknown,
         time_varying_known_reals=tv_known,
         static_categoricals=["group_id"],
+        target_normalizer=_identity_target_normalizer(),
         allow_missing_timesteps=True,
         add_relative_time_idx=False,
         add_target_scales=False,
@@ -368,7 +369,7 @@ def _train_and_calibrate_cutoff(
             ckpt_dir=seed_ckpt_dir,
             destination_path=seed_dest,
             use_asro=True,
-            weekly_target_scale=train_scale_audit["weekly_target_scale"],
+            weekly_target_scale=float(train_scale_audit.get("actual_weekly_std") or 0.0) or None,
             allow_soup=True,
         )
         if not best_path or not seed_dest.exists():
@@ -803,7 +804,7 @@ def run_rt_indices(
 
             stress_out = predict_har_gjr_volatility_stress(m_df, bundle["har_gjr"], positions=origin_arr)
             hat_vol_5d = float(stress_out["hat_vol_5d"][0])
-            regime = str(stress_out["risk_regime"][0])
+            regime = str(stress_out["regime"][0])
             p_shock = float(stress_out["p_shock"][0])
 
             q02, q10, q25, q50, q75, q90, q98 = [float(x) for x in wq_post[0]]
@@ -1044,13 +1045,13 @@ def run_fold_indices(
                 "mae0": round(tm["weekly_mae_vs_naive_zero"], 4),
                 "mr": round(tm["weekly_magnitude_ratio"], 4),
                 "med_abs_q50": round(float(np.median(np.abs(q50))), 5),
-                "pos_rate": round(tm["weekly_pred_positive_rate"], 4),
-                "mz_beta": round(tm["weekly_mz_beta"], 4),
-                "pi80": round(tm["weekly_pi80_coverage"], 4),
-                "pi96": round(tm["weekly_pi96_coverage"], 4),
-                "w80_r": round(tm["weekly_pi80_width_ratio"], 4),
-                "crps_skill": round(tm["weekly_crps_skill"], 4),
-                "qcross": round(tm["weekly_quantile_crossing_rate"], 4),
+                "pos_rate": round(float(tm.get("weekly_pred_positive_rate", 0.5) or 0.5), 4),
+                "mz_beta": round(float(tm.get("weekly_mz_beta", 0.0) or 0.0), 4),
+                "pi80": round(float(tm.get("weekly_pi80_coverage", 0.0) or 0.0), 4),
+                "pi96": round(float(tm.get("weekly_pi96_coverage", 0.0) or 0.0), 4),
+                "w80_r": round(float(tm.get("weekly_pi80_width_ratio", 0.0) or 0.0), 4),
+                "crps_skill": round(float(tm.get("weekly_crps_skill", 0.0) or 0.0), 4),
+                "qcross": round(float(tm.get("weekly_quantile_crossing_rate", 0.0) or 0.0), 4),
                 "w_prior": float(bundle["hybrid_blend"].get("w_prior", 0.0) or 0.0),
                 "w_fnd": float(bundle["foundation_prior"].get("weight", 0.0) or 0.0),
                 "neutral_pct": round(float(1.0 - np.mean(np.abs(q50) > nb)), 4),
