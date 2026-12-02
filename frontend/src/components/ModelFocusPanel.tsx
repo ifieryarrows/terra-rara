@@ -182,7 +182,12 @@ const VsnEncoderSection = memo(function VsnEncoderSection({
                   style={{ transformOrigin: 'left', transform: `scaleX(${maxEncoderWeight > 0 && weight !== null ? Math.max(0, Math.min(1, weight / maxEncoderWeight)) : 0})` }}
                 />
               </div>
-              {recent && <p className="mt-1 text-xs text-slate-400 font-mono">{recent}</p>}
+              {entry.description && entry.description !== entry.label && (
+                <p className="mt-1 text-xs text-slate-400 leading-relaxed">{entry.description}</p>
+              )}
+              {recent && !(entry.category === 'Calendar' && finiteNumber(entry.recent?.change) === 0) && (
+                <p className="mt-0.5 text-[11px] text-slate-500 font-mono">{recent}</p>
+              )}
             </div>
           );
         })}

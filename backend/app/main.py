@@ -1568,6 +1568,39 @@ def get_tft_explain(symbol: str = TARGET_SYMBOL):
                     ),
                 )
 
+            # Re-enrich stored variable-selection entries with current describe_feature()
+            # labels, categories, and plain-English descriptions on read so cached
+            # snapshots immediately reflect improved feature explanations.
+            try:
+                from app.features import describe_feature
+
+                vs = explain_payload.get("variable_selection")
+                if isinstance(vs, dict):
+                    enriched_vs = dict(vs)
+                    for bucket in ("encoder", "decoder", "static"):
+                        entries = vs.get(bucket)
+                        if not isinstance(entries, list):
+                            continue
+                        enriched_entries = []
+                        for item in entries:
+                            if not isinstance(item, dict) or not item.get("feature") or "label" not in item:
+                                enriched_entries.append(item)
+                                continue
+                            meta = describe_feature(str(item["feature"]))
+                            enriched_entries.append(
+                                {
+                                    **item,
+                                    "label": meta.get("label") or item.get("label") or item["feature"],
+                                    "description": meta.get("description") or item.get("description") or "",
+                                    "category": meta.get("category") or item.get("category") or "Other",
+                                    "time_horizon": meta.get("time_horizon") or item.get("time_horizon") or "",
+                                }
+                            )
+                        enriched_vs[bucket] = enriched_entries
+                    explain_payload = {**explain_payload, "variable_selection": enriched_vs}
+            except Exception as enrich_err:
+                logger.warning("Explain payload re-enrichment skipped: %s", enrich_err)
+
             return explain_payload
     except HTTPException:
         raise

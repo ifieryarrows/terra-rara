@@ -800,11 +800,62 @@ _INDICATOR_LABEL_MAP: dict[str, str] = {
     "risk_adj_ret5":        "5-day risk-adjusted return",
     "risk_adj_ret10":       "10-day risk-adjusted return",
     "risk_adj_ret20":       "20-day risk-adjusted return",
-    "signed_vol_ratio":     "Directional volatility regime shift",
-    "theta_5d_prior":       "5-day Theta trend prior",
-    "macro_fair_value_zscore": "Macro basket fair-value deviation",
+    "signed_vol_ratio":     "Directional volatility shift",
+    "theta_5d_prior":       "5-day statistical trend prior",
+    "macro_fair_value_zscore": "Macro fair-value deviation",
+    "miner_copper_lead_5d": "Copper miners vs. futures (5D lead)",
+    "macro_equity_lead_1d": "Global macro & equity lead (1D)",
+    "clv_1d":               "Daily close location (buying pressure)",
+    "fx_copper_val_20d":    "Commodity FX vs. copper (20D)",
+    "emfx_stretch_10d":     "EM currency stretch vs. copper (10D)",
+    "metal_pl_spread_10d":  "Platinum vs. copper spread (10D)",
+    "day_of_week":          "Trading day of week",
     "price_sma_ratio":      "Price vs. 20-day average",
     "target":               "Model target (next-day change)",
+}
+
+_INDICATOR_DESCRIPTION_MAP: dict[str, str] = {
+    "miner_copper_lead_5d": (
+        "Compares 5-day moves in major copper miners (FCX, SCCO, COPX) against copper futures "
+        "to spot equity-led momentum."
+    ),
+    "macro_equity_lead_1d": (
+        "1-day composite impulse from copper miners, China/EM currencies, and inverse US Dollar strength."
+    ),
+    "clv_1d": (
+        "Where copper closed inside its daily high–low range (+1 near the high = buying pressure, "
+        "-1 near the low = selling pressure)."
+    ),
+    "signed_vol_ratio": (
+        "Measures whether short-term volatility is expanding during an upward or downward price swing."
+    ),
+    "fx_copper_val_20d": (
+        "20-day relative valuation gap between commodity currencies (AUD, EM FX) and copper futures."
+    ),
+    "emfx_stretch_10d": (
+        "10-day volatility-adjusted divergence between emerging market currencies and copper."
+    ),
+    "metal_pl_spread_10d": (
+        "10-day relative move between platinum and copper futures, capturing industrial metals rotation."
+    ),
+    "day_of_week": (
+        "Weekday seasonality across Monday–Friday sessions (settlement and pre-weekend positioning)."
+    ),
+    "theta_5d_prior": (
+        "Baseline 5-day trend projection derived from copper's recent price trajectory."
+    ),
+    "macro_fair_value_zscore": (
+        "How far copper trades above or below the level implied by its macro basket (USD, oil, China, miners)."
+    ),
+    "close_sma_20_ratio": (
+        "Distance between copper's latest close and its 20-day moving average (mean-reversion vs. trend)."
+    ),
+    "ret5": (
+        "Copper's cumulative 5-day return capturing short-term momentum."
+    ),
+    "RSI_14": (
+        "14-day relative strength index tracking overbought or oversold momentum."
+    ),
 }
 
 
@@ -903,10 +954,20 @@ def describe_feature(feature: str) -> dict[str, str]:
         category = "Sentiment"
     elif t.startswith("emb_") or t.startswith("news_emb_"):
         category = "Embedding"
-    elif t.startswith("rsi") or t.startswith("ret") or t.startswith("lag_ret") or t.startswith("risk_adj_ret"):
-        category = "Momentum"
-    elif t == "macro_fair_value_zscore":
+    elif t == "day_of_week":
+        category = "Calendar"
+    elif t in {"miner_copper_lead_5d", "metal_pl_spread_10d"}:
+        category = "Sector"
+    elif t in {"macro_fair_value_zscore", "macro_equity_lead_1d", "fx_copper_val_20d", "emfx_stretch_10d"}:
         category = "Macro"
+    elif (
+        t.startswith("rsi")
+        or t.startswith("ret")
+        or t.startswith("lag_ret")
+        or t.startswith("risk_adj_ret")
+        or t == "clv_1d"
+    ):
+        category = "Momentum"
     elif t == "theta_5d_prior":
         category = "Trend"
     elif t.startswith("vol") or t == "signed_vol_ratio":
@@ -916,19 +977,26 @@ def describe_feature(feature: str) -> dict[str, str]:
     elif symbol and symbol != "HG=F":
         category = "Macro" if symbol in {"DX-Y.NYB", "^TNX", "^VIX", "^GSPC", "^DJI", "^IXIC"} else "Sector"
 
-    # Time horizon extraction (e.g. RSI_14, vol_10)
+    # Time horizon extraction (e.g. RSI_14, vol_10, miner_copper_lead_5d, clv_1d)
     time_horizon = ""
-    m = re.search(r"_(\d+)$", token)
+    m = re.search(r"_(\d+)d?$", token, re.IGNORECASE)
     if m:
         time_horizon = f"{m.group(1)}d"
+    elif t == "day_of_week":
+        time_horizon = "5d"
 
+    rich_description = _INDICATOR_DESCRIPTION_MAP.get(token) or _INDICATOR_DESCRIPTION_MAP.get(t)
     if symbol:
         subject = _humanize_symbol(symbol)
-        label = f"{subject} · {indicator_label}"
-        description = f"{subject} — {indicator_label}"
+        # Avoid redundant "Copper Futures · Copper miners vs. futures" prefix when indicator is self-describing
+        if t in {"miner_copper_lead_5d", "macro_equity_lead_1d", "fx_copper_val_20d", "emfx_stretch_10d", "metal_pl_spread_10d"}:
+            label = indicator_label
+        else:
+            label = f"{subject} · {indicator_label}"
+        description = rich_description or f"{subject} — {indicator_label}"
     else:
         label = indicator_label[:1].upper() + indicator_label[1:]
-        description = label
+        description = rich_description or label
 
     return {
         "label": label,
