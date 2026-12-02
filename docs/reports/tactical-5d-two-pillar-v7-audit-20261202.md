@@ -170,23 +170,25 @@ cd backend; py -3 scripts/benchmark_tactical_5d_paket_a.py --output $env:TEMP\co
 
 ## 7. Post-Audit Hardening Addendum (2026-12-02)
 
-Following the independent forensic audit across both Tactical 5D (`v7`) and Long-Term (`lt_committee_v5`), the following structural hardening fixes were implemented and verified on the 17.5-year zero-leakage benchmark (`bench_17y.db`):
+Following the independent forensic audit and multi-offset independent-weeks ablation across both Tactical 5D (`v7`) and Long-Term (`lt_committee_v5`), the following structural hardening fixes were implemented and verified on the 17.5-year zero-leakage benchmark (`bench_17y.db`):
 
 1. **Strict Settlement Boundaries (`train_end_pos - horizon`):** Eliminated the 1-bar off-by-one boundary overshoot in `tactical_5d.py` and `volatility_stress.py` (now matching `hybrid.py`'s exclusive `train_end_pos - h`), enforced `< n - h` settled validation indices, and aligned `trainer.py`'s fallback split bounds.
-2. **Purged K=5 OOF Head 1B Stacking:** Replaced in-sample linear prior predictions inside `fit_tactical_5d_engine` with strictly purged K=5 chronological OOF predictions (`±5d` embargo) for both the 6-feature financial Ridge and 3-feature physical Ridge pillars, balancing pillar weights (~50/50) and eliminating in-sample stacking optimism.
+2. **Head 1B Stacking Ablation (Tested & Rejected K-Fold Block OOF):** Tested `K=5`, `K=20`, and `K=40` purged OOF replacement for `z_dir` / `z_phys` across all 5 weekday offsets (`5 × 400` non-overlapping weeks). Because both sign-constrained linear Ridge pillars have effective `df / N < 0.002` (`alpha = 45 / 120` on 3–6 features over `2,100–3,900` rows), contiguous block removal across non-stationary copper supercycles injected regime-shift bias and monotonically degraded 5-offset Active Sharpe (`0.5118` / `0.5080` / `0.4972` vs `0.6264`), Prob-Weighted Sharpe (`0.5237` / `0.6033` / `0.6162` vs `0.6640`), LogLoss (`1.07891` → `1.07724`), and Brier (`0.65379` → `0.65263`) $\to$ **rejected** in favor of scale-consistent full-train Ridge projections.
 3. **Settled-Close Conditional Targets & Honest Unconditional Expectation:** Aligned `cond_bull_ret` / `cond_bear_ret` with `breakout_settled_close` (`(y_cls != 1) & (r_5d > 0 / < 0)`), removed the `0.75*core + 0.75*phys + 0.20*theta` (`* 1.4`) leverage block in `expected_return_unconditional` in favor of pure `clip(p_bull * cond_bull_ret - p_bear * cond_bear_ret, -0.12, 0.12)`, and calibrated `invalidation_mult = 1.05` (with `0.80` legacy fallback).
 4. **Horizon Inversion Documented:** Explicitly documented in `physical_feeds.py` that `phys_lme_spread_pct = -1` at the 5D horizon reflects short-squeeze exhaustion mean-reversion (2010–2018 IC=`-0.0625`, 2018–2026 IC=`-0.0341`), contrasting with `+1` structural scarcity at Long-Term 60D–120D.
 5. **4-Path Backtest Parity & Benchmark Apples-to-Apples:** Wired `tactical_5d` `skew_tilt` into `TFTBacktestRunner.run_backtest`, widened Asymmetric CQR upper bounds (`k_80_lo/hi` to `[0.80, 1.50]` while retaining `shrink_k = 0.55`), centered both CQR cones on the identical Linear+Theta proxy (`q50_old`) in `benchmark_tactical_5d_paket_a.py`, and replaced global OOS median vol scaling with strictly causal fold-train median volatility.
 
-### Post-Hardening 17.5-Year OOS Benchmark Delta (`2,000 OOS days / 400 non-overlapping weeks`)
+### Post-Hardening 17.5-Year OOS Benchmark & Multi-Offset Independent Weeks Delta
 
-| Metric | Pre-Hardening `v7` | Post-Hardening `v7` |
+| Metric | Pre-Hardening `v7` (`dd1079d`) | Post-Hardening `v7` |
 | --- | ---: | ---: |
-| Mutant Zero-Leakage (`feature_store` / `har_gjr` / `tactical_5d`) | `0.00e+00` | `0.00e+00` |
-| `Active DA` (Coverage) | `57.48%` (`31.75%`) | **`58.10%`** (`23.15%`) |
-| `Active RealHit40` / `TinyFalseHit` | `58.90%` / `1.33%` | **`61.45%`** / **`0.00%`** |
-| `Active Target Hit` vs `Invalidation Hit` | ~`48%` / ~`50%` (50w audit) | **`37.80%`** vs **`30.89%`** (2,000d OOS) |
-| `Active 4bp Sharpe` / `Sortino` | `0.8833` / `1.6495` | **`1.0311`** / **`1.8598`** |
-| `Active 4bp Profit Factor` / `MDD` | `1.8748` / `-15.56%` | **`2.1771`** / **`-12.60%`** |
-| `Active 8bp Sharpe` / `Profit Factor` | `0.8290` / `1.7910` | **`0.9683`** / **`2.0537`** |
-| `Asymmetric CQR Winkler 80` (same `q50_old` center) | `0.12664` (diff center) | **`0.12682`** vs Sym `0.12699` |
+| Mutant Zero-Leakage (`feature_store` / `har_gjr` / `tactical_5d`) | `0.00e+00` | **`0.00e+00`** |
+| 3-Class `LogLoss` / `Brier` *(Climatology: `1.09025` / `0.66143`)* | `1.07723` / `0.65262` | **`1.07724`** / **`0.65263`** |
+| `Unconditional DA` (`E[R]` pure probabilistic vs old 1.70x–2.38x hack) | `54.65%` *(hack)* | **`53.95%`** *(honest, +2.45 pp vs proxy)* |
+| `Active DA` / Coverage *(min fold `17.6%`)* | `57.48%` / `31.75%` | **`57.48%`** / **`31.75%`** |
+| **5-Offset Independent Weeks: Target Hit vs Invalidation Hit** | `35.77%` vs `43.41%` | **`34.99%` vs `34.43%`** (`-8.98 pp` stop-outs) |
+| **5-Offset Independent Weeks: Active `4bp` Sharpe / PF** | `0.6265` / `1.5427` | **`0.6264`** / **`1.5426`** |
+| **5-Offset Independent Weeks: Prob `4bp` Sharpe / PF** | `0.6646` / `1.3934` | **`0.6640`** / **`1.3931`** |
+| Single-Offset `400w` Causal Vol Active `4bp`: Sharpe / PF / MDD | `0.8833` / `1.8748` / `-15.56%` | **`0.9027`** / **`1.9015`** / **`-13.60%`** |
+| Single-Offset `400w` Causal Vol Prob `4bp`: Sharpe / PF / MDD | `0.9467` / `1.6134` / `-4.87%` | **`1.0122`** / **`1.6480`** / **`-4.26%`** |
+| `Asymmetric CQR Winkler 80` / `CRPS Skill` *(same `q50_old` center)* | `0.12664` *(diff center)* | **`0.12674` / `-0.0051`** vs Sym `0.12699` / `-0.0061` |

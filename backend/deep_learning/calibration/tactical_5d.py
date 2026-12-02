@@ -643,100 +643,6 @@ def _brier_3class(probs: np.ndarray, y_cls: np.ndarray) -> float:
     return float(np.mean(np.sum((probs - onehot) ** 2, axis=1)))
 
 
-def _compute_purged_oof_linear_prior(
-    master_df: pd.DataFrame,
-    *,
-    train_slice_end: int,
-    prior_params: Optional[Mapping[str, Any]],
-    horizon: int,
-    ridge_alpha: float,
-    target_col: str = "target_5d_log_return",
-    n_splits: int = 5,
-    min_fold_samples: int = 40,
-) -> Optional[np.ndarray]:
-    """Generate purged K-fold OOF predictions strictly inside ``[:train_slice_end]``.
-
-    Eliminates in-sample stacking optimism when fitting Head 1B (and Head 1A / Excursion
-    heads) on top of 6-feature financial Ridge and 3-feature physical Ridge priors while
-    preserving strict causality (no row >= ``train_slice_end`` is ever read).
-    """
-    if (
-        not isinstance(prior_params, Mapping)
-        or not bool(prior_params.get("enabled", False))
-        or train_slice_end < max(int(min_fold_samples) + 2 * max(int(horizon), 1), 80)
-        or target_col not in master_df.columns
-    ):
-        return None
-
-    from deep_learning.calibration.hybrid import (
-        _resolve_feature_column,
-        _solve_sign_constrained_ridge,
-    )
-
-    feats = list(prior_params.get("features") or [])
-    if not feats:
-        return None
-    resolved_cols: list[str] = []
-    for f in feats:
-        col = _resolve_feature_column(master_df, str(f))
-        if col is None:
-            return None
-        resolved_cols.append(col)
-
-    sub_df = master_df.iloc[:train_slice_end]
-    X_raw = sub_df[resolved_cols].apply(pd.to_numeric, errors="coerce").to_numpy(dtype=np.float64)
-    y_raw = pd.to_numeric(sub_df[target_col], errors="coerce").to_numpy(dtype=np.float64)
-    finite_x = np.isfinite(X_raw).all(axis=1)
-    finite_xy = finite_x & np.isfinite(y_raw)
-    if int(finite_xy.sum()) < max(int(min_fold_samples) + 20, 60):
-        return None
-
-    raw_signs = list(prior_params.get("sign_constraints") or [])
-    signs = [int(raw_signs[j]) if j < len(raw_signs) else 0 for j in range(len(resolved_cols))]
-    alpha = max(float(prior_params.get("ridge_alpha", ridge_alpha) or ridge_alpha), 1e-6)
-    h = max(int(horizon), 1)
-    k_folds = max(int(n_splits), 2)
-    edges = np.linspace(0, train_slice_end, k_folds + 1, dtype=int)
-    oof = np.zeros(train_slice_end, dtype=np.float64)
-    idx_all = np.arange(train_slice_end, dtype=int)
-
-    for b in range(k_folds):
-        b_start = int(edges[b])
-        b_end = int(edges[b + 1])
-        if b_end <= b_start:
-            continue
-        fit_mask = finite_xy & ((idx_all < (b_start - h)) | (idx_all >= (b_end + h)))
-        if int(fit_mask.sum()) < int(min_fold_samples):
-            continue
-        X_f = X_raw[fit_mask]
-        y_f = y_raw[fit_mask]
-        if float(np.std(y_f)) <= 1e-8:
-            continue
-        mean = np.mean(X_f, axis=0)
-        scale = np.std(X_f, axis=0)
-        active_cols = np.isfinite(scale) & (scale > 1e-8)
-        if int(active_cols.sum()) == 0:
-            continue
-        safe_scale = np.where(active_cols, scale, 1.0)
-        Xs_f = np.clip((X_f - mean) / safe_scale, -4.0, 4.0)
-        Xs_f[:, ~active_cols] = 0.0
-        yc_f = y_f - float(np.mean(y_f))
-        w = _solve_sign_constrained_ridge(Xs_f, yc_f, alpha, signs)
-        w = np.where(active_cols, w, 0.0)
-
-        val_slice = slice(b_start, b_end)
-        X_v = X_raw[val_slice]
-        ok_v = finite_x[val_slice]
-        if np.any(ok_v):
-            Xs_v = np.clip((X_v[ok_v] - mean) / safe_scale, -4.0, 4.0)
-            Xs_v[:, ~active_cols] = 0.0
-            oof_blk = np.zeros(b_end - b_start, dtype=np.float64)
-            oof_blk[ok_v] = Xs_v @ w
-            oof[val_slice] = oof_blk
-
-    return oof
-
-
 def fit_tactical_5d_engine(
     master_df: pd.DataFrame,
     *,
@@ -818,47 +724,12 @@ def fit_tactical_5d_engine(
         phys_linear_prior=phys_linear_prior,
     )
 
-    # Replace in-sample linear prior columns on the training slice with purged K-fold
-    # OOF predictions so Head 1B/1A/Excursion stacking sees unbiased pillar strengths.
-    X_brk_fit = X_brk_all[:train_slice_end].copy()
-    X_dir_fit = X_dir_all[:train_slice_end].copy()
-    X_exc_fit = X_exc_all[:train_slice_end].copy()
-    sig_tr_safe = np.maximum(sigma_5d_all[:train_slice_end], DEFAULT_SIGMA_FLOOR)
-    sig_tr_clip = np.clip(sig_tr_safe, DEFAULT_SIGMA_FLOOR, 0.25)
-
-    oof_dir = _compute_purged_oof_linear_prior(
-        master_df,
-        train_slice_end=train_slice_end,
-        prior_params=dir_linear_prior,
-        horizon=h,
-        ridge_alpha=45.0,
-    )
-    if oof_dir is not None:
-        z_dir_oof = np.clip(np.nan_to_num(oof_dir, nan=0.0) / sig_tr_safe, -4.0, 4.0)
-        if "abs_z_dir" in BREAKOUT_FEATURE_NAMES:
-            X_brk_fit[:, BREAKOUT_FEATURE_NAMES.index("abs_z_dir")] = np.abs(z_dir_oof)
-        if "z_dir" in DIRECTION_FEATURE_NAMES:
-            X_dir_fit[:, DIRECTION_FEATURE_NAMES.index("z_dir")] = z_dir_oof
-        if "z_dir_sigma" in EXCURSION_FEATURE_NAMES:
-            X_exc_fit[:, EXCURSION_FEATURE_NAMES.index("z_dir_sigma")] = np.clip(
-                z_dir_oof * sig_tr_clip, -0.15, 0.15
-            )
-
-    oof_phys = _compute_purged_oof_linear_prior(
-        master_df,
-        train_slice_end=train_slice_end,
-        prior_params=phys_linear_prior,
-        horizon=h,
-        ridge_alpha=120.0,
-    )
-    if oof_phys is not None:
-        z_phys_oof = np.clip(np.nan_to_num(oof_phys, nan=0.0) / sig_tr_safe, -4.0, 4.0)
-        if "z_phys" in DIRECTION_FEATURE_NAMES:
-            X_dir_fit[:, DIRECTION_FEATURE_NAMES.index("z_phys")] = z_phys_oof
-        if "z_phys_sigma" in EXCURSION_FEATURE_NAMES:
-            X_exc_fit[:, EXCURSION_FEATURE_NAMES.index("z_phys_sigma")] = np.clip(
-                z_phys_oof * sig_tr_clip, -0.15, 0.15
-            )
+    # Both linear pillars are strongly L2-regularized sign-constrained linear models
+    # (3–6 features, alpha=45/120, effective df/N < 0.002), so full-train projection
+    # preserves exact train/val/live scale parity without K-fold regime-ablation bias.
+    X_brk_fit = X_brk_all[:train_slice_end]
+    X_dir_fit = X_dir_all[:train_slice_end]
+    X_exc_fit = X_exc_all[:train_slice_end]
 
     y_cls_tr = targets["y_cls"][:train_slice_end]
     r_tr = targets["r_5d"][:train_slice_end]
@@ -1100,7 +971,6 @@ def fit_tactical_5d_engine(
         "excursion_mode": "affine_return",
         "barrier_scale_mode": "rv20_5d",
         "dir_target_mode": "breakout_settled_close",
-        "head1b_stacking_mode": "purged_oof_k5" if (oof_dir is not None or oof_phys is not None) else "in_sample",
         "physical_pillar_enabled": phys_enabled,
         "horizon": int(h),
         "barrier_kappa": float(barrier_kappa),

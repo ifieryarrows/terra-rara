@@ -499,7 +499,6 @@ def test_tactical_5d_zero_off_by_one_purge_gap_0_and_honest_expectation() -> Non
     tac_clean = fit_tactical_5d_engine(df, train_end_pos=train_end_pos, har_gjr_params=har_clean, horizon=5)
     tac_mut = fit_tactical_5d_engine(df_mut, train_end_pos=train_end_pos, har_gjr_params=har_mut, horizon=5)
     assert tac_clean["enabled"] is True and tac_mut["enabled"] is True
-    assert tac_clean["head1b_stacking_mode"] == "purged_oof_k5"
     assert tac_clean["invalidation_mult"] == pytest.approx(1.05, abs=1e-9)
     np.testing.assert_allclose(tac_clean["dir_coef"], tac_mut["dir_coef"], atol=1e-12)
     np.testing.assert_allclose(tac_clean["brk_coef"], tac_mut["brk_coef"], atol=1e-12)
