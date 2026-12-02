@@ -11,10 +11,10 @@ const PEAK_CHIP_LIMIT = 3;
 const EMPTY_STATE_TEXT = 'Model focus will appear after the next model refresh.';
 
 const STAGE_WIDTH = 360;
-const STAGE_HEIGHT = 132;
+const STAGE_HEIGHT = 112;
 const WAVE_LEFT = 12;
 const WAVE_RIGHT = 348;
-const PEAK_Y = 18;
+const PEAK_Y = 14;
 const BASELINE_Y = 104;
 
 function finiteNumber(value: unknown): number | null {
@@ -74,58 +74,7 @@ interface PeakSession {
   weight: number;
 }
 
-function FeatureTemplateCard({
-  entry,
-  rank,
-  total,
-}: {
-  entry: ExplainFeatureEntry;
-  rank: number;
-  total: number;
-}) {
-  const weight = finiteNumber(entry.weight);
-  const recent = recentLine(entry.recent);
-  const category = entry.category ? (driverCategoryLabel[entry.category] || driverCategoryLabel.Other) : 'Signal';
-  const horizonText = entry.time_horizon ? `${entry.time_horizon}` : 'Input';
-  return (
-    <div className="cm-focus-template-card" role="region" aria-label="Selected signal details" data-testid="model-focus-feature-card">
-      <div className="cm-focus-template-head">
-        <span>SIGNAL #{rank} OF {total}</span>
-        <span>{category.toUpperCase()} · {horizonText.toUpperCase()}</span>
-      </div>
-      <div className="cm-focus-template-title">
-        <strong title={entry.feature || undefined}>{entry.label || entry.feature}</strong>
-      </div>
-      {entry.description && <p className="text-xs text-slate-300 leading-relaxed">{entry.description}</p>}
-      <div className="cm-focus-template-metrics">
-        <div>
-          <small>Weight</small>
-          <span>{weight === null ? '—' : `${(weight * 100).toFixed(1)}%`}</span>
-        </div>
-        <div>
-          <small>Recent Move</small>
-          <span>{recent ?? '—'}</span>
-        </div>
-        <div>
-          <small>As Of</small>
-          <span>{entry.recent?.as_of || 'Latest'}</span>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function FeatureSlotPlaceholder({ count }: { count: number }) {
-  return (
-    <div className="cm-focus-template-card" role="region" aria-label="Signal inspector">
-      <p className="text-xs text-slate-400 leading-relaxed">
-        Hover or select one of the {count} signals above to inspect its recent move and weight.
-      </p>
-    </div>
-  );
-}
-
-/** Isolates signal row hover/focus state so it never re-renders the attention profile below. */
+/** Static list of top 5D signals with inline descriptions (no hover popout/empty slot). */
 const VsnEncoderSection = memo(function VsnEncoderSection({
   topEncoder,
   maxEncoderWeight,
@@ -133,11 +82,8 @@ const VsnEncoderSection = memo(function VsnEncoderSection({
   topEncoder: ExplainFeatureEntry[];
   maxEncoderWeight: number;
 }) {
-  const [hoveredFeatureIdx, setHoveredFeatureIdx] = useState<number | null>(null);
-  const activeFeature = hoveredFeatureIdx !== null ? topEncoder[hoveredFeatureIdx] : null;
-
   return (
-    <div className="space-y-2.5" onMouseLeave={() => setHoveredFeatureIdx(null)}>
+    <div className="space-y-2.5">
       <div className="flex items-center justify-between gap-2">
         <span className="text-xs font-mono uppercase tracking-widest text-slate-400">
           Top Signals
@@ -150,16 +96,10 @@ const VsnEncoderSection = memo(function VsnEncoderSection({
         {topEncoder.map((entry, index) => {
           const weight = finiteNumber(entry.weight);
           const recent = recentLine(entry.recent);
-          const isActive = hoveredFeatureIdx === index;
           return (
             <div
               key={entry.feature || index}
-              tabIndex={0}
-              data-active={isActive ? 'true' : undefined}
-              className="cm-focus-vsn-row group"
-              onMouseEnter={() => setHoveredFeatureIdx(index)}
-              onFocus={() => setHoveredFeatureIdx(index)}
-              onBlur={() => setHoveredFeatureIdx(null)}
+              className="cm-focus-vsn-row"
             >
               <div className="flex justify-between items-start mb-1 gap-3">
                 <div className="flex items-start gap-2 min-w-0 flex-1">
@@ -168,7 +108,7 @@ const VsnEncoderSection = memo(function VsnEncoderSection({
                       {driverCategoryLabel[entry.category] || driverCategoryLabel.Other}
                     </span>
                   )}
-                  <span className="text-xs text-gray-300 group-hover:text-copper-400 transition-colors min-w-0 flex-1 whitespace-normal break-words leading-relaxed">
+                  <span className="text-xs text-gray-200 min-w-0 flex-1 whitespace-normal break-words leading-relaxed">
                     {entry.label || entry.feature}
                   </span>
                 </div>
@@ -192,36 +132,19 @@ const VsnEncoderSection = memo(function VsnEncoderSection({
           );
         })}
       </div>
-      <div className="cm-focus-feature-slot">
-        {activeFeature && hoveredFeatureIdx !== null ? (
-          <FeatureTemplateCard
-            entry={activeFeature}
-            rank={hoveredFeatureIdx + 1}
-            total={topEncoder.length}
-          />
-        ) : (
-          <FeatureSlotPlaceholder count={topEncoder.length} />
-        )}
-      </div>
     </div>
   );
 });
 
-/** Static SVG layer (grid, density wave, 60 pillars); never re-renders on bar hover. */
+/** Static SVG wave & grid layer using non-scaling strokes so lines stay razor-sharp at any width. */
 const AttentionWaveBackdrop = memo(function AttentionWaveBackdrop({
   uid,
   waveGeometry,
   peakIndexSet,
-  attentionLength,
-  windowStart,
-  stepDayNumber,
 }: {
   uid: string;
   waveGeometry: WaveGeometry;
   peakIndexSet: Set<number>;
-  attentionLength: number;
-  windowStart: string | null;
-  stepDayNumber: number | null;
 }) {
   return (
     <>
@@ -249,7 +172,8 @@ const AttentionWaveBackdrop = memo(function AttentionWaveBackdrop({
             y2={BASELINE_Y}
             stroke="var(--cm-border)"
             strokeOpacity="0.35"
-            strokeWidth="0.75"
+            strokeWidth="1"
+            vectorEffect="non-scaling-stroke"
           />
         );
       })}
@@ -260,9 +184,10 @@ const AttentionWaveBackdrop = memo(function AttentionWaveBackdrop({
         y1={waveGeometry.uniformY}
         y2={waveGeometry.uniformY}
         stroke="var(--cm-muted)"
-        strokeDasharray="3 4"
+        strokeDasharray="4 5"
         strokeOpacity="0.45"
-        strokeWidth="0.9"
+        strokeWidth="1"
+        vectorEffect="non-scaling-stroke"
       />
       <line
         x1={WAVE_LEFT}
@@ -272,6 +197,7 @@ const AttentionWaveBackdrop = memo(function AttentionWaveBackdrop({
         stroke="var(--cm-border)"
         strokeOpacity="0.85"
         strokeWidth="1"
+        vectorEffect="non-scaling-stroke"
       />
 
       <path d={waveGeometry.areaPath} fill={`url(#${uid}-wave)`} />
@@ -279,46 +205,28 @@ const AttentionWaveBackdrop = memo(function AttentionWaveBackdrop({
         d={waveGeometry.curveLine}
         fill="none"
         stroke={`url(#${uid}-stroke)`}
-        strokeWidth="1.5"
+        strokeWidth="1.75"
         strokeLinejoin="round"
+        vectorEffect="non-scaling-stroke"
       />
 
       {waveGeometry.pts.map((pt, idx) => {
         const isPeak = peakIndexSet.has(idx);
         return (
-          <g key={idx}>
-            <line
-              x1={pt.x}
-              x2={pt.x}
-              y1={pt.y}
-              y2={BASELINE_Y}
-              stroke={isPeak ? 'var(--cm-copper)' : 'var(--cm-forecast)'}
-              strokeOpacity={isPeak ? 0.82 : 0.24 + pt.ratio * 0.34}
-              strokeWidth={isPeak ? 1.85 : 1.15}
-              strokeLinecap="round"
-            />
-            {isPeak && (
-              <circle
-                cx={pt.x}
-                cy={pt.y}
-                r="2.2"
-                fill="var(--cm-copper)"
-                fillOpacity="0.9"
-              />
-            )}
-          </g>
+          <line
+            key={idx}
+            x1={pt.x}
+            x2={pt.x}
+            y1={pt.y}
+            y2={BASELINE_Y}
+            stroke={isPeak ? 'var(--cm-copper)' : 'var(--cm-forecast)'}
+            strokeOpacity={isPeak ? 0.85 : 0.28 + pt.ratio * 0.34}
+            strokeWidth={isPeak ? 2.5 : 1.5}
+            strokeLinecap="round"
+            vectorEffect="non-scaling-stroke"
+          />
         );
       })}
-
-      <text x={WAVE_LEFT} y="121" fill="var(--cm-muted)" fontSize="8" fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace">
-        {windowStart || `-${attentionLength}D`}
-      </text>
-      <text x={(WAVE_LEFT + WAVE_RIGHT) / 2} y="121" textAnchor="middle" fill="var(--cm-muted)" fontSize="7.5" fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace" opacity="0.82">
-        AVERAGE
-      </text>
-      <text x={WAVE_RIGHT} y="121" textAnchor="end" fill="var(--cm-copper)" fontSize="8" fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace" fontWeight="600">
-        {stepDayNumber ? `DAY ${stepDayNumber}` : '5D'}
-      </text>
     </>
   );
 });
@@ -443,9 +351,6 @@ const AttentionProfileSection = memo(function AttentionProfileSection({
               uid={uid}
               waveGeometry={waveGeometry}
               peakIndexSet={peakIndexSet}
-              attentionLength={attentionBars.length}
-              windowStart={windowStart}
-              stepDayNumber={stepDayNumber}
             />
             {activePt && (
               <g>
@@ -456,23 +361,50 @@ const AttentionProfileSection = memo(function AttentionProfileSection({
                   y2={BASELINE_Y}
                   stroke="#f7dcb8"
                   strokeOpacity="0.98"
-                  strokeWidth="2.4"
+                  strokeWidth="2.5"
                   strokeLinecap="round"
+                  vectorEffect="non-scaling-stroke"
                 />
                 <line
                   x1={activePt.x}
                   x2={activePt.x}
-                  y1="8"
+                  y1="6"
                   y2={BASELINE_Y + 4}
                   stroke="#f7dcb8"
                   strokeOpacity="0.45"
-                  strokeDasharray="2 3"
+                  strokeWidth="1"
+                  strokeDasharray="3 4"
+                  vectorEffect="non-scaling-stroke"
                 />
-                <circle cx={activePt.x} cy={activePt.y} r="4.2" fill="var(--cm-bg)" stroke="#f7dcb8" strokeWidth="1.75" />
-                <circle cx={activePt.x} cy={activePt.y} r="1.8" fill="var(--cm-copper)" />
               </g>
             )}
           </svg>
+        )}
+
+        {/* Crisp HTML circular markers (never distorted by SVG horizontal stretch) */}
+        {waveGeometry &&
+          waveGeometry.pts.map((pt, idx) =>
+            peakIndexSet.has(idx) && idx !== activeSessionIdx ? (
+              <span
+                key={`peak-dot-${idx}`}
+                aria-hidden="true"
+                className="pointer-events-none absolute h-1.5 w-1.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-[#dda174]/90"
+                style={{
+                  left: `${(pt.x / STAGE_WIDTH) * 100}%`,
+                  top: `${(pt.y / STAGE_HEIGHT) * 100}%`,
+                }}
+              />
+            ) : null,
+          )}
+        {activePt && (
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-[#f7dcb8] bg-[#060a11] shadow-[0_0_8px_rgba(247,220,184,0.45)]"
+            style={{
+              left: `${(activePt.x / STAGE_WIDTH) * 100}%`,
+              top: `${(activePt.y / STAGE_HEIGHT) * 100}%`,
+            }}
+          />
         )}
 
         <div className="cm-model-focus-attention" role="group" aria-label="Encoder attention sessions">
@@ -493,6 +425,13 @@ const AttentionProfileSection = memo(function AttentionProfileSection({
             );
           })}
         </div>
+      </div>
+
+      {/* Crisp native HTML axis footer (zero SVG stretch distortion) */}
+      <div className="flex items-center justify-between px-1 text-[11px] font-mono text-slate-400 cm-tabular" aria-hidden="true">
+        <span>{windowStart || `-${attentionBars.length}D`}</span>
+        <span className="tracking-wider uppercase text-slate-500">Average</span>
+        <span className="font-semibold text-[#dda174]">{stepDayNumber ? `Day ${stepDayNumber}` : '5D'}</span>
       </div>
 
       {peakSessions.length > 0 && (

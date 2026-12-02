@@ -79,14 +79,11 @@ describe('ModelFocusPanel', () => {
     fireEvent.mouseEnter(bars[5]);
     expect(attentionCard).toHaveTextContent(attentionSeries[5].date!);
 
-    // Custom signal template card renders in a persistent slot and updates on hover
+    // Signal rows stay static with inline metadata and no hover popout card/empty slot
     const firstRow = screen.getByText('Copper close price').closest('.cm-focus-vsn-row')!;
     expect(firstRow).not.toHaveAttribute('title');
     fireEvent.mouseEnter(firstRow);
-    const featureCard = screen.getByTestId('model-focus-feature-card');
-    expect(featureCard).toBeVisible();
-    expect(featureCard).toHaveTextContent('Copper close price');
-    expect(featureCard).toHaveTextContent('SIGNAL #1 OF 5');
+    expect(screen.queryByTestId('model-focus-feature-card')).not.toBeInTheDocument();
 
     expect(screen.queryByText('Raw JSON')).not.toBeInTheDocument();
   });

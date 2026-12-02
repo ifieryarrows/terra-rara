@@ -116,10 +116,7 @@
 .cm-reliability-row small { display: block; margin-top: .4rem; color: var(--cm-muted); font-size: .75rem; }
 .cm-reliability-row strong { font-family: var(--cm-font-family); font-variant-numeric: tabular-nums; }
 .cm-commentary { max-height: 22rem; overflow: auto; overflow-wrap: anywhere; }
-.cm-focus-vsn-row { position: relative; padding: .45rem .55rem; border-left: 2px solid transparent; border-radius: 0 .35rem .35rem 0; transition: background-color 160ms ease, border-color 160ms ease; cursor: pointer; }
-.cm-focus-vsn-row:hover, .cm-focus-vsn-row:focus-visible, .cm-focus-vsn-row[data-active="true"] { border-left-color: var(--cm-copper); background: color-mix(in srgb, var(--cm-copper) 7%, transparent); outline: none; }
-.cm-focus-feature-slot { min-height: 9.25rem; display: flex; flex-direction: column; }
-.cm-focus-feature-slot > .cm-focus-template-card { flex: 1; align-content: start; }
+.cm-focus-vsn-row { position: relative; padding: .4rem .5rem; border-left: 2px solid transparent; border-radius: 0 .35rem .35rem 0; }
 #tft-focus { min-height: 50rem; }
 .cm-focus-template-card { display: grid; gap: .45rem; padding: .6rem 0 .6rem .95rem; border: 0; border-left: 2px solid var(--cm-copper); border-radius: 0; background: linear-gradient(90deg, color-mix(in srgb, var(--cm-copper) 6%, transparent), transparent 65%); color: var(--cm-text); font-size: .74rem; line-height: 1.5; }
 .cm-focus-template-card--forecast { border-left-color: var(--cm-forecast); background: linear-gradient(90deg, color-mix(in srgb, var(--cm-forecast) 6%, transparent), transparent 72%); }
