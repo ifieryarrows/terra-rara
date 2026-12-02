@@ -41,9 +41,11 @@ from long_term.model import (
     build_horizon_frame,
     compute_causal_shrinkage_alpha,
     compute_theta_components,
+    fit_causal_proba_calibration,
     fit_ensemble,
     predict_ensemble,
     regime_classes,
+    select_candidate_feature_universe,
     select_model_features,
 )
 from long_term.schemas import LongTermFoldMetrics, LongTermValidationSummary
@@ -57,6 +59,8 @@ class WalkForwardHorizonResult:
     oof_frame: pd.DataFrame = field(default_factory=pd.DataFrame)
     oof_cqr_score: float = 0.0
     oof_cqr_applied: bool = False
+    oof_proba_loc_scale: float = 0.60
+    oof_proba_sigma_scale: float = 0.88
 
 
 # ---------------------------------------------------------------------------
@@ -164,8 +168,8 @@ def _apply_causal_oof_calibration(
     oof: pd.DataFrame,
     horizon_weeks: int,
     params: LongTermModelParams,
-) -> tuple[np.ndarray, np.ndarray, np.ndarray, float, float, bool]:
-    """Apply strictly causal expanding OOF shrinkage and Gated Split-CQR."""
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, float, float, bool, np.ndarray, float, float]:
+    """Apply strictly causal expanding OOF shrinkage, overlap-aware Gated Split-CQR, and 3-class calibration."""
     n = len(oof)
     pos = oof["pos"].to_numpy(dtype=int)
     y = oof["y"].to_numpy(dtype=np.float64)
@@ -177,6 +181,16 @@ def _apply_causal_oof_calibration(
     pred_cal = np.empty(n, dtype=np.float64)
     q_shifted = np.empty((n, 5), dtype=np.float64)
     q_arr = np.empty((n, 5), dtype=np.float64)
+    p_qcal = np.empty((n, 3), dtype=np.float64)
+    train_ss_col = (
+        oof["train_sigma_scale"].to_numpy(dtype=np.float64)
+        if "train_sigma_scale" in oof.columns
+        else np.full(n, 0.88, dtype=np.float64)
+    )
+    cached_ls = 0.60
+    cached_ss = float(train_ss_col[0]) if n > 0 and np.isfinite(train_ss_col[0]) else 0.88
+    last_fit_end = -1
+    eff_min_proba = max(26, 4 * max(int(horizon_weeks), 1))
 
     for t in range(n):
         resolved_end = int(np.searchsorted(pos[:t], pos[t] - horizon_weeks, side="right"))
@@ -203,9 +217,32 @@ def _apply_causal_oof_calibration(
             y[:resolved_end] if resolved_end >= 20 else None,
             q_shifted[:resolved_end] if resolved_end >= 20 else None,
             sigma_h[:resolved_end] if resolved_end >= 20 else None,
+            overlap_weeks=horizon_weeks,
         )
         q_arr[t] = q_cqr[0]
         pred_cal[t] = float(q_arr[t, 2])
+
+        tr_ss_t = float(train_ss_col[t]) if np.isfinite(train_ss_col[t]) else 0.88
+        if resolved_end >= eff_min_proba and (last_fit_end < 0 or resolved_end - last_fit_end >= 4):
+            cached_ls, cached_ss = fit_causal_proba_calibration(
+                y[:resolved_end],
+                q_arr[:resolved_end],
+                sigma_h[:resolved_end],
+                params.regime_k,
+                horizon_weeks=horizon_weeks,
+                default_sigma_scale=tr_ss_t,
+            )
+            last_fit_end = resolved_end
+        elif resolved_end < eff_min_proba:
+            cached_ls = 0.60
+            cached_ss = tr_ss_t
+        p_qcal[t] = _quantiles_to_3class_proba(
+            q_arr[t : t + 1],
+            sigma_h[t : t + 1],
+            params.regime_k,
+            loc_scale=cached_ls,
+            sigma_scale=cached_ss,
+        )[0]
 
     final_alpha = (
         compute_causal_shrinkage_alpha(
@@ -223,9 +260,33 @@ def _apply_causal_oof_calibration(
     )
     q_all_shifted = np.sort(q_raw + (final_alpha * raw - raw)[:, None], axis=1)
     _, live_cqr_applied, live_cqr_score = apply_gated_split_cqr(
-        q_all_shifted[-1:], sigma_h[-1:], y, q_all_shifted, sigma_h
+        q_all_shifted[-1:],
+        sigma_h[-1:],
+        y,
+        q_all_shifted,
+        sigma_h,
+        overlap_weeks=horizon_weeks,
     )
-    return pred_cal, q_arr, alphas, final_alpha, live_cqr_score, live_cqr_applied
+    final_tr_ss = float(train_ss_col[-1]) if n > 0 and np.isfinite(train_ss_col[-1]) else 0.88
+    final_ls, final_ss = fit_causal_proba_calibration(
+        y,
+        q_arr,
+        sigma_h,
+        params.regime_k,
+        horizon_weeks=horizon_weeks,
+        default_sigma_scale=final_tr_ss,
+    )
+    return (
+        pred_cal,
+        q_arr,
+        alphas,
+        final_alpha,
+        live_cqr_score,
+        live_cqr_applied,
+        p_qcal,
+        final_ls,
+        final_ss,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -270,7 +331,11 @@ def run_horizon_walk_forward(
         prior = (prior + 1.0) / (prior.sum() + 3.0)
 
         q_mat_raw = pred.raw_quantiles if pred.raw_quantiles is not None else pred.quantiles
-        p_logit_te = fit.regime.predict_proba(frame.X[te])
+        if fit.tabm_prep is not None and fit.tabm_prep.selected_indices is not None:
+            X_f0_te = frame.X[te][:, fit.tabm_prep.selected_indices] if fit.tabm_prep.selected_indices else frame.X[te][:, :0]
+        else:
+            X_f0_te = frame.X[te]
+        p_logit_te = fit.regime.predict_proba(X_f0_te)
         cons_arr = (
             pred.consensus_agreement
             if pred.consensus_agreement is not None
@@ -302,6 +367,7 @@ def run_horizon_walk_forward(
                 "prior_bear": prior[0],
                 "prior_neut": prior[1],
                 "prior_bull": prior[2],
+                "train_sigma_scale": float(fit.proba_sigma_scale),
             }
         )
         for j, lvl in enumerate(QUANTILE_LEVELS):
@@ -313,9 +379,17 @@ def run_horizon_walk_forward(
         return None
 
     oof = pd.concat(records, ignore_index=True).sort_values("pos").reset_index(drop=True)
-    p, q_arr, alphas, final_alpha, live_cqr_score, live_cqr_applied = _apply_causal_oof_calibration(
-        oof, H, params
-    )
+    (
+        p,
+        q_arr,
+        alphas,
+        final_alpha,
+        live_cqr_score,
+        live_cqr_applied,
+        p_qcal,
+        final_proba_ls,
+        final_proba_ss,
+    ) = _apply_causal_oof_calibration(oof, H, params)
 
     oof["pred"] = p
     oof["shrinkage_alpha"] = alphas
@@ -324,9 +398,6 @@ def run_horizon_walk_forward(
     oof["q50"] = q_arr[:, 2]
     oof["q75"] = q_arr[:, 3]
     oof["q90"] = q_arr[:, 4]
-    p_qcal = _quantiles_to_3class_proba(
-        q_arr, oof["sigma_h"].to_numpy(dtype=np.float64), params.regime_k
-    )
     p_logit_oof = oof[["logit_bear", "logit_neut", "logit_bull"]].to_numpy(dtype=np.float64)
     proba_cal = blend_regime_proba(p_logit_oof, p_qcal, params.logit_weight)
     oof["p_bear"] = proba_cal[:, 0]
@@ -391,8 +462,9 @@ def run_horizon_walk_forward(
     madl_skill = float(np.mean(np.sign(p) * y) / max(float(np.mean(np.abs(y))), 1e-8))
     da_all = directional_accuracy(y, p)
     da_no = directional_accuracy(y[no], p[no])
+    da_mean = 0.5 * (da_all + da_no)
     dir_component = (
-        0.5 * float(np.clip((max(da_all, da_no) - 0.45) / 0.15, 0.0, 1.0))
+        0.5 * float(np.clip((da_mean - 0.45) / 0.15, 0.0, 1.0))
         + 0.5 * float(np.clip((sized_sharpe + 0.20) / 0.80, 0.0, 1.0))
     )
     amp_match = max(0.0, 1.0 - abs(mag_ratio - 0.55) / 0.55)
@@ -415,7 +487,7 @@ def run_horizon_walk_forward(
     port_r = vol_sized_portfolio_returns(y, p, sigma_h_arr, cost_bps=10.0)
     dcer_bps = certainty_equivalent_return_bps(port_r, spec.annualisation, nlags=max(1, H))
     dsr_val = deflated_sharpe_ratio(
-        sized_sharpe, port_r, n_trials=4, annualisation=spec.annualisation, effective_n=max(int(no.size), 6)
+        sized_sharpe, port_r, n_trials=12, annualisation=spec.annualisation, effective_n=max(int(no.size), 6)
     )
     ccc_val = lins_concordance_correlation(y, p)
     hi_conv_da = high_conviction_directional_accuracy(y, p, top_quantile=0.40)
@@ -540,6 +612,8 @@ def run_horizon_walk_forward(
         oof_frame=oof,
         oof_cqr_score=live_cqr_score,
         oof_cqr_applied=live_cqr_applied,
+        oof_proba_loc_scale=final_proba_ls,
+        oof_proba_sigma_scale=final_proba_ss,
     )
 
 
@@ -554,7 +628,9 @@ def run_purged_walk_forward_suite(
     )
     out: dict[str, WalkForwardHorizonResult] = {}
     for key, spec in HORIZONS.items():
-        features = select_model_features(panel, params, horizon_weeks=spec.weeks)
+        # Schema-only candidate universe so feature coverage & core-tier selection
+        # happen strictly fold-causally inside fit_ensemble(frame, tr, ...).
+        features = select_candidate_feature_universe(panel, horizon_weeks=spec.weeks)
         frame = build_horizon_frame(panel, spec, features)
         res = run_horizon_walk_forward(frame, theta, params=params, n_folds=n_folds)
         if res is not None:

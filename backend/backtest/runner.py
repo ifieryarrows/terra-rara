@@ -971,6 +971,11 @@ class TFTBacktestRunner:
             or (cqr_artifact.get("har_gjr") if isinstance(cqr_artifact, dict) else None)
             or {}
         )
+        tactical_5d_params = (
+            metadata.get("tactical_5d")
+            or (cqr_artifact.get("tactical_5d") if isinstance(cqr_artifact, dict) else None)
+            or {}
+        )
         self.last_split_dates = dict(split_dates)
         self.last_strict_oos_report = {}
         self.last_strict_oos_theta_comparison = {}
@@ -1325,12 +1330,34 @@ class TFTBacktestRunner:
         )
         actual_weekly = y_np[:, :horizon].sum(axis=1)
 
+        bt_skew_tilt = None
+        if len(pred_np) > 0 and isinstance(tactical_5d_params, dict) and tactical_5d_params.get("enabled"):
+            try:
+                from deep_learning.calibration.tactical_5d import (
+                    is_valid_tactical_5d_params,
+                    predict_tactical_5d,
+                )
+
+                if is_valid_tactical_5d_params(tactical_5d_params):
+                    df_origin_pos = np.asarray(origin_pos, dtype=int) + int(warmup_start)
+                    tac_bt = predict_tactical_5d(
+                        df,
+                        tactical_5d_params,
+                        har_gjr_params=har_gjr_params if isinstance(har_gjr_params, dict) else None,
+                        positions=df_origin_pos,
+                        stack_q50=weekly_q[:, median_idx],
+                    )
+                    bt_skew_tilt = tac_bt.get("skew_tilt")
+            except Exception as tac_bt_exc:
+                logger.debug("Backtest Tactical 5D skew_tilt skipped (fail-open): %s", tac_bt_exc)
+
         if cqr_artifact is not None:
             weekly_q = apply_weekly_cqr(
                 weekly_q,
                 quantiles=quantiles_tuple,
                 cqr_params=cqr_artifact,
                 realized_vol=vols,
+                skew_tilt=bt_skew_tilt,
             )
 
         # Restrict final scoring to OOS start onward (excluding warmup anchor overlaps if any)

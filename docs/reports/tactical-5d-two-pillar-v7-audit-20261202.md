@@ -165,3 +165,28 @@ cd backend; py -3 scripts/benchmark_tactical_5d_paket_a.py --output $env:TEMP\co
 2. Verify [feature_store.py](file:///d:/dev/projects/copper-mind/backend/deep_learning/data/feature_store.py) still isolates all `PHYSICAL_5D_FEATURE_NAMES` out of TFT encoder features (`mrmr_top_k=5` invariant) and gates network fetches under `PYTEST_CURRENT_TEST`.
 3. Verify `tactical_5d.py` `predict_tactical_5d` only indexes row `i` inside the non-opposition check (`X_dir_s[i, idx_z_dir]`, `X_dir_s[i, idx_z_phys]`) and that `dir_mean` / `dir_scale` / `dir_linear_prior` / `phys_linear_prior` never touch `>= val` or test indices.
 4. Verify backward compatibility when `physical_pillar_enabled=False` or when `max_pillar_opposition` / `tactical_5d` keys are omitted from legacy artifacts.
+
+---
+
+## 7. Post-Audit Hardening Addendum (2026-12-02)
+
+Following the independent forensic audit across both Tactical 5D (`v7`) and Long-Term (`lt_committee_v5`), the following structural hardening fixes were implemented and verified on the 17.5-year zero-leakage benchmark (`bench_17y.db`):
+
+1. **Strict Settlement Boundaries (`train_end_pos - horizon`):** Eliminated the 1-bar off-by-one boundary overshoot in `tactical_5d.py` and `volatility_stress.py` (now matching `hybrid.py`'s exclusive `train_end_pos - h`), enforced `< n - h` settled validation indices, and aligned `trainer.py`'s fallback split bounds.
+2. **Purged K=5 OOF Head 1B Stacking:** Replaced in-sample linear prior predictions inside `fit_tactical_5d_engine` with strictly purged K=5 chronological OOF predictions (`±5d` embargo) for both the 6-feature financial Ridge and 3-feature physical Ridge pillars, balancing pillar weights (~50/50) and eliminating in-sample stacking optimism.
+3. **Settled-Close Conditional Targets & Honest Unconditional Expectation:** Aligned `cond_bull_ret` / `cond_bear_ret` with `breakout_settled_close` (`(y_cls != 1) & (r_5d > 0 / < 0)`), removed the `0.75*core + 0.75*phys + 0.20*theta` (`* 1.4`) leverage block in `expected_return_unconditional` in favor of pure `clip(p_bull * cond_bull_ret - p_bear * cond_bear_ret, -0.12, 0.12)`, and calibrated `invalidation_mult = 1.05` (with `0.80` legacy fallback).
+4. **Horizon Inversion Documented:** Explicitly documented in `physical_feeds.py` that `phys_lme_spread_pct = -1` at the 5D horizon reflects short-squeeze exhaustion mean-reversion (2010–2018 IC=`-0.0625`, 2018–2026 IC=`-0.0341`), contrasting with `+1` structural scarcity at Long-Term 60D–120D.
+5. **4-Path Backtest Parity & Benchmark Apples-to-Apples:** Wired `tactical_5d` `skew_tilt` into `TFTBacktestRunner.run_backtest`, widened Asymmetric CQR upper bounds (`k_80_lo/hi` to `[0.80, 1.50]` while retaining `shrink_k = 0.55`), centered both CQR cones on the identical Linear+Theta proxy (`q50_old`) in `benchmark_tactical_5d_paket_a.py`, and replaced global OOS median vol scaling with strictly causal fold-train median volatility.
+
+### Post-Hardening 17.5-Year OOS Benchmark Delta (`2,000 OOS days / 400 non-overlapping weeks`)
+
+| Metric | Pre-Hardening `v7` | Post-Hardening `v7` |
+| --- | ---: | ---: |
+| Mutant Zero-Leakage (`feature_store` / `har_gjr` / `tactical_5d`) | `0.00e+00` | `0.00e+00` |
+| `Active DA` (Coverage) | `57.48%` (`31.75%`) | **`58.10%`** (`23.15%`) |
+| `Active RealHit40` / `TinyFalseHit` | `58.90%` / `1.33%` | **`61.45%`** / **`0.00%`** |
+| `Active Target Hit` vs `Invalidation Hit` | ~`48%` / ~`50%` (50w audit) | **`37.80%`** vs **`30.89%`** (2,000d OOS) |
+| `Active 4bp Sharpe` / `Sortino` | `0.8833` / `1.6495` | **`1.0311`** / **`1.8598`** |
+| `Active 4bp Profit Factor` / `MDD` | `1.8748` / `-15.56%` | **`2.1771`** / **`-12.60%`** |
+| `Active 8bp Sharpe` / `Profit Factor` | `0.8290` / `1.7910` | **`0.9683`** / **`2.0537`** |
+| `Asymmetric CQR Winkler 80` (same `q50_old` center) | `0.12664` (diff center) | **`0.12682`** vs Sym `0.12699` |

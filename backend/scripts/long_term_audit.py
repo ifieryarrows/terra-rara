@@ -150,8 +150,8 @@ def format_markdown_summary(audit_payload: dict[str, Any]) -> str:
 
     lines.extend(
         [
-            "| Horizon | Stance | Scenario / Hold Zone | Invalidation | q50 Median | OOS DA | NO-DA | RH40 | PF | CCC | R² | PI80 | Gate |",
-            "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+            "| Horizon | Stance | Scenario / Hold Zone | Invalidation | q50 Median | OOS DA | NO-DA | RH40 | ScenRH40 | PF | CCC | R² | PI80 | Gate |",
+            "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
         ]
     )
 
@@ -169,13 +169,14 @@ def format_markdown_summary(audit_payload: dict[str, Any]) -> str:
         q50_ret = fc.get("expected_return")
         q50_str = f"${float(q50_p):.2f} ({_fmt_pct(q50_ret, 1, True)})" if q50_p is not None else "n/a"
 
-        rh40 = val.get("scenario_rh40") if val.get("scenario_rh40") is not None else val.get("real_hit_40")
+        rh40 = val.get("real_hit_40")
+        scen_rh40 = val.get("scenario_rh40")
         gate_label = f"{'PASS' if gate.get('passed') else 'FAIL'} ({_fmt_num(gate.get('quality_score'), 1)})"
 
         lines.append(
             f"| **{hkey}** | `{stance}` | {zone} | {inv_str} | {q50_str} | "
             f"{_fmt_pct(val.get('directional_accuracy'), 1)} | {_fmt_pct(val.get('non_overlapping_da'), 1)} | "
-            f"{_fmt_pct(rh40, 1)} | {_fmt_num(val.get('scenario_profit_factor'), 2)} | "
+            f"{_fmt_pct(rh40, 1)} | {_fmt_pct(scen_rh40, 1)} | {_fmt_num(val.get('scenario_profit_factor'), 2)} | "
             f"{_fmt_num(val.get('ccc'), 3, True)} | {_fmt_pct(val.get('r2_zero'), 1, True)} | "
             f"{_fmt_pct(val.get('pi80_coverage'), 0)} | `{gate_label}` |"
         )

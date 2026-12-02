@@ -476,3 +476,57 @@ def test_two_pillar_non_opposition_guard_and_legacy_compat() -> None:
     legacy_rt.pop("max_pillar_opposition", None)
     out_legacy = predict_tactical_5d(df_case, legacy_rt, positions=[pos_oppose])
     assert out_legacy["stance"][0] == "BULLISH"
+
+
+def test_tactical_5d_zero_off_by_one_purge_gap_0_and_honest_expectation() -> None:
+    from deep_learning.calibration.volatility_stress import fit_har_gjr_volatility_stress
+
+    df = _synthetic_market_df(320, seed=53)
+    train_end_pos = 240  # exclusive boundary: train rows are [0..239]
+
+    # Mutate strictly on/after train_end_pos (simulating purge_gap=0 where val starts at 240)
+    df_mut = df.copy()
+    for col in df_mut.select_dtypes(include=[np.number]).columns:
+        df_mut.iloc[train_end_pos:, df_mut.columns.get_loc(col)] *= 1.85
+    df_mut["target_5d_log_return"] = np.log(df_mut["target_close"].shift(-5) / df_mut["target_close"])
+
+    har_clean = fit_har_gjr_volatility_stress(df, train_end_pos=train_end_pos, horizon=5)
+    har_mut = fit_har_gjr_volatility_stress(df_mut, train_end_pos=train_end_pos, horizon=5)
+    assert har_clean["enabled"] is True and har_mut["enabled"] is True
+    np.testing.assert_allclose(har_clean["vol_coef"], har_mut["vol_coef"], atol=1e-12)
+    assert har_clean["vol_intercept"] == pytest.approx(har_mut["vol_intercept"], abs=1e-12)
+
+    tac_clean = fit_tactical_5d_engine(df, train_end_pos=train_end_pos, har_gjr_params=har_clean, horizon=5)
+    tac_mut = fit_tactical_5d_engine(df_mut, train_end_pos=train_end_pos, har_gjr_params=har_mut, horizon=5)
+    assert tac_clean["enabled"] is True and tac_mut["enabled"] is True
+    assert tac_clean["head1b_stacking_mode"] == "purged_oof_k5"
+    assert tac_clean["invalidation_mult"] == pytest.approx(1.05, abs=1e-9)
+    np.testing.assert_allclose(tac_clean["dir_coef"], tac_mut["dir_coef"], atol=1e-12)
+    np.testing.assert_allclose(tac_clean["brk_coef"], tac_mut["brk_coef"], atol=1e-12)
+    np.testing.assert_allclose(tac_clean["mfe_coef"], tac_mut["mfe_coef"], atol=1e-12)
+
+    # Verify honest probabilistic expected_return_unconditional == clip(p_bull*cond_bull - p_bear*cond_bear)
+    out = predict_tactical_5d(df, tac_clean, har_gjr_params=har_clean, positions=np.arange(245, 300, dtype=int))
+    expected_uncond = np.clip(
+        out["p_bull"] * out["cond_bull_ret"] - out["p_bear"] * out["cond_bear_ret"],
+        -0.12,
+        0.12,
+    )
+    np.testing.assert_allclose(out["expected_return_unconditional"], expected_uncond, atol=1e-12)
+
+    # Disabled early returns consistently carry version == 7
+    empty_res = fit_tactical_5d_engine(df.iloc[:0], train_end_pos=0, horizon=5)
+    assert empty_res["enabled"] is False and empty_res["version"] == 7
+    short_res = fit_tactical_5d_engine(df.iloc[:40], train_end_pos=40, horizon=5)
+    assert short_res["enabled"] is False and short_res["version"] == 7
+
+
+def test_tft_backtest_runner_passes_tactical_skew_tilt_to_cqr() -> None:
+    """Verify 4-path parity: TFTBacktestRunner wires tactical_5d skew_tilt into apply_weekly_cqr."""
+    import inspect
+    from backtest.runner import TFTBacktestRunner
+
+    src = inspect.getsource(TFTBacktestRunner.run_backtest)
+    assert "tactical_5d_params" in src
+    assert "predict_tactical_5d" in src
+    assert "skew_tilt=bt_skew_tilt" in src

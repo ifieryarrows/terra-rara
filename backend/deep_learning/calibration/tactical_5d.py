@@ -94,6 +94,7 @@ DEFAULT_MIN_BREAKOUT_PROB = 0.45
 DEFAULT_MIN_SIGNAL_Z = 0.85
 DEFAULT_MAX_PILLAR_OPPOSITION = 0.15
 DEFAULT_SIGMA_FLOOR = 0.008
+DEFAULT_INVALIDATION_MULT = 1.05
 
 
 def _first_numeric_series(
@@ -642,11 +643,106 @@ def _brier_3class(probs: np.ndarray, y_cls: np.ndarray) -> float:
     return float(np.mean(np.sum((probs - onehot) ** 2, axis=1)))
 
 
+def _compute_purged_oof_linear_prior(
+    master_df: pd.DataFrame,
+    *,
+    train_slice_end: int,
+    prior_params: Optional[Mapping[str, Any]],
+    horizon: int,
+    ridge_alpha: float,
+    target_col: str = "target_5d_log_return",
+    n_splits: int = 5,
+    min_fold_samples: int = 40,
+) -> Optional[np.ndarray]:
+    """Generate purged K-fold OOF predictions strictly inside ``[:train_slice_end]``.
+
+    Eliminates in-sample stacking optimism when fitting Head 1B (and Head 1A / Excursion
+    heads) on top of 6-feature financial Ridge and 3-feature physical Ridge priors while
+    preserving strict causality (no row >= ``train_slice_end`` is ever read).
+    """
+    if (
+        not isinstance(prior_params, Mapping)
+        or not bool(prior_params.get("enabled", False))
+        or train_slice_end < max(int(min_fold_samples) + 2 * max(int(horizon), 1), 80)
+        or target_col not in master_df.columns
+    ):
+        return None
+
+    from deep_learning.calibration.hybrid import (
+        _resolve_feature_column,
+        _solve_sign_constrained_ridge,
+    )
+
+    feats = list(prior_params.get("features") or [])
+    if not feats:
+        return None
+    resolved_cols: list[str] = []
+    for f in feats:
+        col = _resolve_feature_column(master_df, str(f))
+        if col is None:
+            return None
+        resolved_cols.append(col)
+
+    sub_df = master_df.iloc[:train_slice_end]
+    X_raw = sub_df[resolved_cols].apply(pd.to_numeric, errors="coerce").to_numpy(dtype=np.float64)
+    y_raw = pd.to_numeric(sub_df[target_col], errors="coerce").to_numpy(dtype=np.float64)
+    finite_x = np.isfinite(X_raw).all(axis=1)
+    finite_xy = finite_x & np.isfinite(y_raw)
+    if int(finite_xy.sum()) < max(int(min_fold_samples) + 20, 60):
+        return None
+
+    raw_signs = list(prior_params.get("sign_constraints") or [])
+    signs = [int(raw_signs[j]) if j < len(raw_signs) else 0 for j in range(len(resolved_cols))]
+    alpha = max(float(prior_params.get("ridge_alpha", ridge_alpha) or ridge_alpha), 1e-6)
+    h = max(int(horizon), 1)
+    k_folds = max(int(n_splits), 2)
+    edges = np.linspace(0, train_slice_end, k_folds + 1, dtype=int)
+    oof = np.zeros(train_slice_end, dtype=np.float64)
+    idx_all = np.arange(train_slice_end, dtype=int)
+
+    for b in range(k_folds):
+        b_start = int(edges[b])
+        b_end = int(edges[b + 1])
+        if b_end <= b_start:
+            continue
+        fit_mask = finite_xy & ((idx_all < (b_start - h)) | (idx_all >= (b_end + h)))
+        if int(fit_mask.sum()) < int(min_fold_samples):
+            continue
+        X_f = X_raw[fit_mask]
+        y_f = y_raw[fit_mask]
+        if float(np.std(y_f)) <= 1e-8:
+            continue
+        mean = np.mean(X_f, axis=0)
+        scale = np.std(X_f, axis=0)
+        active_cols = np.isfinite(scale) & (scale > 1e-8)
+        if int(active_cols.sum()) == 0:
+            continue
+        safe_scale = np.where(active_cols, scale, 1.0)
+        Xs_f = np.clip((X_f - mean) / safe_scale, -4.0, 4.0)
+        Xs_f[:, ~active_cols] = 0.0
+        yc_f = y_f - float(np.mean(y_f))
+        w = _solve_sign_constrained_ridge(Xs_f, yc_f, alpha, signs)
+        w = np.where(active_cols, w, 0.0)
+
+        val_slice = slice(b_start, b_end)
+        X_v = X_raw[val_slice]
+        ok_v = finite_x[val_slice]
+        if np.any(ok_v):
+            Xs_v = np.clip((X_v[ok_v] - mean) / safe_scale, -4.0, 4.0)
+            Xs_v[:, ~active_cols] = 0.0
+            oof_blk = np.zeros(b_end - b_start, dtype=np.float64)
+            oof_blk[ok_v] = Xs_v @ w
+            oof[val_slice] = oof_blk
+
+    return oof
+
+
 def fit_tactical_5d_engine(
     master_df: pd.DataFrame,
     *,
     train_end_pos: int,
     val_origin_pos: Optional[np.ndarray | Sequence[int]] = None,
+    val_stack_q50: Optional[np.ndarray | Sequence[float]] = None,
     har_gjr_params: Optional[Mapping[str, Any]] = None,
     horizon: int = 5,
     barrier_kappa: float = DEFAULT_BARRIER_KAPPA,
@@ -657,18 +753,20 @@ def fit_tactical_5d_engine(
     min_breakout_prob: float = DEFAULT_MIN_BREAKOUT_PROB,
     min_signal_z: float = DEFAULT_MIN_SIGNAL_Z,
     max_pillar_opposition: Optional[float] = DEFAULT_MAX_PILLAR_OPPOSITION,
+    invalidation_mult: float = DEFAULT_INVALIDATION_MULT,
     min_train_samples: int = 120,
 ) -> dict[str, Any]:
     """Fit pure-JSON Two-Pillar Physical+Financial Paket A+B (v7) tactical 5D engine."""
     n = len(master_df)
     h = max(int(horizon), 1)
     if n == 0:
-        return {"version": 5, "enabled": False, "reason": "empty_dataframe", "n_train": 0}
+        return {"version": 7, "enabled": False, "reason": "empty_dataframe", "n_train": 0}
 
-    train_slice_end = max(0, min(int(train_end_pos) - h + 1, n))
+    # train_end_pos is exclusive ([0 .. train_end_pos - 1]), matching fit_causal_linear_prior.
+    train_slice_end = max(0, min(int(train_end_pos), n) - h)
     if train_slice_end < int(min_train_samples):
         return {
-            "version": 5,
+            "version": 7,
             "enabled": False,
             "reason": "insufficient_train_slice",
             "n_train": int(train_slice_end),
@@ -720,6 +818,48 @@ def fit_tactical_5d_engine(
         phys_linear_prior=phys_linear_prior,
     )
 
+    # Replace in-sample linear prior columns on the training slice with purged K-fold
+    # OOF predictions so Head 1B/1A/Excursion stacking sees unbiased pillar strengths.
+    X_brk_fit = X_brk_all[:train_slice_end].copy()
+    X_dir_fit = X_dir_all[:train_slice_end].copy()
+    X_exc_fit = X_exc_all[:train_slice_end].copy()
+    sig_tr_safe = np.maximum(sigma_5d_all[:train_slice_end], DEFAULT_SIGMA_FLOOR)
+    sig_tr_clip = np.clip(sig_tr_safe, DEFAULT_SIGMA_FLOOR, 0.25)
+
+    oof_dir = _compute_purged_oof_linear_prior(
+        master_df,
+        train_slice_end=train_slice_end,
+        prior_params=dir_linear_prior,
+        horizon=h,
+        ridge_alpha=45.0,
+    )
+    if oof_dir is not None:
+        z_dir_oof = np.clip(np.nan_to_num(oof_dir, nan=0.0) / sig_tr_safe, -4.0, 4.0)
+        if "abs_z_dir" in BREAKOUT_FEATURE_NAMES:
+            X_brk_fit[:, BREAKOUT_FEATURE_NAMES.index("abs_z_dir")] = np.abs(z_dir_oof)
+        if "z_dir" in DIRECTION_FEATURE_NAMES:
+            X_dir_fit[:, DIRECTION_FEATURE_NAMES.index("z_dir")] = z_dir_oof
+        if "z_dir_sigma" in EXCURSION_FEATURE_NAMES:
+            X_exc_fit[:, EXCURSION_FEATURE_NAMES.index("z_dir_sigma")] = np.clip(
+                z_dir_oof * sig_tr_clip, -0.15, 0.15
+            )
+
+    oof_phys = _compute_purged_oof_linear_prior(
+        master_df,
+        train_slice_end=train_slice_end,
+        prior_params=phys_linear_prior,
+        horizon=h,
+        ridge_alpha=120.0,
+    )
+    if oof_phys is not None:
+        z_phys_oof = np.clip(np.nan_to_num(oof_phys, nan=0.0) / sig_tr_safe, -4.0, 4.0)
+        if "z_phys" in DIRECTION_FEATURE_NAMES:
+            X_dir_fit[:, DIRECTION_FEATURE_NAMES.index("z_phys")] = z_phys_oof
+        if "z_phys_sigma" in EXCURSION_FEATURE_NAMES:
+            X_exc_fit[:, EXCURSION_FEATURE_NAMES.index("z_phys_sigma")] = np.clip(
+                z_phys_oof * sig_tr_clip, -0.15, 0.15
+            )
+
     y_cls_tr = targets["y_cls"][:train_slice_end]
     r_tr = targets["r_5d"][:train_slice_end]
     mfe_tr = targets["mfe_5d"][:train_slice_end]
@@ -730,22 +870,22 @@ def fit_tactical_5d_engine(
         & np.isfinite(mfe_tr)
         & np.isfinite(mae_tr)
         & np.isfinite(sigma_5d_all[:train_slice_end])
-        & np.isfinite(X_brk_all[:train_slice_end]).all(axis=1)
-        & np.isfinite(X_dir_all[:train_slice_end]).all(axis=1)
-        & np.isfinite(X_exc_all[:train_slice_end]).all(axis=1)
+        & np.isfinite(X_brk_fit).all(axis=1)
+        & np.isfinite(X_dir_fit).all(axis=1)
+        & np.isfinite(X_exc_fit).all(axis=1)
     )
     n_valid_tr = int(valid_tr.sum())
     if n_valid_tr < int(min_train_samples):
         return {
-            "version": 2,
+            "version": 7,
             "enabled": False,
             "reason": "insufficient_finite_targets",
             "n_train": n_valid_tr,
         }
 
-    X_brk_tr = X_brk_all[:train_slice_end][valid_tr]
-    X_dir_tr = X_dir_all[:train_slice_end][valid_tr]
-    X_exc_tr = X_exc_all[:train_slice_end][valid_tr]
+    X_brk_tr = X_brk_fit[valid_tr]
+    X_dir_tr = X_dir_fit[valid_tr]
+    X_exc_tr = X_exc_fit[valid_tr]
     y_cls_v = y_cls_tr[valid_tr]
     r_v = r_tr[valid_tr]
     mfe_v = mfe_tr[valid_tr]
@@ -755,7 +895,7 @@ def fit_tactical_5d_engine(
     unique_classes = np.unique(y_cls_v)
     if len(unique_classes) < 3:
         return {
-            "version": 2,
+            "version": 7,
             "enabled": False,
             "reason": f"missing_barrier_classes:{unique_classes.tolist()}",
             "n_train": n_valid_tr,
@@ -765,7 +905,7 @@ def fit_tactical_5d_engine(
     dir_mean, dir_scale, X_dir_tr_s = _fit_standard_scaler(X_dir_tr)
     exc_mean, exc_scale, X_exc_tr_s = _fit_standard_scaler(X_exc_tr)
 
-    # Chronological validation slices
+    # Chronological validation slices (strictly settled < n - h)
     X_brk_val_s: Optional[np.ndarray] = None
     X_dir_val_s: Optional[np.ndarray] = None
     X_exc_val_s: Optional[np.ndarray] = None
@@ -774,11 +914,18 @@ def fit_tactical_5d_engine(
     mfe_val: Optional[np.ndarray] = None
     mae_val: Optional[np.ndarray] = None
     sig_val: Optional[np.ndarray] = None
+    q50_val_aligned: Optional[np.ndarray] = None
     n_val = 0
 
     if val_origin_pos is not None:
-        raw_idx = np.asarray(val_origin_pos, dtype=int).reshape(-1)
-        raw_idx = raw_idx[(raw_idx >= 0) & (raw_idx < n)]
+        orig_idx = np.asarray(val_origin_pos, dtype=int).reshape(-1)
+        in_bounds = (orig_idx >= 0) & (orig_idx < max(n - h, 0))
+        raw_idx = orig_idx[in_bounds]
+        raw_q50_in: Optional[np.ndarray] = None
+        if val_stack_q50 is not None:
+            q50_tmp = np.asarray(val_stack_q50, dtype=np.float64).reshape(-1)
+            if len(q50_tmp) == len(orig_idx):
+                raw_q50_in = q50_tmp[in_bounds]
         if raw_idx.size > 0:
             yc_raw = targets["y_cls"][raw_idx]
             r_raw = targets["r_5d"][raw_idx]
@@ -807,6 +954,8 @@ def fit_tactical_5d_engine(
                 mfe_val = mfe_raw[ok_v]
                 mae_val = mae_raw[ok_v]
                 sig_val = sig_raw[ok_v]
+                if raw_q50_in is not None:
+                    q50_val_aligned = raw_q50_in[ok_v]
                 n_val = int(len(y_cls_val))
 
     # Head 1A: Breakout (y_cls != 1) vs Range (y_cls == 1)
@@ -856,9 +1005,12 @@ def fit_tactical_5d_engine(
         val_floor=0.0,
     )
 
-    # Conditional Bull & Bear direct affine return magnitudes
-    bull_tr_mask = y_cls_v == 2
-    bear_tr_mask = y_cls_v == 0
+    # Conditional Bull & Bear direct affine return magnitudes aligned with
+    # breakout_settled_close (Head 1B target: breakout AND settled close sign).
+    bull_settled_mask = brk_mask_tr & (r_v > 0.0)
+    bear_settled_mask = brk_mask_tr & (r_v < 0.0)
+    bull_tr_mask = bull_settled_mask if int(bull_settled_mask.sum()) >= 10 else (y_cls_v == 2)
+    bear_tr_mask = bear_settled_mask if int(bear_settled_mask.sum()) >= 10 else (y_cls_v == 0)
 
     cond_bull_coef, cond_bull_intercept, cond_bull_scale = _fit_ridge_affine_return(
         X_exc_tr_s,
@@ -911,10 +1063,24 @@ def fit_tactical_5d_engine(
             & (p_brk_v >= float(min_breakout_prob))
             & ((min_sz <= 0.0) | ((-z_sig_v) >= min_sz))
         )
-        if phys_enabled and max_pillar_opposition is not None and float(max_pillar_opposition) >= 0.0:
+        idx_z_dir_v = DIRECTION_FEATURE_NAMES.index("z_dir") if "z_dir" in DIRECTION_FEATURE_NAMES else None
+        idx_z_phys_v = DIRECTION_FEATURE_NAMES.index("z_phys") if "z_phys" in DIRECTION_FEATURE_NAMES else None
+        if (
+            phys_enabled
+            and max_pillar_opposition is not None
+            and float(max_pillar_opposition) >= 0.0
+            and idx_z_dir_v is not None
+            and idx_z_phys_v is not None
+        ):
             opp_tol = float(max_pillar_opposition)
-            is_bull = is_bull & (X_dir_val_s[:, 0] >= -opp_tol) & (X_dir_val_s[:, 1] >= -opp_tol)
-            is_bear = is_bear & ((-X_dir_val_s[:, 0]) >= -opp_tol) & ((-X_dir_val_s[:, 1]) >= -opp_tol)
+            is_bull = is_bull & (X_dir_val_s[:, idx_z_dir_v] >= -opp_tol) & (X_dir_val_s[:, idx_z_phys_v] >= -opp_tol)
+            is_bear = is_bear & ((-X_dir_val_s[:, idx_z_dir_v]) >= -opp_tol) & ((-X_dir_val_s[:, idx_z_phys_v]) >= -opp_tol)
+        if q50_val_aligned is not None and len(q50_val_aligned) == len(is_bull):
+            finite_q50 = np.isfinite(q50_val_aligned)
+            bull_veto = finite_q50 & (q50_val_aligned <= -0.005) & (p_bull_brk_v < float(dir_prob_threshold) + 0.04)
+            bear_veto = finite_q50 & (q50_val_aligned >= 0.005) & ((1.0 - p_bull_brk_v) < float(dir_prob_threshold) + 0.04)
+            is_bull = is_bull & (~bull_veto)
+            is_bear = is_bear & (~bear_veto)
         act_mask = is_bull | is_bear
         val_active_coverage = float(np.mean(act_mask))
         if np.any(act_mask):
@@ -934,6 +1100,7 @@ def fit_tactical_5d_engine(
         "excursion_mode": "affine_return",
         "barrier_scale_mode": "rv20_5d",
         "dir_target_mode": "breakout_settled_close",
+        "head1b_stacking_mode": "purged_oof_k5" if (oof_dir is not None or oof_phys is not None) else "in_sample",
         "physical_pillar_enabled": phys_enabled,
         "horizon": int(h),
         "barrier_kappa": float(barrier_kappa),
@@ -944,6 +1111,7 @@ def fit_tactical_5d_engine(
         "min_breakout_prob": float(min_breakout_prob),
         "min_signal_z": float(min_signal_z),
         "max_pillar_opposition": float(max_pillar_opposition) if max_pillar_opposition is not None else None,
+        "invalidation_mult": float(invalidation_mult),
         "dir_linear_prior": dict(dir_linear_prior) if isinstance(dir_linear_prior, dict) else {"enabled": False},
         "phys_linear_prior": dict(phys_linear_prior) if isinstance(phys_linear_prior, dict) else {"enabled": False},
         "brk_features": list(BREAKOUT_FEATURE_NAMES),
@@ -1179,51 +1347,13 @@ def predict_tactical_5d(
         cond_bear_ret = _eval_linear_pos("cond_bear_coef", "cond_bear_intercept", "cond_bear_scale", 0.45, 0.004, 0.25)
     excursion_asymmetry = mfe_5d / np.maximum(mae_5d, 1e-4)
 
-    # Continuous Two-Pillar Agree-Boost point forecast (orthogonal Core-6 + Physical + Theta),
-    # distinct from conditional breakout target (`cond_bull_ret` / `cond_bear_ret`).
-    pos_eval = pos if pos is not None else np.arange(len(df), dtype=int)
-    theta_idx = raw_names.index("theta_5d_prior") if "theta_5d_prior" in raw_names else None
-    theta_raw = (
-        np.clip(
-            np.nan_to_num(raw_mat[pos_eval, theta_idx], nan=0.0, posinf=0.0, neginf=0.0),
-            -0.25,
-            0.25,
-        )
-        if theta_idx is not None
-        else np.zeros(n_out, dtype=np.float64)
+    # Honest unconditional expectation from calibrated 3-class probabilities and
+    # settled-breakout conditional magnitudes (E[R | Range] ~ 0).
+    expected_return_unconditional = np.clip(
+        p_bull * cond_bull_ret - p_bear * cond_bear_ret,
+        -0.12,
+        0.12,
     )
-    pred_core: Optional[np.ndarray] = None
-    dir_prior = tactical_params.get("dir_linear_prior")
-    if isinstance(dir_prior, dict) and dir_prior.get("enabled"):
-        try:
-            from deep_learning.calibration.hybrid import predict_causal_linear_prior
-
-            raw_core = predict_causal_linear_prior(df, pos_eval, dir_prior)
-            if raw_core is not None and len(raw_core) == n_out:
-                pred_core = np.nan_to_num(raw_core, nan=0.0, posinf=0.0, neginf=0.0)
-        except Exception:
-            pred_core = None
-
-    pred_phys: Optional[np.ndarray] = None
-    phys_prior = tactical_params.get("phys_linear_prior")
-    if isinstance(phys_prior, dict) and phys_prior.get("enabled"):
-        try:
-            from deep_learning.calibration.hybrid import predict_causal_linear_prior
-
-            raw_phys = predict_causal_linear_prior(df, pos_eval, phys_prior)
-            if raw_phys is not None and len(raw_phys) == n_out:
-                pred_phys = np.nan_to_num(raw_phys, nan=0.0, posinf=0.0, neginf=0.0)
-        except Exception:
-            pred_phys = None
-
-    if pred_core is not None and pred_phys is not None:
-        agree_mask = (np.sign(pred_core) == np.sign(pred_phys)) & (np.abs(pred_core) > 1e-8) & (np.abs(pred_phys) > 1e-8)
-        base_point = 0.75 * pred_core + 0.75 * pred_phys + 0.20 * theta_raw
-        expected_return_unconditional = np.clip(base_point * np.where(agree_mask, 1.4, 1.0), -0.12, 0.12)
-    elif pred_core is not None:
-        expected_return_unconditional = np.clip(0.75 * pred_core + 0.25 * theta_raw, -0.12, 0.12)
-    else:
-        expected_return_unconditional = p_bull * cond_bull_ret - p_bear * cond_bear_ret
 
     skew_tilt = np.clip(
         0.80 * (p_bull - p_bear) + 0.30 * np.log(np.maximum(excursion_asymmetry, 1e-4)),
@@ -1315,17 +1445,18 @@ def predict_tactical_5d(
                     st = "RANGE_BOUND"
 
         stance_list.append(st)
+        inv_mult = float(tactical_params.get("invalidation_mult", 0.80) or 0.80)
         if st == "BULLISH":
             active[i] = True
             tgt = float(cond_bull_ret[i])
-            inv = -0.80 * float(mae_5d[i])
+            inv = -inv_mult * float(mae_5d[i])
             scen_ret[i] = tgt
             inval_ret[i] = inv
             rr_ratio[i] = tgt / max(abs(inv), 1e-4)
         elif st == "BEARISH":
             active[i] = True
             tgt = -float(cond_bear_ret[i])
-            inv = 0.80 * float(mfe_5d[i])
+            inv = inv_mult * float(mfe_5d[i])
             scen_ret[i] = tgt
             inval_ret[i] = inv
             rr_ratio[i] = abs(tgt) / max(abs(inv), 1e-4)

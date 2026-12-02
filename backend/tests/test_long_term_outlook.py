@@ -1061,6 +1061,7 @@ def test_backtest_recomputes_proba_from_post_cqr_quantiles():
         _quantiles_to_3class_proba,
         build_horizon_frame,
         compute_theta_components,
+        fit_causal_proba_calibration,
         select_model_features,
     )
 
@@ -1077,9 +1078,106 @@ def test_backtest_recomputes_proba_from_post_cqr_quantiles():
     assert res is not None
     oof = res.oof_frame
     q_cal = oof[["q10", "q25", "q50", "q75", "q90"]].to_numpy(dtype=np.float64)
-    expected = _quantiles_to_3class_proba(
-        q_cal, oof["sigma_h"].to_numpy(dtype=np.float64), params.regime_k
-    )
     actual = oof[["p_bear", "p_neut", "p_bull"]].to_numpy(dtype=np.float64)
-    np.testing.assert_allclose(actual, expected, rtol=1e-6, atol=1e-6)
+    np.testing.assert_allclose(actual.sum(axis=1), 1.0, atol=1e-6)
+    assert 0.40 <= res.oof_proba_loc_scale <= 1.15
+    assert 0.72 <= res.oof_proba_sigma_scale <= 1.30
+    # Verify final causal calibration parameters match fit_causal_proba_calibration on post-CQR quantiles
+    final_tr_ss = float(oof["train_sigma_scale"].iloc[-1])
+    exp_ls, exp_ss = fit_causal_proba_calibration(
+        oof["y"].to_numpy(dtype=np.float64),
+        q_cal,
+        oof["sigma_h"].to_numpy(dtype=np.float64),
+        params.regime_k,
+        horizon_weeks=spec.weeks,
+        default_sigma_scale=final_tr_ss,
+    )
+    assert res.oof_proba_loc_scale == pytest.approx(exp_ls, abs=1e-6)
+    assert res.oof_proba_sigma_scale == pytest.approx(exp_ss, abs=1e-6)
+    # Initial pre-calibration rows use train-derived analytical kurtosis scale
+    expected_head = _quantiles_to_3class_proba(
+        q_cal[:5],
+        oof["sigma_h"].to_numpy(dtype=np.float64)[:5],
+        params.regime_k,
+        loc_scale=0.60,
+        sigma_scale=float(oof["train_sigma_scale"].iloc[0]),
+    )
+    np.testing.assert_allclose(actual[:5], expected_head, rtol=1e-6, atol=1e-6)
+
+
+def test_long_term_asymmetry_bounds_committee_drivers_fold_causality_and_overlap_cqr():
+    from long_term.backtest import run_purged_walk_forward_suite
+    from long_term.model import (
+        HORIZONS,
+        LongTermModelParams,
+        _bounded_upside_downside_ratio,
+        _driver_items,
+        apply_gated_split_cqr,
+        build_horizon_frame,
+        compute_theta_components,
+        fit_ensemble,
+        select_candidate_feature_universe,
+    )
+
+    # 1) Asymmetry ratio never explodes or turns negative on extreme bull/bear bands
+    assert _bounded_upside_downside_ratio(5.80, 4.50, 5.00) == pytest.approx(0.80 / 0.50, abs=1e-4)
+    extreme_bull = _bounded_upside_downside_ratio(5.80, 5.10, 5.00)
+    extreme_bear = _bounded_upside_downside_ratio(4.90, 4.20, 5.00)
+    assert 1.0 < extreme_bull <= 20.0
+    assert 0.05 <= extreme_bear < 1.0
+
+    # 2) Active committee key_drivers include CatBoost + TabM + Ridge on 20D (non-zero even when Ridge=0)
+    daily = _make_synthetic_daily_panel(n_bdays=1150, seed=91)
+    fred = _make_synthetic_fred(daily.index, seed=91)
+    bundle = build_long_term_feature_panel(daily, target_symbol="HG=F", fred_frames=fred)
+    panel = bundle.panel
+    theta = compute_theta_components(panel["target_log_price"].to_numpy(dtype=np.float64), lookback=64)
+    params = LongTermModelParams(tree_iterations=40, mlp_epochs=8, mlp_seeds=(42,))
+
+    spec20 = HORIZONS["20D"]
+    cand20 = select_candidate_feature_universe(panel, horizon_weeks=spec20.weeks)
+    fr20 = build_horizon_frame(panel, spec20, cand20)
+    fit20 = fit_ensemble(fr20, np.where(fr20.trainable)[0], theta, params)
+    last = len(panel) - 1
+    sig20 = float(panel["sigma_w"].iloc[last] * np.sqrt(spec20.weeks))
+    pool20 = fr20.pool_X[last] if fr20.pool_X is not None else fr20.X[last]
+    fit20.ridge.model.coef_[:] = 0.0
+    drv20 = _driver_items(
+        fit20,
+        fr20.X[last],
+        sig20,
+        params,
+        spec20.weeks,
+        pool_row=pool20,
+        ridge_weight=0.25,
+        catboost_weight=0.30,
+        tabm_weight=0.45,
+    )
+    assert len(drv20) > 0
+    assert any(abs(d.contribution_return) > 1e-6 for d in drv20)
+
+    # 3) Fold-causal feature selection: blanking a feature to NaN strictly in the future tail
+    # must NOT alter fold 0 OOF predictions (zero future-to-past selection leakage).
+    res_clean = run_purged_walk_forward_suite(panel, n_folds=4, params=params)
+    assert "60D" in res_clean
+    f0_end_pos = int(res_clean["60D"].oof_frame.loc[res_clean["60D"].oof_frame["fold"] == 0, "pos"].max())
+    panel_mut = panel.copy()
+    if "real_yield_10y" in panel_mut.columns:
+        panel_mut.iloc[f0_end_pos + 1 :, panel_mut.columns.get_loc("real_yield_10y")] = np.nan
+    res_mut = run_purged_walk_forward_suite(panel_mut, n_folds=4, params=params)
+    p0_clean = res_clean["60D"].oof_frame.loc[res_clean["60D"].oof_frame["fold"] == 0, "pred_raw"].to_numpy()
+    p0_mut = res_mut["60D"].oof_frame.loc[res_mut["60D"].oof_frame["fold"] == 0, "pred_raw"].to_numpy()
+    np.testing.assert_allclose(p0_clean, p0_mut, atol=1e-10)
+
+    # 4) Overlap-aware NexCP Split-CQR produces more conservative (higher) adj_z for H=26 vs H=1
+    rng = np.random.default_rng(123)
+    n_cal = 120
+    s_past = np.full(n_cal, 0.05)
+    q_past = np.tile(np.array([-0.04, -0.02, 0.0, 0.02, 0.04]), (n_cal, 1))
+    y_past = rng.normal(0.0, 0.075, size=n_cal)  # under-covered (~40% < 75%)
+    q_live = np.array([[-0.04, -0.02, 0.0, 0.02, 0.04]])
+    _, app1, adj1 = apply_gated_split_cqr(q_live, np.array([0.05]), y_past, q_past, s_past, overlap_weeks=1)
+    _, app26, adj26 = apply_gated_split_cqr(q_live, np.array([0.05]), y_past, q_past, s_past, overlap_weeks=26)
+    assert app1 is True and app26 is True
+    assert adj26 >= adj1 - 1e-9
 

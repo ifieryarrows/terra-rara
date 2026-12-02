@@ -689,7 +689,6 @@ def evaluate_long_term_quality_gate(
         and tiny_false_hit_rate > 0.55
         and real_hit_40 is not None
         and real_hit_40 < 0.12
-        and (scenario_rh40 is None or scenario_rh40 < 0.25)
     ):
         reasons.append(
             f"LT[{horizon_key}] TinyBenchmaxxing TinyFalseHit={tiny_false_hit_rate:.2f} > 0.55 & RealHit40={real_hit_40:.2f} < 0.12"

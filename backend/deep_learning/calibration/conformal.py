@@ -468,8 +468,8 @@ def fit_weekly_cqr(
         level80_side = 1.0 - float(alpha_80) / 2.0
         k80_lo_raw = float(np.quantile(clean80_lo, level80_side)) if clean80_lo.size else 1.0
         k80_hi_raw = float(np.quantile(clean80_hi, level80_side)) if clean80_hi.size else 1.0
-        k_80_lo = float(np.clip(0.65 * k_80_joint + 0.35 * (1.0 + shrink_f * (k80_lo_raw - 1.0)), 0.80, 1.35))
-        k_80_hi = float(np.clip(0.65 * k_80_joint + 0.35 * (1.0 + shrink_f * (k80_hi_raw - 1.0)), 0.80, 1.35))
+        k_80_lo = float(np.clip(0.65 * k_80_joint + 0.35 * (1.0 + shrink_f * (k80_lo_raw - 1.0)), 0.80, 1.50))
+        k_80_hi = float(np.clip(0.65 * k_80_joint + 0.35 * (1.0 + shrink_f * (k80_hi_raw - 1.0)), 0.80, 1.50))
 
         v_lo96 = np.maximum(v_med - q_base[:, q02_idx], min_step)
         v_hi96 = np.maximum(q_base[:, q98_idx] - v_med, min_step)
@@ -481,7 +481,7 @@ def fit_weekly_cqr(
             np.clip(
                 0.50 * k_80_joint + 0.50 * (1.0 + shrink_f * (k96_joint_raw - 1.0)),
                 max(0.86, k_80_joint * 1.02),
-                min(1.45, k_80_joint * 1.20),
+                min(1.55, k_80_joint * 1.25),
             )
         )
 
@@ -494,8 +494,8 @@ def fit_weekly_cqr(
         k96_hi_raw = float(np.quantile(clean96_hi, level96_side)) if clean96_hi.size else 1.0
         k96_lo_side = 0.50 * k_80_lo + 0.50 * (1.0 + shrink_f * (k96_lo_raw - 1.0))
         k96_hi_side = 0.50 * k_80_hi + 0.50 * (1.0 + shrink_f * (k96_hi_raw - 1.0))
-        k_96_lo = float(np.clip(0.65 * k_96_joint + 0.35 * k96_lo_side, max(0.82, k_80_lo * 1.02), min(1.50, k_80_lo * 1.25)))
-        k_96_hi = float(np.clip(0.65 * k_96_joint + 0.35 * k96_hi_side, max(0.82, k_80_hi * 1.02), min(1.50, k_80_hi * 1.25)))
+        k_96_lo = float(np.clip(0.65 * k_96_joint + 0.35 * k96_lo_side, max(0.82, k_80_lo * 1.02), min(1.60, k_80_lo * 1.30)))
+        k_96_hi = float(np.clip(0.65 * k_96_joint + 0.35 * k96_hi_side, max(0.82, k_80_hi * 1.02), min(1.60, k_80_hi * 1.30)))
 
         k_80 = 0.5 * (k_80_lo + k_80_hi)
         k_96 = 0.5 * (k_96_lo + k_96_hi)

@@ -1255,10 +1255,11 @@ def train_tft_model(
         test_size = int(n_rows * cfg.training.test_ratio)
         val_size = int(n_rows * cfg.training.val_ratio)
         train_size = n_rows - val_size - test_size
-        train_end_pos = max(0, train_size - 1)
-        val_end_pos = max(train_end_pos, min(train_size + val_size - 1, n_rows - 1))
-        train_cutoff = int(master_df["time_idx"].iloc[train_end_pos])
-        val_cutoff = int(master_df["time_idx"].iloc[train_size + val_size - 1])
+        # Exclusive upper bounds matching compute_dataset_split_bounds
+        train_end_pos = max(1, min(train_size, n_rows))
+        val_end_pos = max(train_end_pos, min(train_size + val_size, n_rows))
+        train_cutoff = int(master_df["time_idx"].iloc[train_end_pos - 1])
+        val_cutoff = int(master_df["time_idx"].iloc[max(0, val_end_pos - 1)])
         max_time_idx = int(master_df["time_idx"].iloc[-1])
         split_dates = _compute_split_dates(master_df, train_size=train_size, val_size=val_size)
     weekly_direction_model: dict = {
@@ -1820,6 +1821,7 @@ def train_tft_model(
                 master_df,
                 train_end_pos=train_end_pos,
                 val_origin_pos=har_val_pos,
+                val_stack_q50=val_weekly_q[:, median_idx],
                 har_gjr_params=har_gjr_params,
                 horizon=int(cfg.forecast.primary_horizon_days),
             )

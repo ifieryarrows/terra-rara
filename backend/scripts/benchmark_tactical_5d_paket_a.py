@@ -350,26 +350,40 @@ def _fit_cutoff_bundle(full_df: pd.DataFrame, cut_pos: int) -> dict[str, Any]:
         method="mult_cqr_vol_normalized",
     )
 
-    # Paket A: Tactical 5D + Two-Sided Asymmetric CQR
+    # Paket A: Tactical 5D + Two-Sided Asymmetric CQR (apples-to-apples centered on val_raw_q_old,
+    # matching production where tactical_5d supplies skew_tilt without replacing stack q50).
     tac_params = fit_tactical_5d_engine(
         sub_df,
         train_end_pos=train_end_pos,
         val_origin_pos=val_pos,
+        val_stack_q50=val_q50_old,
         har_gjr_params=har_params,
         horizon=5,
     )
-    val_tac = predict_tactical_5d(sub_df, tac_params, har_gjr_params=har_params, positions=val_pos)
-    val_q50_paketa = val_tac["expected_return_unconditional"]
-    val_raw_q_paketa = _build_base_studentt_cone(val_q50_paketa, rv20_sub[val_pos], horizon=5)
+    val_tac = predict_tactical_5d(
+        sub_df,
+        tac_params,
+        har_gjr_params=har_params,
+        positions=val_pos,
+        stack_q50=val_q50_old,
+    )
     cqr_asym = fit_weekly_cqr(
         y_val,
-        val_raw_q_paketa,
+        val_raw_q_old,
         quantiles=QUANTILES,
         realized_vol=val_cqr_vol,
         skew_tilt=val_tac["skew_tilt"],
         prior_blend_lambda=0.35,
         method="asymmetric_cqr_vol_normalized",
     )
+
+    from deep_learning.calibration.volatility_stress import predict_har_gjr_volatility_stress
+
+    tr_vol_pos = np.arange(0, max(train_end_pos - 5, 1), dtype=int)
+    tr_stress = predict_har_gjr_volatility_stress(sub_df, har_params, positions=tr_vol_pos)
+    train_hat_vol5_med = float(np.nanmedian(tr_stress["hat_vol_5d"])) if len(tr_stress["hat_vol_5d"]) else 0.03
+    if not np.isfinite(train_hat_vol5_med) or train_hat_vol5_med <= 1e-4:
+        train_hat_vol5_med = 0.03
 
     emp_y = pd.to_numeric(sub_df["target_5d_log_return"].iloc[:train_end_pos], errors="coerce").to_numpy(dtype=np.float64)
     emp_y = emp_y[np.isfinite(emp_y)]
@@ -390,6 +404,7 @@ def _fit_cutoff_bundle(full_df: pd.DataFrame, cut_pos: int) -> dict[str, Any]:
         "tac_params": tac_params,
         "cqr_sym": cqr_sym,
         "cqr_asym": cqr_asym,
+        "train_hat_vol5_med": train_hat_vol5_med,
         "emp_q_vec": emp_q_vec,
         "emp_probs": emp_probs,
     }
@@ -444,9 +459,8 @@ def _score_positions(
         stack_q50=q50_old,
     )
     q50_paketa = tac_out["expected_return_unconditional"]
-    raw_q_paketa = _build_base_studentt_cone(q50_paketa, rv20_all[pos], horizon=5)
     wq_asym = apply_weekly_cqr(
-        raw_q_paketa,
+        raw_q_old,
         quantiles=QUANTILES,
         cqr_params=bundle["cqr_asym"],
         realized_vol=cqr_vol,
@@ -472,6 +486,7 @@ def _score_positions(
         "wq_asym": wq_asym,
         "tac": tac_out,
         "hat_vol_5d": stress_full["hat_vol_5d"],
+        "train_hat_vol5_med": np.full(len(pos), float(bundle.get("train_hat_vol5_med", 0.03)), dtype=np.float64),
         "risk_budget_mult": stress_full["risk_budget_mult"],
         "regime": stress_full["regime"],
         "y_r5": targets["r_5d"][pos],
@@ -732,6 +747,7 @@ def main() -> int:
     emp_q = np.vstack([fa["emp_q"] for fa in fold_arrays])
     emp_probs = np.vstack([fa["emp_probs"] for fa in fold_arrays])
     hat_vol5 = np.concatenate([fa["hat_vol_5d"] for fa in fold_arrays])
+    train_hv5_med = np.concatenate([fa["train_hat_vol5_med"] for fa in fold_arrays])
     rb_mult = np.concatenate([fa["risk_budget_mult"] for fa in fold_arrays])
 
     p_bear = np.concatenate([fa["tac"]["p_bear"] for fa in fold_arrays])
@@ -742,6 +758,28 @@ def main() -> int:
     pred_mae = np.concatenate([fa["tac"]["mae_5d"] for fa in fold_arrays])
     active_mask = np.concatenate([fa["tac"]["signal_active"] for fa in fold_arrays])
     scen_ret = np.concatenate([fa["tac"]["primary_scenario_return"] for fa in fold_arrays])
+    inval_ret = np.concatenate([fa["tac"]["invalidation_return"] for fa in fold_arrays])
+    stance_all = np.concatenate([fa["tac"]["stance"] for fa in fold_arrays])
+
+    # Active intra-week target hit vs invalidation hit diagnostics
+    if active_mask.any():
+        bull_act = stance_all == "BULLISH"
+        bear_act = stance_all == "BEARISH"
+        tgt_hit = np.where(
+            bull_act,
+            y_mfe >= np.abs(scen_ret),
+            np.where(bear_act, y_mae >= np.abs(scen_ret), False),
+        )
+        inv_hit = np.where(
+            bull_act,
+            y_mae >= np.abs(inval_ret),
+            np.where(bear_act, y_mfe >= np.abs(inval_ret), False),
+        )
+        active_target_hit_rate = float(np.mean(tgt_hit[active_mask]))
+        active_invalidation_hit_rate = float(np.mean(inv_hit[active_mask]))
+    else:
+        active_target_hit_rate = 0.0
+        active_invalidation_hit_rate = 0.0
 
     # 3-Class Calibration
     idx_n = np.arange(len(y_cls))
@@ -799,12 +837,12 @@ def main() -> int:
     cone_old = _cone_stats(wq_old)
     cone_asym = _cone_stats(wq_asym)
 
-    # Portfolio Utility (400 non-overlapping weeks)
+    # Portfolio Utility (400 non-overlapping weeks) — strictly causal fold-train vol median
     y_noov = y_r5[::5]
     hv_noov = hat_vol5[::5]
+    med_v_causal = train_hv5_med[::5]
     rb_noov = rb_mult[::5]
-    med_v = float(np.median(hv_noov))
-    vol_scale = np.clip(med_v / np.maximum(hv_noov, 1e-4), 0.35, 1.80) * rb_noov
+    vol_scale = np.clip(med_v_causal / np.maximum(hv_noov, 1e-4), 0.35, 1.80) * rb_noov
     w_old = np.sign(q50_old[::5]) * vol_scale
     act_noov = active_mask[::5]
     scen_noov = np.where(act_noov, np.sign(scen_ret[::5]), 0.0)
@@ -812,6 +850,7 @@ def main() -> int:
     w_paketa_prob = np.clip((p_bull[::5] - p_bear[::5]) * 2.5, -1.0, 1.0) * vol_scale
 
     summary = {
+        "proxy_note": "q50_old and both CQR cones are centered on the Linear+Theta proxy (matching production separation where tactical_5d supplies skew_tilt to TFT+Chronos-2 without replacing q50).",
         "leakage_check": leakage_check,
         "random10": {
             "rows": random10_rows,
@@ -839,10 +878,13 @@ def main() -> int:
                 "ece": round(ece_model, 5),
             },
             "direction_and_amplitude": {
+                "old_proxy_all_da": round(old_da_all, 4),
                 "old_all_da": round(old_da_all, 4),
                 "paketa_uncond_da": round(paketa_uncond_da, 4),
                 "paketa_active_coverage": round(active_cov, 4),
                 "paketa_active_da": round(active_da, 4),
+                "paketa_active_target_hit_rate": round(active_target_hit_rate, 4),
+                "paketa_active_invalidation_hit_rate": round(active_invalidation_hit_rate, 4),
                 "old_magnitude": old_mag,
                 "paketa_active_magnitude": paketa_active_mag,
             },

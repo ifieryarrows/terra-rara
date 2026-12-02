@@ -468,7 +468,9 @@ def fit_har_gjr_volatility_stress(
         return {"version": 2, "enabled": False, "reason": "empty_dataframe", "n_train": 0}
 
     h = max(int(horizon), 1)
-    train_slice_end = max(0, min(int(train_end_pos) - h + 1, n))
+    # train_end_pos is exclusive ([0 .. train_end_pos - 1]), so the last origin
+    # whose h-day forward target settles strictly inside train is train_end_pos - h - 1.
+    train_slice_end = max(0, min(int(train_end_pos), n) - h)
     if train_slice_end < int(min_train_samples):
         return {
             "version": 2,
@@ -518,7 +520,7 @@ def fit_har_gjr_volatility_stress(
     val_idx: Optional[np.ndarray] = None
     if val_origin_pos is not None:
         raw_idx = np.asarray(val_origin_pos, dtype=int).reshape(-1)
-        raw_idx = raw_idx[(raw_idx >= 0) & (raw_idx < n)]
+        raw_idx = raw_idx[(raw_idx >= 0) & (raw_idx < max(n - h, 0))]
         if raw_idx.size > 0:
             val_idx = raw_idx
 

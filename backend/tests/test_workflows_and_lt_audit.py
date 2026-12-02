@@ -254,6 +254,9 @@ def test_long_term_audit_cli_outputs_json_markdown_and_enforces_strict(tmp_path:
     md_text = summary_md.read_text(encoding="utf-8")
     assert "lt_committee_v5" in md_text
     assert "$5.30–$5.45" in md_text
+    assert "| RH40 | ScenRH40 |" in md_text
+    assert "28.0%" in md_text
+    assert "49.0%" in md_text
     assert "PASS" in md_text
 
     # Strict mode returns non-zero when Quality Gate breaches, non-strict returns 0.

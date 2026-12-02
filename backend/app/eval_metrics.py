@@ -476,8 +476,13 @@ def scenario_active_metrics(
     act = mask & (cons_arr >= float(min_consensus))
     cov = float(np.mean(cons_arr[mask] >= float(min_consensus)))
     if int(np.sum(act)) < 5:
-        act = mask
-        cov = 1.0
+        return {
+            "active_da": 0.5,
+            "active_coverage": round(cov, 4),
+            "scenario_mid_rh40": 0.0,
+            "scenario_profit_factor": 1.0,
+            "scenario_expectancy_pct": 0.0,
+        }
 
     y_pct = (np.exp(np.clip(y_arr[act], -2.0, 2.0)) - 1.0) * 100.0
     p_pct = (np.exp(np.clip(p_arr[act], -2.0, 2.0)) - 1.0) * 100.0

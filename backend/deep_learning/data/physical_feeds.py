@@ -39,6 +39,14 @@ PHYSICAL_DIRECTION_FEATURES: tuple[str, ...] = (
     "phys_lme_stock_chg5d",
     "phys_lme_spread_pct",
 )
+# Horizon-specific economic sign constraints for the 5-day tactical pillar:
+# - phys_comex_lme_arb_z60 (-1): elevated COMEX premium over LME mean-reverts short-term.
+# - phys_lme_stock_chg5d (-1): 5-day warehouse inventory builds weigh on spot copper.
+# - phys_lme_spread_pct (-1): commodity horizon inversion — at the 5D horizon, acute
+#   LME Cash–3M backwardation spikes reflect short-squeeze exhaustion and tend to
+#   mean-revert (empirically confirmed in both halves: 2010–2018 IC=-0.0625 and
+#   2018–2026 IC=-0.0341), whereas at Long-Term 60D–120D horizons persistent
+#   backwardation reflects structural physical scarcity (+1).
 PHYSICAL_DIRECTION_SIGNS: dict[str, int] = {
     name: -1 for name in PHYSICAL_DIRECTION_FEATURES
 }

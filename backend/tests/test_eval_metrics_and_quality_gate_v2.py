@@ -272,7 +272,13 @@ def test_magnitude_aware_hit_and_scenario_active_anti_benchmaxxing():
     assert scen["scenario_mid_rh40"] > 0.80
     assert scen["scenario_profit_factor"] > 1.5
 
-    # Extreme tiny benchmaxxing blocked by Tier 2 when scenario RH40 is also weak
+    # Low-coverage scenario (< 5 active calls) must report honest coverage, NEVER fabricate 1.0
+    low_cons = np.array([0.80, 0.30, 0.25, 0.40, 0.20, 0.15, 0.35, 0.10])
+    scen_low = scenario_active_metrics(y_log, p_mod, q25, q75, low_cons, "60D", min_consensus=0.65)
+    assert scen_low["active_coverage"] == pytest.approx(0.125)
+    assert scen_low["scenario_mid_rh40"] == 0.0
+
+    # Extreme tiny benchmaxxing is ALWAYS blocked by Tier 2 even when scenario_rh40 looks high
     gate_fail = evaluate_long_term_quality_gate(
         {
             "n_purged_oos_samples": 120,
@@ -283,15 +289,15 @@ def test_magnitude_aware_hit_and_scenario_active_anti_benchmaxxing():
             "magnitude_ratio": 0.10,
             "real_hit_40": 0.08,
             "tiny_false_hit_rate": 0.68,
-            "scenario_rh40": 0.20,
+            "scenario_rh40": 0.45,
         },
         "60D",
     )
     assert gate_fail.passed is False
     assert any("TinyBenchmaxxing" in r for r in gate_fail.blocking_reasons)
 
-    # Strong scenario RH40 avoids hard blocker while keeping TinyFalseHit diagnostic warning
-    gate_scen_ok = evaluate_long_term_quality_gate(
+    # Non-collapsed point median (real_hit_40 >= 0.12) avoids hard blocker while keeping TinyFalseHit warning
+    gate_warn_only = evaluate_long_term_quality_gate(
         {
             "n_purged_oos_samples": 120,
             "directional_accuracy": 0.56,
@@ -299,14 +305,14 @@ def test_magnitude_aware_hit_and_scenario_active_anti_benchmaxxing():
             "pi80_coverage": 0.80,
             "sharpe_ratio": 0.20,
             "magnitude_ratio": 0.25,
-            "real_hit_40": 0.11,
-            "tiny_false_hit_rate": 0.60,
+            "real_hit_40": 0.14,
+            "tiny_false_hit_rate": 0.58,
             "scenario_rh40": 0.45,
         },
         "60D",
     )
-    assert gate_scen_ok.passed is True
-    assert any("TinyFalseHit" in w for w in gate_scen_ok.warnings)
+    assert gate_warn_only.passed is True
+    assert any("TinyFalseHit" in w for w in gate_warn_only.warnings)
 
 
 def test_cer_overlapping_returns_no_variance_explosion_and_christoffersen_multistep():
