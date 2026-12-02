@@ -359,7 +359,7 @@ def _fit_cutoff_bundle(full_df: pd.DataFrame, cut_pos: int) -> dict[str, Any]:
         horizon=5,
     )
     val_tac = predict_tactical_5d(sub_df, tac_params, har_gjr_params=har_params, positions=val_pos)
-    val_q50_paketa = 0.50 * val_q50_old + 0.50 * val_tac["expected_return_unconditional"]
+    val_q50_paketa = val_tac["expected_return_unconditional"]
     val_raw_q_paketa = _build_base_studentt_cone(val_q50_paketa, rv20_sub[val_pos], horizon=5)
     cqr_asym = fit_weekly_cqr(
         y_val,
@@ -443,7 +443,7 @@ def _score_positions(
         positions=pos,
         stack_q50=q50_old,
     )
-    q50_paketa = 0.50 * q50_old + 0.50 * tac_out["expected_return_unconditional"]
+    q50_paketa = tac_out["expected_return_unconditional"]
     raw_q_paketa = _build_base_studentt_cone(q50_paketa, rv20_all[pos], horizon=5)
     wq_asym = apply_weekly_cqr(
         raw_q_paketa,
@@ -455,11 +455,8 @@ def _score_positions(
 
     stress_full = predict_har_gjr_volatility_stress(full_df, bundle["har_params"], positions=pos)
 
-    # Realized settled outcomes
-    sigma_all = resolve_cqr_vol_scale(full_df, np.arange(len(full_df)), har_gjr_params=bundle["har_params"], fallback_vol=rv20_all)
-    # Use tac_params barrier_kappa with causal sigma_5d matching fit
-    from deep_learning.calibration.tactical_5d import _resolve_causal_sigma_5d
-    sig_tb_all = _resolve_causal_sigma_5d(full_df, rv20_all, har_gjr_params=bundle["har_params"], horizon=5)
+    # Realized settled outcomes using the same rv20_5d barrier scale as fit_tactical_5d_engine
+    sig_tb_all = np.clip(rv20_all * math.sqrt(5.0), 0.008, 0.25)
     targets = compute_triple_barrier_and_excursion_targets(
         full_df,
         sig_tb_all,
@@ -525,6 +522,7 @@ def _evaluate_cutoff_row(full_df: pd.DataFrame, cut_pos: int, label: str, catego
         "p_bear": round(float(tac["p_bear"][0]), 4),
         "stance": stance,
         "active": active,
+        "exp_uncond": round(float(tac["expected_return_unconditional"][0]), 5),
         "scen_target": round(scen, 5) if scen is not None else None,
         "invalidation": round(inval, 5) if inval is not None else None,
         "pred_mfe": round(float(tac["mfe_5d"][0]), 5),

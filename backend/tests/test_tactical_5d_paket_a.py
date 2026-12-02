@@ -152,8 +152,12 @@ def test_fit_predict_roundtrip_and_consensus_downgrade() -> None:
         horizon=5,
     )
     assert is_valid_tactical_5d_params(params) is True
-    assert params["model_family"] == "tactical_5d_2pillar_physical_v5_json"
+    assert params["version"] == 7
+    assert params["model_family"] == "tactical_5d_2pillar_rv20_v7_json"
     assert params["excursion_mode"] == "affine_return"
+    assert params["barrier_scale_mode"] == "rv20_5d"
+    assert params["dir_target_mode"] == "breakout_settled_close"
+    assert params["max_pillar_opposition"] == pytest.approx(0.15)
     assert params["physical_pillar_enabled"] is False
     assert 1.0 <= float(params["brk_temperature"]) <= 3.0
     assert 1.0 <= float(params["dir_temperature"]) <= 2.5
@@ -387,7 +391,9 @@ def test_physical_5d_features_causal_lags_mutant_zero_leakage_and_two_pillar_fit
         horizon=5,
     )
     assert is_valid_tactical_5d_params(params) is True
-    assert params["model_family"] == "tactical_5d_2pillar_physical_v5_json"
+    assert params["version"] == 7
+    assert params["model_family"] == "tactical_5d_2pillar_rv20_v7_json"
+    assert params["dir_target_mode"] == "breakout_settled_close"
     assert params["physical_pillar_enabled"] is True
     assert params["phys_linear_prior"]["enabled"] is True
     assert all(float(c) >= 0.0 for c in params["dir_coef"])
@@ -396,3 +402,77 @@ def test_physical_5d_features_causal_lags_mutant_zero_leakage_and_two_pillar_fit
     out = predict_tactical_5d(df_two, rt, positions=np.arange(345, 375, dtype=int))
     assert np.all(np.isfinite(out["p_bull"]))
     assert np.all(out["mfe_5d"] > 0.0)
+
+
+def test_two_pillar_non_opposition_guard_and_legacy_compat() -> None:
+    df = _synthetic_market_df(260, seed=41)
+    # Attach deterministic test columns used directly by mocked causal priors
+    df["realized_vol_20d"] = 0.015  # rv20*sqrt(5) ~= 0.03354
+    sigma_5d = 0.015 * math.sqrt(5.0)
+
+    rt = fit_tactical_5d_engine(
+        df,
+        train_end_pos=180,
+        val_origin_pos=np.arange(185, 220, dtype=int),
+        horizon=5,
+    )
+    assert is_valid_tactical_5d_params(rt) is True
+
+    # Configure deterministic direction head (unit standardization on z_dir, z_phys, theta_z)
+    guard_rt = dict(rt)
+    guard_rt["physical_pillar_enabled"] = True
+    guard_rt["max_pillar_opposition"] = 0.15
+    guard_rt["dir_prob_threshold"] = 0.515
+    guard_rt["min_dir_shift"] = 0.025
+    guard_rt["prob_margin"] = 0.025
+    guard_rt["min_breakout_prob"] = 0.45
+    guard_rt["min_signal_z"] = 0.50
+    guard_rt["brk_coef"] = [0.0] * len(guard_rt["brk_features"])
+    guard_rt["brk_intercept"] = math.log(0.75 / 0.25)
+    guard_rt["brk_temperature"] = 1.0
+    guard_rt["dir_scaler_mean"] = [0.0, 0.0, 0.0]
+    guard_rt["dir_scaler_scale"] = [1.0, 1.0, 1.0]
+    guard_rt["dir_coef"] = [1.0, 0.8, 0.0]
+    guard_rt["dir_intercept"] = 0.0
+    guard_rt["dir_temperature"] = 1.0
+    guard_rt["dir_linear_prior"] = {
+        "enabled": True,
+        "features": ["HG=F_macro_equity_lead_1d"],
+        "scaler_mean": [0.0],
+        "scaler_scale": [1.0],
+        "coef": [2.0 * sigma_5d],  # z_dir == 2.0 when col == 1.0
+    }
+    guard_rt["phys_linear_prior"] = {
+        "enabled": True,
+        "features": ["HG=F_miner_copper_lead_5d"],
+        "scaler_mean": [0.0],
+        "scaler_scale": [1.0],
+        "coef": [1.0 * sigma_5d],  # z_phys == col value
+    }
+
+    pos_agree, pos_mild, pos_oppose = 240, 241, 242
+    df_case = df.copy()
+    df_case["HG=F_macro_equity_lead_1d"] = 0.0
+    df_case["HG=F_miner_copper_lead_5d"] = 0.0
+    df_case.iloc[pos_agree, df_case.columns.get_loc("HG=F_macro_equity_lead_1d")] = 1.0
+    df_case.iloc[pos_agree, df_case.columns.get_loc("HG=F_miner_copper_lead_5d")] = 0.50  # agrees
+    df_case.iloc[pos_mild, df_case.columns.get_loc("HG=F_macro_equity_lead_1d")] = 1.0
+    df_case.iloc[pos_mild, df_case.columns.get_loc("HG=F_miner_copper_lead_5d")] = -0.05  # within -0.15 tolerance
+    df_case.iloc[pos_oppose, df_case.columns.get_loc("HG=F_macro_equity_lead_1d")] = 1.0
+    df_case.iloc[pos_oppose, df_case.columns.get_loc("HG=F_miner_copper_lead_5d")] = -0.50  # opposes beyond -0.15
+
+    out = predict_tactical_5d(df_case, guard_rt, positions=[pos_agree, pos_mild, pos_oppose])
+    assert out["stance"][0] == "BULLISH"
+    assert out["stance"][1] == "BULLISH"
+    assert out["stance"][2] == "RANGE_BOUND"
+    assert bool(out["signal_active"][2]) is False
+
+    # Legacy compatibility: no veto when physical_pillar_enabled=False or key absent
+    no_phys_rt = dict(guard_rt, physical_pillar_enabled=False)
+    out_no_phys = predict_tactical_5d(df_case, no_phys_rt, positions=[pos_oppose])
+    assert out_no_phys["stance"][0] == "BULLISH"
+
+    legacy_rt = dict(guard_rt)
+    legacy_rt.pop("max_pillar_opposition", None)
+    out_legacy = predict_tactical_5d(df_case, legacy_rt, positions=[pos_oppose])
+    assert out_legacy["stance"][0] == "BULLISH"

@@ -1,18 +1,19 @@
-"""Decoupled Two-Pillar 5D Tactical Scenario, Physical+Financial & Skew Engine (v5).
+"""Decoupled Two-Pillar 5D Tactical Scenario, Physical+Financial & Skew Engine (v7).
 
 Pure NumPy / SciPy / scikit-learn, 100% pure-JSON serializable, strictly causal
 at forecast origin ``t``. Decomposes 5D forecasting into:
-  1. Decoupled 2-head Triple-Barrier classifier:
+  1. Decoupled 2-head Triple-Barrier classifier (using shock-immune ``rv20_5d`` barrier scale):
        - Head 1A: ``P(Breakout vs Range)`` on volatility compression + LME 20d
          stock & CFTC COT open-interest flows;
-       - Head 1B: ``P(Bull vs Bear | Breakout)`` combining two orthogonal pillars:
-         financial/macro ``z_dir`` (Core-6 sign-guarded Ridge) + physical copper
-         ``z_phys`` (LME stock flow, Cash-3M spread, COMEX-LME arb) + ``theta_z``,
-         with non-negative weight constraints and cooling-only temperature;
+       - Head 1B: ``P(Settled Bull vs Bear | Breakout)`` (``breakout_settled_close``)
+         combining two orthogonal pillars: financial/macro ``z_dir`` (Core-6
+         sign-guarded Ridge) + physical copper ``z_phys`` (LME stock flow, Cash-3M
+         spread, COMEX-LME arb) + ``theta_z``, with non-negative weight constraints
+         and cooling-only temperature;
   2. Direct affine return-space Ridge heads for ``MFE_5d`` and ``MAE_5d``;
   3. Direct affine return-space conditional scenario targets ``E[R | Bull, X]`` and ``E[R | Bear, X]``;
   4. Temperature-invariant conviction gate (``|z_signal| >= min_signal_z``) + prior-shift stance
-     + ``skew_tilt`` for Two-Sided Asymmetric CQR.
+     + Two-Pillar non-opposition guard (``max_pillar_opposition``) + ``skew_tilt`` for Two-Sided Asymmetric CQR.
 """
 
 from __future__ import annotations
@@ -91,6 +92,7 @@ DEFAULT_MIN_DIR_SHIFT = 0.025
 DEFAULT_PROB_MARGIN = 0.025
 DEFAULT_MIN_BREAKOUT_PROB = 0.45
 DEFAULT_MIN_SIGNAL_Z = 0.85
+DEFAULT_MAX_PILLAR_OPPOSITION = 0.15
 DEFAULT_SIGMA_FLOOR = 0.008
 
 
@@ -654,9 +656,10 @@ def fit_tactical_5d_engine(
     prob_margin: float = DEFAULT_PROB_MARGIN,
     min_breakout_prob: float = DEFAULT_MIN_BREAKOUT_PROB,
     min_signal_z: float = DEFAULT_MIN_SIGNAL_Z,
+    max_pillar_opposition: Optional[float] = DEFAULT_MAX_PILLAR_OPPOSITION,
     min_train_samples: int = 120,
 ) -> dict[str, Any]:
-    """Fit pure-JSON Two-Pillar Physical+Financial Paket A+B (v5) tactical 5D engine."""
+    """Fit pure-JSON Two-Pillar Physical+Financial Paket A+B (v7) tactical 5D engine."""
     n = len(master_df)
     h = max(int(horizon), 1)
     if n == 0:
@@ -678,9 +681,10 @@ def fit_tactical_5d_engine(
         har_gjr_params=har_gjr_params,
         horizon=h,
     )
+    barrier_sigma_5d = np.clip(rv20_arr * math.sqrt(float(h)), DEFAULT_SIGMA_FLOOR, 0.25)
     targets = compute_triple_barrier_and_excursion_targets(
         master_df,
-        sigma_5d_all,
+        barrier_sigma_5d,
         horizon=h,
         barrier_kappa=barrier_kappa,
         close_thresh=close_thresh,
@@ -817,13 +821,13 @@ def fit_tactical_5d_engine(
         temp_bounds=(1.0, 3.0),
     )
 
-    # Head 1B: Bull (y_cls == 2) vs Bear (y_cls == 0) conditioned on Breakout
+    # Head 1B: Settled 5D Bull (r_5d >= 0) vs Bear conditioned on Breakout (y_cls != 1)
     brk_mask_tr = y_cls_v != 1
-    y_dir_tr = (y_cls_v[brk_mask_tr] == 2).astype(int)
-    if X_dir_val_s is not None and y_cls_val is not None:
+    y_dir_tr = (r_v[brk_mask_tr] >= 0.0).astype(int)
+    if X_dir_val_s is not None and y_cls_val is not None and r_val is not None:
         brk_mask_val = y_cls_val != 1
         X_dir_val_brk = X_dir_val_s[brk_mask_val]
-        y_dir_val_brk = (y_cls_val[brk_mask_val] == 2).astype(int)
+        y_dir_val_brk = (r_val[brk_mask_val] >= 0.0).astype(int)
     else:
         X_dir_val_brk = None
         y_dir_val_brk = None
@@ -871,6 +875,7 @@ def fit_tactical_5d_engine(
         min_ridge_rows=25,
     )
 
+    phys_enabled = bool(isinstance(phys_linear_prior, dict) and phys_linear_prior.get("enabled", False))
     val_logloss = 0.0
     val_brier = 0.0
     val_active_da = 0.5
@@ -906,6 +911,10 @@ def fit_tactical_5d_engine(
             & (p_brk_v >= float(min_breakout_prob))
             & ((min_sz <= 0.0) | ((-z_sig_v) >= min_sz))
         )
+        if phys_enabled and max_pillar_opposition is not None and float(max_pillar_opposition) >= 0.0:
+            opp_tol = float(max_pillar_opposition)
+            is_bull = is_bull & (X_dir_val_s[:, 0] >= -opp_tol) & (X_dir_val_s[:, 1] >= -opp_tol)
+            is_bear = is_bear & ((-X_dir_val_s[:, 0]) >= -opp_tol) & ((-X_dir_val_s[:, 1]) >= -opp_tol)
         act_mask = is_bull | is_bear
         val_active_coverage = float(np.mean(act_mask))
         if np.any(act_mask):
@@ -917,13 +926,14 @@ def fit_tactical_5d_engine(
         "range": int((y_cls_v == 1).sum()),
         "bull": int((y_cls_v == 2).sum()),
     }
-    phys_enabled = bool(isinstance(phys_linear_prior, dict) and phys_linear_prior.get("enabled", False))
 
     return {
-        "version": 5,
+        "version": 7,
         "enabled": True,
-        "model_family": "tactical_5d_2pillar_physical_v5_json",
+        "model_family": "tactical_5d_2pillar_rv20_v7_json",
         "excursion_mode": "affine_return",
+        "barrier_scale_mode": "rv20_5d",
+        "dir_target_mode": "breakout_settled_close",
         "physical_pillar_enabled": phys_enabled,
         "horizon": int(h),
         "barrier_kappa": float(barrier_kappa),
@@ -933,6 +943,7 @@ def fit_tactical_5d_engine(
         "prob_margin": float(prob_margin),
         "min_breakout_prob": float(min_breakout_prob),
         "min_signal_z": float(min_signal_z),
+        "max_pillar_opposition": float(max_pillar_opposition) if max_pillar_opposition is not None else None,
         "dir_linear_prior": dict(dir_linear_prior) if isinstance(dir_linear_prior, dict) else {"enabled": False},
         "phys_linear_prior": dict(phys_linear_prior) if isinstance(phys_linear_prior, dict) else {"enabled": False},
         "brk_features": list(BREAKOUT_FEATURE_NAMES),
@@ -1167,7 +1178,52 @@ def predict_tactical_5d(
         cond_bull_ret = _eval_linear_pos("cond_bull_coef", "cond_bull_intercept", "cond_bull_scale", 0.45, 0.004, 0.25)
         cond_bear_ret = _eval_linear_pos("cond_bear_coef", "cond_bear_intercept", "cond_bear_scale", 0.45, 0.004, 0.25)
     excursion_asymmetry = mfe_5d / np.maximum(mae_5d, 1e-4)
-    expected_return_unconditional = p_bull * cond_bull_ret - p_bear * cond_bear_ret
+
+    # Continuous Two-Pillar Agree-Boost point forecast (orthogonal Core-6 + Physical + Theta),
+    # distinct from conditional breakout target (`cond_bull_ret` / `cond_bear_ret`).
+    pos_eval = pos if pos is not None else np.arange(len(df), dtype=int)
+    theta_idx = raw_names.index("theta_5d_prior") if "theta_5d_prior" in raw_names else None
+    theta_raw = (
+        np.clip(
+            np.nan_to_num(raw_mat[pos_eval, theta_idx], nan=0.0, posinf=0.0, neginf=0.0),
+            -0.25,
+            0.25,
+        )
+        if theta_idx is not None
+        else np.zeros(n_out, dtype=np.float64)
+    )
+    pred_core: Optional[np.ndarray] = None
+    dir_prior = tactical_params.get("dir_linear_prior")
+    if isinstance(dir_prior, dict) and dir_prior.get("enabled"):
+        try:
+            from deep_learning.calibration.hybrid import predict_causal_linear_prior
+
+            raw_core = predict_causal_linear_prior(df, pos_eval, dir_prior)
+            if raw_core is not None and len(raw_core) == n_out:
+                pred_core = np.nan_to_num(raw_core, nan=0.0, posinf=0.0, neginf=0.0)
+        except Exception:
+            pred_core = None
+
+    pred_phys: Optional[np.ndarray] = None
+    phys_prior = tactical_params.get("phys_linear_prior")
+    if isinstance(phys_prior, dict) and phys_prior.get("enabled"):
+        try:
+            from deep_learning.calibration.hybrid import predict_causal_linear_prior
+
+            raw_phys = predict_causal_linear_prior(df, pos_eval, phys_prior)
+            if raw_phys is not None and len(raw_phys) == n_out:
+                pred_phys = np.nan_to_num(raw_phys, nan=0.0, posinf=0.0, neginf=0.0)
+        except Exception:
+            pred_phys = None
+
+    if pred_core is not None and pred_phys is not None:
+        agree_mask = (np.sign(pred_core) == np.sign(pred_phys)) & (np.abs(pred_core) > 1e-8) & (np.abs(pred_phys) > 1e-8)
+        base_point = 0.75 * pred_core + 0.75 * pred_phys + 0.20 * theta_raw
+        expected_return_unconditional = np.clip(base_point * np.where(agree_mask, 1.4, 1.0), -0.12, 0.12)
+    elif pred_core is not None:
+        expected_return_unconditional = np.clip(0.75 * pred_core + 0.25 * theta_raw, -0.12, 0.12)
+    else:
+        expected_return_unconditional = p_bull * cond_bull_ret - p_bear * cond_bear_ret
 
     skew_tilt = np.clip(
         0.80 * (p_bull - p_bear) + 0.30 * np.log(np.maximum(excursion_asymmetry, 1e-4)),
@@ -1182,6 +1238,18 @@ def predict_tactical_5d(
     b_thr = float(tactical_params.get("min_breakout_prob", DEFAULT_MIN_BREAKOUT_PROB) or DEFAULT_MIN_BREAKOUT_PROB)
     raw_sig_z = tactical_params.get("min_signal_z")
     min_sig_z = float(0.0 if raw_sig_z is None else raw_sig_z)
+    raw_opp = tactical_params.get("max_pillar_opposition")
+    max_pillar_opp = None if raw_opp is None else float(raw_opp)
+    dir_feats = list(tactical_params["dir_features"])
+    idx_z_dir = dir_feats.index("z_dir") if "z_dir" in dir_feats else None
+    idx_z_phys = dir_feats.index("z_phys") if "z_phys" in dir_feats else None
+    use_opp_guard = (
+        bool(tactical_params.get("physical_pillar_enabled", False))
+        and (max_pillar_opp is not None)
+        and (max_pillar_opp >= 0.0)
+        and (idx_z_dir is not None)
+        and (idx_z_phys is not None)
+    )
 
     p_dir_prior = float(_sigmoid(np.array([dir_inter / dir_temp]))[0])
     delta_p_dir = p_bull_given_brk - p_dir_prior
@@ -1228,6 +1296,14 @@ def predict_tactical_5d(
             st = "BEARISH"
         else:
             st = "RANGE_BOUND"
+
+        if use_opp_guard and st in ("BULLISH", "BEARISH"):
+            sgn = 1.0 if st == "BULLISH" else -1.0
+            if (
+                float(X_dir_s[i, idx_z_dir]) * sgn < -max_pillar_opp
+                or float(X_dir_s[i, idx_z_phys]) * sgn < -max_pillar_opp
+            ):
+                st = "RANGE_BOUND"
 
         if q50_arr is not None and np.isfinite(q50_arr[i]):
             q50_i = float(q50_arr[i])
@@ -1328,7 +1404,7 @@ def predict_latest_tactical_5d(
 
     return {
         "enabled": True,
-        "engine_version": str(tactical_params.get("model_family", "tactical_5d_2pillar_physical_v5_json")),
+        "engine_version": str(tactical_params.get("model_family", "tactical_5d_2pillar_rv20_v7_json")),
         "stance": stance,
         "signal_active": signal_active,
         "prob_bull": round(float(out["p_bull"][0]), 4),
