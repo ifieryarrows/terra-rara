@@ -230,14 +230,19 @@ describe('LongTermOutlookPanel', () => {
     expect(screen.getByTestId('lt-conviction-readout')).toHaveTextContent('HIGH conviction · 62%');
     expect(screen.getByText('$4.82')).toBeVisible();
     expect(screen.getByText('$5.26')).toBeVisible();
-    expect(screen.getByText(/80% Stress Envelope: \$4\.61 – \$5\.48/)).toBeVisible();
+    expect(screen.getByText(/80% Range: \$4\.61 – \$5\.48/)).toBeVisible();
 
     const valBadge = screen.getByTestId('long-term-validation-badge');
-    expect(valBadge).toHaveTextContent('Purged WF · 5F · gap 4w · √12');
+    expect(valBadge).toHaveTextContent('Backtested');
     expect(valBadge).toHaveTextContent('56.0%');
-    expect(valBadge).toHaveTextContent('0.980');
     expect(valBadge).toHaveTextContent('0.68');
     expect(valBadge).toHaveTextContent('81%');
+
+    // Technical details disclosure holds full purged WF breakdown
+    const techDetails = screen.getByTestId('lt-technical-details') as HTMLDetailsElement;
+    techDetails.open = true;
+    expect(techDetails).toHaveTextContent('Purged WF · 5F · gap 4w · √12');
+    expect(techDetails).toHaveTextContent('0.980');
 
     // All 4 macro scorecard pillars
     const scorecard = screen.getByTestId('long-term-macro-scorecard');
@@ -256,7 +261,7 @@ describe('LongTermOutlookPanel', () => {
     expect(screen.getByText(/Invalidation \$5\.12/)).toBeVisible();
     expect(screen.getByTestId('lt-stance-readout')).toHaveTextContent('BEARISH');
     expect(screen.getByTestId('lt-conviction-readout')).toHaveTextContent('MEDIUM conviction · 44%');
-    expect(screen.getByTestId('long-term-validation-badge')).toHaveTextContent('Purged WF · 4F · gap 12w · √4');
+    expect(screen.getByTestId('lt-technical-details')).toHaveTextContent('Purged WF · 4F · gap 12w · √4');
   });
 
   it('renders graceful unavailable, loading, and error states with retry support', () => {
@@ -377,13 +382,16 @@ describe('LongTermOutlookPanel', () => {
     expect(screen.getByTestId('lt-target-price')).toHaveTextContent('$4.78');
     expect(screen.getByTestId('lt-stance-readout')).toHaveTextContent('STRONG UNDERWEIGHT');
     expect(screen.getByText(/R\/R 0\.68x/)).toBeVisible();
-    expect(screen.getByText(/Quantile GBDT \(30%\)/)).toBeVisible();
-    expect(screen.getByText(/TabM-CCC \(35%\)/)).toBeVisible();
-    expect(screen.getByText(/Sign×Mag \(25%\)/)).toBeVisible();
-    expect(screen.getByText(/α=0\.95/)).toBeVisible();
-    expect(screen.getByTestId('long-term-validation-badge')).toHaveTextContent('CCC +0.24');
-    expect(screen.getByText('5-Pillar Macro Factor Scorecard')).toBeVisible();
-    expect(screen.getByText(/LME physical · CFTC COT/)).toBeVisible();
+    expect(screen.getByText('Macro Backdrop')).toBeVisible();
+
+    const details = screen.getByTestId('lt-technical-details') as HTMLDetailsElement;
+    details.open = true;
+    expect(within(details).getByText(/Quantile GBDT \(30%\)/)).toBeVisible();
+    expect(within(details).getByText(/TabM-CCC \(35%\)/)).toBeVisible();
+    expect(within(details).getByText(/Sign×Mag \(25%\)/)).toBeVisible();
+    expect(within(details).getByText(/α=0\.95/)).toBeVisible();
+    expect(details).toHaveTextContent('CCC +0.24');
+    expect(details).toHaveTextContent(/LME · COT/);
 
     // Switch to 6 Months (120D) — renders Structural Regime Valuation + Invalidation Trigger
     const tablist = screen.getByRole('tablist', { name: 'Long-term forecast horizon' });
@@ -411,11 +419,13 @@ describe('LongTermOutlookPanel', () => {
     };
     const { rerender } = render(<LongTermOutlookPanel data={gatedFixture} />);
     expect(screen.getByTestId('lt-valuation-regime')).toHaveTextContent('OVERVALUED');
-    expect(screen.getByText(/OOS Gated/)).toBeVisible();
-    expect(screen.getByTestId('long-term-validation-badge')).toHaveTextContent('MagR 0.48');
-    expect(screen.getByTestId('long-term-validation-badge')).toHaveTextContent('Sized Sh 0.25');
+    expect(screen.getByText(/Regime only/)).toBeVisible();
+    const gatedDetails = screen.getByTestId('lt-technical-details') as HTMLDetailsElement;
+    gatedDetails.open = true;
+    expect(gatedDetails).toHaveTextContent('MagR 0.48');
+    expect(gatedDetails).toHaveTextContent('Sized Sh 0.25');
 
-    // Benchmaxxing collapsed magnitude (< 0.25) also gates to OOS Gated even when MAE/0 < 1.0
+    // Benchmaxxing collapsed magnitude (< 0.25) also gates to Regime only even when MAE/0 < 1.0
     const benchmaxFixture: LongTermOutlookResponse = {
       ...OUTLOOK_FIXTURE,
       default_horizon: '60D',
@@ -431,7 +441,7 @@ describe('LongTermOutlookPanel', () => {
     };
     rerender(<LongTermOutlookPanel data={benchmaxFixture} />);
     expect(screen.getByTestId('lt-valuation-regime')).toHaveTextContent('OVERVALUED');
-    expect(screen.getByText(/OOS Gated/)).toBeVisible();
+    expect(screen.getByText(/Regime only/)).toBeVisible();
   });
 
   it('renders lt_committee_v4 orthogonal legs (LightGBM-Q without CatBoost/SignMag), consensus readout, and 20D hold-zone NEUTRAL', () => {
@@ -504,25 +514,28 @@ describe('LongTermOutlookPanel', () => {
     };
 
     render(<LongTermOutlookPanel data={v4Fixture} />);
-    expect(screen.getByText(/LightGBM-Q \(55%\)/)).toBeVisible();
-    expect(screen.getByText(/TabM-CCC \(30%\)/)).toBeVisible();
-    expect(screen.getByText(/Damped Theta \(15%\)/)).toBeVisible();
-    expect(screen.getByText(/Horizon σ · Cons/)).toBeVisible();
-    expect(screen.getByText(/10\.1% · 88%/)).toBeVisible();
     expect(screen.getByTestId('lt-scenario-zone')).toHaveTextContent(/\$4\.62 – \$4\.46.*-6\.10% to -9\.35%/);
     expect(screen.getByTestId('lt-target-price')).toHaveTextContent('$4.78');
     expect(screen.getByText(/Invalidation \$5\.12/)).toBeVisible();
-    expect(screen.getByTestId('long-term-validation-badge')).toHaveTextContent('RH40 49%');
-    expect(screen.getByTestId('long-term-validation-badge')).toHaveTextContent('PF 2.64');
+    expect(screen.getByTestId('long-term-validation-badge')).toHaveTextContent('Profit Factor 2.64');
+
+    const details = screen.getByTestId('lt-technical-details') as HTMLDetailsElement;
+    details.open = true;
+    expect(within(details).getByText(/LightGBM-Q \(55%\)/)).toBeVisible();
+    expect(within(details).getByText(/TabM-CCC \(30%\)/)).toBeVisible();
+    expect(within(details).getByText(/Damped Theta \(15%\)/)).toBeVisible();
+    expect(within(details).getByText(/Horizon σ · Cons/)).toBeVisible();
+    expect(within(details).getByText(/10\.1% · 88%/)).toBeVisible();
+    expect(details).toHaveTextContent('RH40 49%');
     expect(screen.queryByText(/Sign×Mag/)).not.toBeInTheDocument();
 
     const tablist = screen.getByRole('tablist', { name: 'Long-term forecast horizon' });
     fireEvent.click(within(tablist).getByRole('tab', { name: /1 Month \(20D\)/i }));
     expect(screen.getByTestId('lt-hold-zone')).toHaveTextContent(/Hold Zone.*\$4\.82 – \$5\.26/);
     expect(screen.getByTestId('lt-stance-readout')).toHaveTextContent('NEUTRAL');
-    expect(screen.getByTestId('lt-edge-cue')).toHaveTextContent('Hold Zone · Low Edge');
-    expect(screen.getByText(/CatBoost-MQ \(15%\)/)).toBeVisible();
-    expect(screen.getByText(/5\.8% · 46%/)).toBeVisible();
+    expect(screen.getByTestId('lt-edge-cue')).toHaveTextContent('No clear edge');
+    expect(within(details).getByText(/CatBoost-MQ \(15%\)/)).toBeVisible();
+    expect(within(details).getByText(/5\.8% · 46%/)).toBeVisible();
   });
 });
 
@@ -547,7 +560,7 @@ describe('ModelReliability quality_gate.py alignment', () => {
     expect(thresholds.pi80Low).toBeCloseTo(0.6918, 4);
     expect(thresholds.pi80High).toBeCloseTo(0.9082, 4);
 
-    render(
+    const { container } = render(
       <MemoryRouter>
         <ModelReliability metrics={passingMetrics} unavailable={false} />
       </MemoryRouter>,
@@ -555,14 +568,17 @@ describe('ModelReliability quality_gate.py alignment', () => {
 
     expect(screen.getByText('Quality Gate Passed')).toBeVisible();
     expect(screen.queryByText('Gate Breach')).not.toBeInTheDocument();
-    expect(screen.getByText('Weekly Sharpe (HAC)')).toBeVisible();
+    expect(screen.getByText('5-Day Sharpe')).toBeVisible();
     expect(screen.getByText('-0.32')).toBeVisible();
+    expect(screen.getByText(/Target 69–91%/)).toBeVisible();
+    expect(screen.getByText(/Pass ≥ 47%/)).toBeVisible();
+
+    const techDetails = container.querySelector('details')!;
+    techDetails.open = true;
     expect(screen.getByText('Weekly MAE vs Naive')).toBeVisible();
     expect(screen.getByText('0.990')).toBeVisible();
-    expect(screen.getByText('Weekly Sign Balance')).toBeVisible();
+    expect(screen.getByText('Signal Balance')).toBeVisible();
     expect(screen.getByText('58% / 55%')).toBeVisible();
-    expect(screen.getByText(/gate 69–91%/)).toBeVisible();
-    expect(screen.getByText(/gate ≥ 47%/)).toBeVisible();
   });
 
   it('honors authoritative backend qualityGate.passed=true and flags real gate breaches', () => {
@@ -577,7 +593,7 @@ describe('ModelReliability quality_gate.py alignment', () => {
     );
 
     expect(screen.getByText('Quality Gate Passed')).toBeVisible();
-    expect(screen.getByText(/1 diagnostic warning/)).toBeVisible();
+    expect(screen.getByText(/1 diagnostic note/)).toBeVisible();
 
     rerender(
       <MemoryRouter>

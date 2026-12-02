@@ -86,30 +86,29 @@ function FeatureTemplateCard({
   const weight = finiteNumber(entry.weight);
   const recent = recentLine(entry.recent);
   const category = entry.category ? (driverCategoryLabel[entry.category] || driverCategoryLabel.Other) : 'Signal';
-  const horizonText = entry.time_horizon ? `${entry.time_horizon} window` : 'Encoder input';
+  const horizonText = entry.time_horizon ? `${entry.time_horizon}` : 'Input';
   return (
-    <div className="cm-focus-template-card" role="region" aria-label="Selected encoder signal details" data-testid="model-focus-feature-card">
+    <div className="cm-focus-template-card" role="region" aria-label="Selected signal details" data-testid="model-focus-feature-card">
       <div className="cm-focus-template-head">
-        <span>VSN ENCODER FOCUS · #{rank} OF {total}</span>
+        <span>SIGNAL #{rank} OF {total}</span>
         <span>{category.toUpperCase()} · {horizonText.toUpperCase()}</span>
       </div>
       <div className="cm-focus-template-title">
-        <strong>{entry.label || entry.feature}</strong>
-        {entry.feature && <code className="cm-focus-template-code">{entry.feature}</code>}
+        <strong title={entry.feature || undefined}>{entry.label || entry.feature}</strong>
       </div>
       {entry.description && <p className="text-xs text-slate-300 leading-relaxed">{entry.description}</p>}
       <div className="cm-focus-template-metrics">
         <div>
-          <small>Selection Share</small>
+          <small>Weight</small>
           <span>{weight === null ? '—' : `${(weight * 100).toFixed(1)}%`}</span>
         </div>
         <div>
-          <small>Recent Shift</small>
+          <small>Recent Move</small>
           <span>{recent ?? '—'}</span>
         </div>
         <div>
-          <small>Observed As Of</small>
-          <span>{entry.recent?.as_of || 'Latest window'}</span>
+          <small>As Of</small>
+          <span>{entry.recent?.as_of || 'Latest'}</span>
         </div>
       </div>
     </div>
@@ -118,22 +117,15 @@ function FeatureTemplateCard({
 
 function FeatureSlotPlaceholder({ count }: { count: number }) {
   return (
-    <div className="cm-focus-template-card" role="region" aria-label="Encoder signal inspector">
-      <div className="cm-focus-template-head">
-        <span>VSN ENCODER INSPECTOR · {count} SIGNALS</span>
-        <span>HOVER OR FOCUS ROW</span>
-      </div>
-      <div className="cm-focus-template-title">
-        <strong>Select an encoder input above</strong>
-      </div>
+    <div className="cm-focus-template-card" role="region" aria-label="Signal inspector">
       <p className="text-xs text-slate-400 leading-relaxed">
-        Inspect variable selection share, five-session shift, and encoder window metadata.
+        Hover or select one of the {count} signals above to inspect its recent move and weight.
       </p>
     </div>
   );
 }
 
-/** Isolates VSN row hover/focus state so it never re-renders the attention profile below. */
+/** Isolates signal row hover/focus state so it never re-renders the attention profile below. */
 const VsnEncoderSection = memo(function VsnEncoderSection({
   topEncoder,
   maxEncoderWeight,
@@ -148,10 +140,10 @@ const VsnEncoderSection = memo(function VsnEncoderSection({
     <div className="space-y-2.5" onMouseLeave={() => setHoveredFeatureIdx(null)}>
       <div className="flex items-center justify-between gap-2">
         <span className="text-xs font-mono uppercase tracking-widest text-slate-400">
-          VSN Encoder Selection
+          Top Signals
         </span>
         <span className="text-xs font-mono text-slate-400">
-          Top {topEncoder.length} inputs
+          Top {topEncoder.length}
         </span>
       </div>
       <div className="space-y-1.5">
@@ -317,10 +309,10 @@ const AttentionWaveBackdrop = memo(function AttentionWaveBackdrop({
         {windowStart || `-${attentionLength}D`}
       </text>
       <text x={(WAVE_LEFT + WAVE_RIGHT) / 2} y="121" textAnchor="middle" fill="var(--cm-muted)" fontSize="7.5" fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace" opacity="0.82">
-        DASHED FLOOR = UNIFORM WEIGHT
+        AVERAGE
       </text>
       <text x={WAVE_RIGHT} y="121" textAnchor="end" fill="var(--cm-copper)" fontSize="8" fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace" fontWeight="600">
-        {stepDayNumber ? `TARGET T+${stepDayNumber}` : 'TARGET 5D'}
+        {stepDayNumber ? `DAY ${stepDayNumber}` : '5D'}
       </text>
     </>
   );
@@ -422,12 +414,12 @@ const AttentionProfileSection = memo(function AttentionProfileSection({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p className="text-xs text-slate-300 uppercase tracking-widest font-medium">{attentionHeading}</p>
           <span className="text-xs font-mono text-copper-400">
-            {attentionBars.length}D memory → {stepDayNumber ? `T+${stepDayNumber} anchor` : '5D horizon'}
+            {attentionBars.length}-day lookback
           </span>
         </div>
         <p className="text-xs text-slate-400 leading-relaxed">
-          Distribution of encoder lookback attention across {attentionBars.length} sessions
-          {windowStart && windowEnd ? ` (${windowStart} to ${windowEnd})` : ''}. Bars above the dashed floor mark dates the model weighted most heavily.
+          Higher bars show recent trading days the model relied on most
+          {windowStart && windowEnd ? ` (${windowStart} to ${windowEnd})` : ''}.
         </p>
       </div>
 
@@ -501,7 +493,7 @@ const AttentionProfileSection = memo(function AttentionProfileSection({
       {peakSessions.length > 0 && (
         <div className="cm-focus-peak-strip" role="group" aria-label="Peak attention sessions">
           <span className="text-xs font-mono uppercase tracking-wider text-slate-400 mr-1">
-            Peak sessions:
+            Top dates:
           </span>
           {peakSessions.map((peak, idx) => {
             const isSelected = peak.index === activeSessionIdx;
@@ -637,8 +629,8 @@ export const ModelFocusPanel = memo(function ModelFocusPanel({ data, error }: { 
   const stepDayNumber = Number.isInteger(horizonIndex) && (horizonIndex as number) >= 0 ? (horizonIndex as number) + 1 : null;
   const attentionHeading =
     stepDayNumber !== null
-      ? `Attention · forecast day ${stepDayNumber} (t+${stepDayNumber})`
-      : 'Attention';
+      ? `Recent Memory · Day ${stepDayNumber}`
+      : 'Recent Memory';
 
   const windowStart = data.attention?.window?.start || attentionBars[0]?.date || null;
   const windowEnd = data.attention?.window?.end || attentionBars[attentionBars.length - 1]?.date || null;

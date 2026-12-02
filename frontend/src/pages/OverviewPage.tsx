@@ -54,12 +54,12 @@ const VenusParticles = lazy(() =>
 type OverviewStreamLens = 'all' | 'forecast' | 'long-term' | 'xai' | 'news' | 'map';
 
 const STREAM_LENS_OPTIONS: readonly SegmentedTabOption<OverviewStreamLens>[] = [
-  { value: 'all', label: 'All Streams', icon: Compass },
+  { value: 'all', label: 'Overview', icon: Compass },
   { value: 'forecast', label: '5D Forecast', icon: Activity },
-  { value: 'long-term', label: '1M / 1Q / 6M Outlook', icon: Compass },
-  { value: 'xai', label: '5D Model Focus', icon: Brain },
-  { value: 'news', label: 'Copper News', icon: Newspaper },
-  { value: 'map', label: 'Metals Map', icon: Globe },
+  { value: 'long-term', label: 'Long-Term', icon: Compass },
+  { value: 'xai', label: 'Key Signals', icon: Brain },
+  { value: 'news', label: 'News', icon: Newspaper },
+  { value: 'map', label: 'Market Map', icon: Globe },
 ];
 
 function formatSignedPct(value: number | null | undefined, digits = 2): string {
@@ -377,9 +377,6 @@ export const OverviewPage = () => {
     ?? tftAnalysis?.weekly_forecast?.q90_return
     ?? tftAnalysis?.prediction?.weekly_return_q90_calibrated
     ?? null;
-  const tftCalibrated = tftAnalysis?.weekly_forecast?.calibrated
-    ?? tftAnalysis?.prediction?.weekly_interval_calibrated
-    ?? false;
   const tftDegraded = !!tftAnalysis && (
     tftAnalysis.quality_state === 'degraded' ||
     tftAnalysis.model_state === 'retrain_required' ||
@@ -480,7 +477,6 @@ export const OverviewPage = () => {
       ? tftReferencePrice * (1 + tftWeeklyQ90)
       : (lastDailyForecast?.price_q90 ?? null);
   const tftAnomaly = tftAnalysis?.prediction?.anomaly_detected;
-  const tftInstrument = tftAnalysis?.prediction?.instrument;
   const tftStalenessDays = tftAnalysis?.prediction?.baseline_staleness_days ?? 0;
   // Anything >= 3 calendar days is flagged; 0-2 is considered fresh (weekend).
   const tftBaselineIsStale = tftStalenessDays >= 3;
@@ -504,6 +500,12 @@ export const OverviewPage = () => {
   const volStress = tftAnalysis?.volatility_stress ?? tftAnalysis?.weekly_forecast?.volatility_stress ?? tftAnalysis?.prediction?.volatility_stress ?? null;
   const tactical5d = tftAnalysis?.tactical_5d ?? tftAnalysis?.weekly_forecast?.tactical_5d ?? tftAnalysis?.prediction?.tactical_5d ?? null;
   const volStressLabel = volStress?.regime === 'HIGH_STRESS' ? 'High Stress' : volStress?.regime === 'ELEVATED' ? 'Elevated' : 'Calm';
+  const tacticalStanceLabel =
+    tactical5d?.stance === 'BULLISH'
+      ? 'Bullish'
+      : tactical5d?.stance === 'BEARISH'
+        ? 'Bearish'
+        : 'Range-Bound';
   const volStressTone = volStress?.regime === 'HIGH_STRESS' ? 'text-[#db8296]' : volStress?.regime === 'ELEVATED' ? 'text-[#dda174]' : 'text-[#74c7a9]';
   const volStressRibbonTone: 'good' | 'bad' | 'copper' | 'neutral' =
     volStress?.regime === 'HIGH_STRESS'
@@ -551,9 +553,6 @@ export const OverviewPage = () => {
         ? { glyph: '▼', text: 'Bearish', tone: 'bad' as const }
         : { glyph: '■', text: 'Balanced', tone: 'neutral' as const };
   const quoteChange = quoteComparison(livePrice, latestHistoryPrice);
-  const rawRangePct = quotePrice != null && sessionRange && sessionRange.max > sessionRange.min
-    ? Math.round(Math.max(0, Math.min(100, ((quotePrice - sessionRange.min) / (sessionRange.max - sessionRange.min)) * 100)))
-    : null;
 
   const qMedianMarkerPct =
     tftWeeklyQ10 != null && tftWeeklyQ90 != null && tftWeeklyQ90 > tftWeeklyQ10 && tftReturn != null
@@ -675,14 +674,14 @@ export const OverviewPage = () => {
           <div className="cm-dashboard-hero-copy">
             <p className="cm-eyebrow cm-dashboard-hero-eyebrow" data-cm-route-reveal="copy">
               <BrandMark size={20} variant="small" />
-              <span>COPPER INTELLIGENCE // TERRA RARA</span>
+              <span>TERRA RARA</span>
               <span className="cm-telemetry-dot-live" aria-hidden="true" />
             </p>
             <h1 className="cm-dashboard-title" data-cm-route-reveal="copy">
               COMEX <span>COPPER</span>
             </h1>
             <p className="cm-dashboard-hero-subtitle" data-cm-route-reveal="copy">
-              High Grade Copper Futures · 5D Chronos-2 + TFT-ASRO Quantiles &amp; Real-Time Price Action.
+              High Grade Copper Futures · 5-day and multi-month price outlook.
             </p>
           </div>
 
@@ -693,7 +692,7 @@ export const OverviewPage = () => {
               </div>
               <span className={clsx('cm-dashboard-quote-status', livePrice != null ? 'cm-dashboard-quote-status--live' : 'cm-dashboard-quote-status--delayed')}>
                 <i aria-hidden="true" className="cm-beacon-dot" />
-                {livePrice != null ? 'LIVE COMEX' : latestHistoryPrice != null ? 'SETTLED CLOSE' : 'Awaiting quote'}
+                {livePrice != null ? 'LIVE' : latestHistoryPrice != null ? 'SETTLED' : 'Pending'}
               </span>
             </div>
 
@@ -726,9 +725,6 @@ export const OverviewPage = () => {
                 <div className="cm-session-range-prev">
                   <span className="text-slate-400 text-xs">PREV CLOSE</span>
                   <strong className="text-slate-200">{latestHistoryPrice != null ? `$${latestHistoryPrice.toFixed(4)}` : '—'}</strong>
-                  {rawRangePct != null && (
-                    <span className="cm-range-percentile">{rawRangePct}% POS</span>
-                  )}
                 </div>
                 <div className="cm-session-range-bound cm-session-range-bound--high">
                   <span className="cm-session-range-tag">5D HIGH</span>
@@ -742,73 +738,71 @@ export const OverviewPage = () => {
             </div>
 
             <div className="cm-dashboard-quote-meta">
-              <span>{lastLiveUpdateAt ? `Checked ${lastLiveUpdateAt.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })} ${lastLiveUpdateAt.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: false })}` : latestHistoryPrice != null ? 'Showing the last available historical close' : 'Waiting for latest quote'}</span>
-              <span aria-hidden={!quoteChange} className={quoteChange ? undefined : 'cm-dashboard-meta--placeholder'}>{quoteChange ? 'Change vs last stored close' : null}</span>
+              <span>{lastLiveUpdateAt ? `Checked ${lastLiveUpdateAt.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} ${lastLiveUpdateAt.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: false })}` : latestHistoryPrice != null ? 'Last settled close' : 'Waiting for quote'}</span>
+              <span aria-hidden={!quoteChange} className={quoteChange ? undefined : 'cm-dashboard-meta--placeholder'}>{quoteChange ? 'vs prev close' : null}</span>
             </div>
           </div>
         </header>
 
-        {/* Open Horizon Telemetry Ribbon: strictly separates 5D Primary vs T+1 Diagnostic */}
-        <section className="cm-telemetry-ribbon" aria-label="Copper horizon and pipeline telemetry" data-cm-route-reveal="surface">
+        {/* Top Summary Strip */}
+        <section className="cm-telemetry-ribbon" aria-label="Copper market summary" data-cm-route-reveal="surface">
           <MetricTile
-            label="HG=F Spot"
+            label="Copper Spot"
             value={quotePrice != null ? `$${quotePrice.toFixed(4)}` : '--'}
             delta={quoteChange ? `${quoteChange.tone === 'positive' ? '▲' : quoteChange.tone === 'negative' ? '▼' : '■'} ${formatQuoteDelta(quoteChange.percent)}%` : undefined}
             tone={spotTone}
             badge={livePrice != null ? 'LIVE' : 'CLOSE'}
-            hint={sessionRange ? `5D $${sessionRange.min.toFixed(2)}–$${sessionRange.max.toFixed(2)}` : 'COMEX Futures'}
+            hint={sessionRange ? `5D $${sessionRange.min.toFixed(2)}–$${sessionRange.max.toFixed(2)}` : 'HG=F Futures'}
           />
           <MetricTile
-            label="5D Bias & Cone"
-            value={tftDegraded ? 'Degraded' : tftBiasTileValue}
+            label="5D Outlook"
+            value={tftDegraded ? 'Unavailable' : tftBiasTileValue}
             delta={
               !tftDegraded
-                ? volStress?.enabled && volStress.har_vol5_pct != null
-                  ? `±${volStress.har_vol5_pct.toFixed(1)}% 1σ swing`
-                  : tftWeeklyQ10 != null && tftWeeklyQ90 != null
-                    ? `80% ${formatSignedPct(tftWeeklyQ10, 1)}..${formatSignedPct(tftWeeklyQ90, 1)}`
-                    : tftSignalDir === 'NEUTRAL'
-                      ? 'Range-bound'
-                      : undefined
+                ? tftQ10Price != null && tftQ90Price != null
+                  ? `$${tftQ10Price.toFixed(2)} – $${tftQ90Price.toFixed(2)}`
+                  : tftSignalDir === 'NEUTRAL'
+                    ? 'Sideways'
+                    : undefined
                 : undefined
             }
             tone={weeklyTone}
             badge="5D"
             hint={
               tftDegraded
-                ? 'Awaiting weekly refresh'
-                : tftQ10Price != null && tftQ90Price != null
-                  ? `80% Cone $${tftQ10Price.toFixed(2)}–$${tftQ90Price.toFixed(2)}${volStress?.risk_budget_mult != null ? ` · ${volStress.risk_budget_mult.toFixed(2)}× size` : ''}`
-                  : '5-day directional tilt & quantile cone'
+                ? 'Awaiting forecast refresh'
+                : '80% expected 5-day range'
             }
           />
           <MetricTile
-            label="5D Risk & Stress"
+            label="Market Stress"
             value={volStress?.enabled ? volStressLabel : (tftRiskLevel ?? '—')}
             delta={
               volStress?.enabled && volStress.har_vol5_pct != null
-                ? `±${volStress.har_vol5_pct.toFixed(1)}% 1σ${volStress.risk_budget_mult != null ? ` · ${volStress.risk_budget_mult.toFixed(2)}× size` : ''}`
+                ? `±${volStress.har_vol5_pct.toFixed(1)}% 5D swing`
                 : tftWeeklyQ10 != null && tftWeeklyQ90 != null
-                  ? `80% ${formatSignedPct(tftWeeklyQ10, 1)}..${formatSignedPct(tftWeeklyQ90, 1)}`
+                  ? `${formatSignedPct(tftWeeklyQ10, 1)} to ${formatSignedPct(tftWeeklyQ90, 1)}`
                   : undefined
             }
             tone={volStressRibbonTone}
             badge={volStress?.risk_budget_mult != null ? `${Math.round(volStress.risk_budget_mult * 100)}%` : 'RISK'}
             hint={
               volStress?.enabled
-                ? `${volStress.stress_ratio != null ? `${volStress.stress_ratio.toFixed(2)}× 20D baseline` : 'EWMA + HAR-YZ-Rough'}${volStress.shock_percentile != null ? ` · P${Math.round(volStress.shock_percentile)} tail` : ''}`
-                : '5D volatility & dispersion regime'
+                ? volStress.stress_ratio != null
+                  ? `${volStress.stress_ratio.toFixed(2)}× normal volatility`
+                  : '5-day volatility regime'
+                : '5-day volatility regime'
             }
           />
           <MetricTile
-            label="7D News Sentiment"
+            label="News Sentiment"
             value={
               <span className="inline-flex items-center gap-1.5" data-testid="news-sentiment-readout">
                 <span aria-hidden="true">{clampedSentiment == null ? '■' : newsSentimentMeta.glyph}</span>
                 <span>{clampedSentiment == null ? '—' : newsSentimentMeta.text}</span>
               </span>
             }
-            delta={clampedSentiment != null ? `${clampedSentiment >= 0 ? '+' : ''}${clampedSentiment.toFixed(2)} / ±1` : undefined}
+            delta={clampedSentiment != null ? `${clampedSentiment >= 0 ? '+' : ''}${clampedSentiment.toFixed(2)}` : undefined}
             badge={sentimentStrength}
             tone={newsSentimentMeta.tone}
             hint={
@@ -821,7 +815,7 @@ export const OverviewPage = () => {
                   high={0.15}
                   optimum={0.5}
                   value={clampedSentiment ?? 0}
-                  aria-label="7D News Sentiment scale from -1 bearish to +1 bullish"
+                  aria-label="7-day news sentiment from -1 bearish to +1 bullish"
                 />
                 <div className="cm-sentiment-meter__track" aria-hidden="true">
                   <span className="cm-sentiment-meter__zero" />
@@ -846,15 +840,15 @@ export const OverviewPage = () => {
                   )}
                 </div>
                 <div className="cm-sentiment-meter__scale">
-                  <span>▼ -1</span>
+                  <span>Bearish</span>
                   <span>
                     {sentimentContrarianCaution
-                      ? 'Crowded · Contrarian risk'
+                      ? 'Crowded'
                       : newsSampleCount != null
                         ? `${newsSampleCount} articles`
-                        : 'FinBERT tone'}
+                        : '7-day tone'}
                   </span>
-                  <span>+1 ▲</span>
+                  <span>Bullish</span>
                 </div>
               </div>
             }
@@ -867,23 +861,23 @@ export const OverviewPage = () => {
               value={streamLens}
               onChange={handleStreamLensChange}
               options={STREAM_LENS_OPTIONS}
-              ariaLabel="Filter open dashboard intelligence stream"
+              ariaLabel="Filter dashboard sections"
               size="sm"
             />
           </div>
           <div className="cm-tools-sync-cluster">
             <span className="cm-tools-sync-tag">
               <i className="cm-sync-pulse" aria-hidden="true" />
-              {lastLiveUpdateAt ? `SYNCED ${lastLiveUpdateAt.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false })}` : 'TELEMETRY ACTIVE'}
+              {lastLiveUpdateAt ? `Updated ${lastLiveUpdateAt.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: false })}` : 'Live'}
             </span>
-            <RefreshButton label="Refresh overview" busy={isRefreshing} onClick={handleManualRefresh} />
+            <RefreshButton label="Refresh" busy={isRefreshing} onClick={handleManualRefresh} />
           </div>
         </div>
         {Object.keys(loadErrors).length > 0 && (
           <div className="cm-dashboard-alerts" role="status" aria-live="polite" data-cm-route-reveal="surface">
             <AlertTriangle size={15} aria-hidden="true" />
             <strong>Some data could not be refreshed</strong>
-            <span>{Object.keys(loadErrors).join(' · ')} · Visible values may be from the previous response.</span>
+            <span>{Object.keys(loadErrors).join(' · ')}</span>
           </div>
         )}
 
@@ -893,16 +887,17 @@ export const OverviewPage = () => {
             {showForecast && (
               <GlassCard
                 id="price-forecast"
-                eyebrow="01 // 5D PRIMARY TRAJECTORY & QUANTILE CONE"
-                title={`Price Forecast · ${COPPER_INSTRUMENT.displayName}`}
+                eyebrow="5-DAY FORECAST"
+                title="Copper Price Forecast"
                 icon={Activity}
                 colSpan={12}
                 className="cm-price-action-section"
                 headerExtra={
-                  <span className="cm-panel-telemetry-meta">
-                    <span>{tftAnalysis ? '5D TFT-ASRO Overlay' : 'Historical Closes'}</span>
-                    {tftReferenceDate && <span>Ref {tftReferenceDate}</span>}
-                  </span>
+                  tftReferenceDate ? (
+                    <span className="cm-panel-telemetry-meta">
+                      <span>As of {tftReferenceDate}</span>
+                    </span>
+                  ) : null
                 }
               >
                 <PriceForecastChart
@@ -917,16 +912,15 @@ export const OverviewPage = () => {
             {showForecast && (
               <GlassCard
                 id="weekly-outlook"
-                eyebrow="02 // 5D PRIMARY · CHRONOS-2 + TFT-ASRO"
-                title="Weekly model outlook"
+                eyebrow="5-DAY OUTLOOK"
+                title="Weekly Outlook"
                 icon={Brain}
                 colSpan={8}
                 className={clsx('cm-weekly-forecast-panel relative', tftSignalDir === 'BULLISH' ? 'cm-weekly--bullish' : tftSignalDir === 'BEARISH' ? 'cm-weekly--bearish' : '')}
                 headerExtra={
                   tftAnalysis && !tftDegraded ? (
                     <span className="cm-panel-telemetry-meta">
-                      <span>5D Cumulative</span>
-                      <span>{tftCalibrated ? 'Calibrated 80% Band' : 'Raw Quantiles'}</span>
+                      <span>5 Trading Days</span>
                     </span>
                   ) : null
                 }
@@ -935,30 +929,29 @@ export const OverviewPage = () => {
                   <div className="flex flex-col justify-center h-full py-10 gap-4">
                     <div className="flex items-center gap-2 text-[#dda174]">
                       <AlertTriangle size={18} />
-                      <span className="text-xs font-bold uppercase tracking-widest">Forecast Degraded</span>
+                      <span className="text-xs font-bold uppercase tracking-widest">Forecast Unavailable</span>
                     </div>
                     <p className="text-sm text-gray-400 leading-relaxed">
                       {tftDegradedMessage}
                     </p>
                     <div className="cm-degraded-note">
-                      <span className="text-xs text-gray-300">Historical prices remain available while the forecast is unavailable.</span>
+                      <span className="text-xs text-gray-300">Historical prices remain available while the forecast refreshes.</span>
                     </div>
                   </div>
                 ) : tftAnalysis?.prediction ? (
                     <div className="relative z-10 space-y-5">
-                      {/* Weekly direction badge + risk cone headline (no misleading 5D point price target) */}
                       <div className="cm-weekly-headline-row">
                         <div>
                           <div className="mb-1.5 flex items-center gap-2.5 flex-wrap">
                             <span className="text-xs text-slate-400 uppercase tracking-widest">
-                              5D Directional Bias &amp; Risk Cone
+                              5-Day Bias &amp; Range
                             </span>
                             {tftBaselineIsStale && (
                               <span
                                 title={`The forecast baseline close is ${tftStalenessDays} calendar days old.`}
                                 className="cm-stale-flag text-[#dda174] text-xs tracking-wider"
                               >
-                                Stale {tftStalenessDays}d
+                                Delayed {tftStalenessDays}d
                               </span>
                             )}
                           </div>
@@ -971,29 +964,20 @@ export const OverviewPage = () => {
                             </span>
                             {tftQ10Price != null && tftQ90Price != null && (
                               <span className="text-sm text-slate-200 font-mono cm-tabular">
-                                80% Envelope ${tftQ10Price.toFixed(2)} – ${tftQ90Price.toFixed(2)}
+                                ${tftQ10Price.toFixed(2)} – ${tftQ90Price.toFixed(2)}
                               </span>
                             )}
                             {tftReferencePrice != null && (
                               <span className="text-xs text-slate-400 font-mono cm-tabular">
-                                (from ${tftReferencePrice.toFixed(2)})
-                              </span>
-                            )}
-                            {volStress?.enabled && volStress.har_vol5_pct != null && (
-                              <span className="text-xs text-slate-300 font-mono cm-tabular">
-                                · ±{volStress.har_vol5_pct.toFixed(1)}% 1σ swing
+                                from ${tftReferencePrice.toFixed(2)}
                               </span>
                             )}
                           </div>
-                          {tftSignalDir === 'NEUTRAL' ? (
-                            <p className="mt-1.5 text-xs text-slate-400">
-                              Inside ±{weeklyNeutralBand < 0.0025 ? (weeklyNeutralBand * 100).toFixed(2) : (weeklyNeutralBand * 100).toFixed(1)}% 5D noise band — range-bound regime; rely on the ±1σ swing envelope &amp; risk budget.
-                            </p>
-                          ) : (
-                            <p className="mt-1.5 text-xs text-slate-400">
-                              Probabilistic 5D directional tilt — use the calibrated Q10–Q90 cone &amp; risk budget rather than a point price target.
-                            </p>
-                          )}
+                          <p className="mt-1.5 text-xs text-slate-400">
+                            {tftSignalDir === 'NEUTRAL'
+                              ? 'No strong directional edge — expect sideways moves within the 5-day range.'
+                              : 'Directional tilt — size risk by the 80% range rather than a single price target.'}
+                          </p>
                         </div>
 
                         <div className={clsx('cm-consensus-readout', dirGlyph(tftSignalDir ?? undefined)[1])}>
@@ -1002,44 +986,24 @@ export const OverviewPage = () => {
                         </div>
                       </div>
 
-                      <div className="cm-weekly-meta-grid">
-                        <div>
-                          <span>Instrument</span>
-                          <strong className="font-mono">{tftInstrument?.symbol || COPPER_INSTRUMENT.canonicalSymbol}</strong>
-                        </div>
-                        <div>
-                          <span>Reference Close Date</span>
-                          <strong className="font-mono cm-tabular">{tftReferenceDate ?? '--'}</strong>
-                        </div>
-                        <div>
-                          <span>Horizon</span>
-                          <strong className="font-mono">5 Trading Days</strong>
-                        </div>
-                      </div>
-
                       {tftAnomaly && (
                         <p className="cm-anomaly-callout">
-                          The model flagged an unusual output. Review model validation before interpreting this forecast.
+                          Unusual model output detected. Review model validation before relying on this forecast.
                         </p>
                       )}
 
-                      {/* Primary weekly quantile distribution bar */}
                       <div className="cm-weekly-range">
                         <div className="cm-weekly-range-head">
-                          <span>5D Return Envelope {tftCalibrated ? '(Calibrated)' : '(Raw)'}</span>
-                          <span className="cm-tabular">
-                            Q10 · Q50 · Q90
-                            {coneSkewBadge ? (
-                              <>
-                                {' · '}
-                                <span data-testid="tft-5d-cone-skew">{coneSkewBadge}</span>
-                              </>
-                            ) : null}
-                          </span>
+                          <span>80% Return Range</span>
+                          {coneSkewBadge && (
+                            <span className="cm-tabular" data-testid="tft-5d-cone-skew">
+                              {coneSkewBadge}
+                            </span>
+                          )}
                         </div>
                         <div className="cm-quantile-spectrum">
                           <div className="cm-quantile-bound">
-                            <small>Q10 LOW</small>
+                            <small>Downside (Q10)</small>
                             <span className="font-mono cm-tabular text-[#db8296]">
                               {tftWeeklyQ10 != null ? formatSignedPct(tftWeeklyQ10) : '--'}
                             </span>
@@ -1054,7 +1018,7 @@ export const OverviewPage = () => {
                             </div>
                           </div>
                           <div className="cm-quantile-bound cm-quantile-bound--high">
-                            <small>Q90 HIGH</small>
+                            <small>Upside (Q90)</small>
                             <span className="font-mono cm-tabular text-[#74c7a9]">
                               {tftWeeklyQ90 != null ? formatSignedPct(tftWeeklyQ90) : '--'}
                             </span>
@@ -1062,11 +1026,10 @@ export const OverviewPage = () => {
                         </div>
                       </div>
 
-                      {/* Dispersion / volatility classification */}
                       <div className="cm-dispersion-row">
                         <div className="cm-dispersion-head">
                           <div>
-                            <span className="cm-dispersion-label">Model volatility classification</span>
+                            <span className="cm-dispersion-label">Forecast Volatility</span>
                             <strong className="cm-dispersion-value">{tftAnalysis.risk_level ?? 'Unavailable'}</strong>
                           </div>
                           <div className="cm-dispersion-pips" aria-hidden="true">
@@ -1076,37 +1039,39 @@ export const OverviewPage = () => {
                           </div>
                         </div>
                         <p className="cm-dispersion-note">
-                          Based on forecast dispersion. This is separate from model quality and is not an investment safety rating.
+                          Measures price uncertainty, not investment safety.
                         </p>
                         {volStress?.enabled && (
                           <div data-testid="har-gjr-stress-readout" className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-2 text-xs text-slate-300">
                             <span>
-                              HAR-GJR Market Stress: <strong className={volStressTone}>{volStressLabel}</strong>
+                              Market Stress: <strong className={volStressTone}>{volStressLabel}</strong>
                             </span>
                             <span className="font-mono cm-tabular text-slate-400">
-                              {volStress.stress_ratio != null ? `${volStress.stress_ratio.toFixed(2)}× 20D baseline` : ''}
-                              {volStress.har_vol5_pct != null ? ` · 5D Vol ±${volStress.har_vol5_pct.toFixed(1)}% (1σ)` : ''}
-                              {volStress.risk_budget_mult != null ? ` · Size ${volStress.risk_budget_mult.toFixed(2)}×` : ''}
+                              {volStress.har_vol5_pct != null ? `±${volStress.har_vol5_pct.toFixed(1)}% 5D swing` : ''}
+                              {volStress.stress_ratio != null ? ` · ${volStress.stress_ratio.toFixed(2)}× normal` : ''}
+                              {volStress.risk_budget_mult != null ? ` · ${volStress.risk_budget_mult.toFixed(2)}× size` : ''}
                             </span>
                           </div>
                         )}
                         {tactical5d?.enabled && (
                           <div data-testid="tactical-5d-scenario-readout" className="mt-2 border-t border-white/10 pt-2 text-xs text-slate-300 space-y-1">
                             <div className="flex flex-wrap justify-between gap-2">
-                              <span>5D Barrier: <strong className={tactical5d.stance === 'BULLISH' ? 'text-[#74c7a9]' : tactical5d.stance === 'BEARISH' ? 'text-[#db8296]' : ''}>{tactical5d.stance}</strong></span>
+                              <span>5-Day Scenarios: <strong className={tactical5d.stance === 'BULLISH' ? 'text-[#74c7a9]' : tactical5d.stance === 'BEARISH' ? 'text-[#db8296]' : ''}>{tacticalStanceLabel}</strong></span>
                               <span className="font-mono cm-tabular">
-                                {`Bull ${tactical5d.prob_bull != null ? Math.round(tactical5d.prob_bull * 100) : '--'}% · Range ${tactical5d.prob_range != null ? Math.round(tactical5d.prob_range * 100) : '--'}% · Bear ${tactical5d.prob_bear != null ? Math.round(tactical5d.prob_bear * 100) : '--'}%`}
+                                {`Bull ${tactical5d.prob_bull != null ? Math.round(tactical5d.prob_bull * 100) : '--'}% · Flat ${tactical5d.prob_range != null ? Math.round(tactical5d.prob_range * 100) : '--'}% · Bear ${tactical5d.prob_bear != null ? Math.round(tactical5d.prob_bear * 100) : '--'}%`}
                               </span>
                             </div>
                             <div className="flex flex-wrap justify-between gap-2 font-mono cm-tabular text-slate-400">
                               <span>
                                 {tactical5d.signal_active && tactical5d.primary_scenario_return != null
                                   ? `Target ${formatSignedPct(tactical5d.primary_scenario_return)}${tactical5d.primary_scenario_price != null ? ` ($${tactical5d.primary_scenario_price.toFixed(2)})` : ''}${tactical5d.invalidation_return != null ? ` · Stop ${formatSignedPct(tactical5d.invalidation_return)}` : ''}`
-                                  : `Corridor ${formatSignedPct(tactical5d.mae_5d_return ?? null)}..${formatSignedPct(tactical5d.mfe_5d_return ?? null)}`}
+                                  : `Typical swing ${formatSignedPct(tactical5d.mae_5d_return ?? null)} to ${formatSignedPct(tactical5d.mfe_5d_return ?? null)}`}
                               </span>
-                              {tactical5d.excursion_asymmetry != null && (
-                                <span>{`MFE/MAE ${tactical5d.excursion_asymmetry.toFixed(2)}×${tactical5d.risk_reward_ratio != null ? ` · R/R ${tactical5d.risk_reward_ratio.toFixed(2)}×` : ''}`}</span>
-                              )}
+                              {tactical5d.risk_reward_ratio != null ? (
+                                <span>{`R/R ${tactical5d.risk_reward_ratio.toFixed(2)}×`}</span>
+                              ) : tactical5d.excursion_asymmetry != null ? (
+                                <span>{`Up/Down ${tactical5d.excursion_asymmetry.toFixed(2)}×`}</span>
+                              ) : null}
                             </div>
                           </div>
                         )}
@@ -1121,12 +1086,12 @@ export const OverviewPage = () => {
                             {catalystRadar.cone_override_warning && <AlertTriangle size={14} className="mt-0.5 shrink-0" aria-hidden="true" />}
                             <span>
                               <strong>
-                                {catalystRadar.cone_override_warning ? 'CATALYST ACTIVE' : 'Catalyst Watch'} · {catalystRadar.dominant_cluster.label}
+                                {catalystRadar.cone_override_warning ? 'Active Catalyst' : 'News Catalyst'} · {catalystRadar.dominant_cluster.label}
                               </strong>
                               {' '}
                               ({catalystRadar.cone_override_warning
                                 ? `${catalystRadar.dominant_cluster.distinct_sources} sources / 24h`
-                                : `${catalystRadar.dominant_cluster.article_count_72h} high-impact / 72h`})
+                                : `${catalystRadar.dominant_cluster.article_count_72h} reports / 72h`})
                               {catalystRadar.cone_warning_message ? ` — ${catalystRadar.cone_warning_message}` : ''}
                             </span>
                           </div>
@@ -1137,19 +1102,18 @@ export const OverviewPage = () => {
                   <ViewState
                     kind={loadErrors['Deep-learning forecast'] ? 'error' : 'empty'}
                     title={loadErrors['Deep-learning forecast'] ? 'Weekly forecast could not be loaded' : 'No weekly forecast available'}
-                    description="Use Refresh overview to check for the latest available forecast."
+                    description="Use Refresh to check for the latest forecast."
                     compact
                   />
                 )}
               </GlassCard>
             )}
 
-            {/* 5D Model Health + Quality Gate Snapshot */}
             {showForecast && (
               <GlassCard
                 id="model-reliability"
-                eyebrow="03 // 5D QUALITY GATE & CALIBRATION"
-                title="Model reliability"
+                eyebrow="MODEL HEALTH"
+                title="Model Reliability"
                 icon={Crosshair}
                 colSpan={4}
                 headerExtra={
@@ -1167,7 +1131,7 @@ export const OverviewPage = () => {
                         : tftQualityGate?.passed === false
                           ? 'Gate Breach'
                           : tftQualityGate?.passed === true || tftAnalysis
-                            ? 'Gate Active'
+                            ? 'Verified'
                             : 'Pending'}
                     </span>
                   </span>
@@ -1181,18 +1145,16 @@ export const OverviewPage = () => {
               </GlassCard>
             )}
 
-            {/* Long-Term Outlook (1M / 20D & 1Q / 60D Structural Ensemble) */}
             {showLongTerm && (
               <GlassCard
                 id="long-term-outlook"
-                eyebrow="04 // 1M · 1Q · 6M STRATEGIC OUTLOOK · 4-FAMILY COMMITTEE"
-                title="Long-Term Outlook · 1M / 1Q / 6M"
+                eyebrow="LONG-TERM OUTLOOK"
+                title="Long-Term Outlook"
                 icon={Compass}
                 colSpan={12}
                 headerExtra={
                   <span className="cm-panel-telemetry-meta">
-                    <span>20D · 60D · 120D</span>
-                    <span>CatBoost · XGB · MLP-PLR · Theta</span>
+                    <span>1M · 1Q · 6M</span>
                   </span>
                 }
               >
@@ -1202,18 +1164,16 @@ export const OverviewPage = () => {
               </GlassCard>
             )}
 
-            {/* Raw 5D Pre-Calibration TFT-ASRO Explainability (VSN + Attention) */}
             {showXai && (
               <GlassCard
                 id="neural-analysis"
-                eyebrow="05 // 5D MODEL FOCUS · PRE-CALIBRATION XAI"
-                title="5D Model Focus · VSN & Attention"
+                eyebrow="MODEL SIGNALS"
+                title="Key 5-Day Signals"
                 icon={Cpu}
                 colSpan={12}
                 headerExtra={
                   <span className="cm-panel-telemetry-meta">
-                    <span>5D TFT-ASRO</span>
-                    <span>{explain ? 'Raw 5D Focus · Non-causal' : 'Awaiting Explainability'}</span>
+                    <span>Descriptive · Not causal</span>
                   </span>
                 }
               >

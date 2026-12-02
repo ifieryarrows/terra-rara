@@ -674,17 +674,17 @@ describe('OverviewPage unboxed workspace streams, horizon separation & Cuprum in
     expect(screen.queryByText('T+1 Daily Drivers · XGBoost')).not.toBeInTheDocument();
     expect(container.querySelector('#market-drivers')).not.toBeInTheDocument();
 
-    // Strict 5D vs Risk & Stress separation + non-causal XAI focus disclosure + 1M/1Q Long-Term Outlook
-    expect(screen.getByText('5D Bias & Cone')).toBeInTheDocument();
-    expect(screen.getByText('5D Directional Bias & Risk Cone')).toBeInTheDocument();
+    // Strict 5D vs Market Stress separation + non-causal focus disclosure + Long-Term Outlook
+    expect(screen.getByText('5D Outlook')).toBeInTheDocument();
+    expect(screen.getByText('5-Day Bias & Range')).toBeInTheDocument();
     expect(screen.getByTestId('tft-5d-bias-headline')).toHaveTextContent('+ BULLISH BIAS');
     expect(screen.queryByText(/\$4\.64/)).not.toBeInTheDocument();
-    expect(screen.getByText('5D Risk & Stress')).toBeInTheDocument();
+    expect(screen.getByText('Market Stress')).toBeInTheDocument();
     expect(screen.queryByText('T+1 TFT Step 1')).not.toBeInTheDocument();
-    expect(screen.getByText(/Raw 5D Focus · Non-causal/i)).toBeInTheDocument();
+    expect(screen.getByText(/Descriptive · Not causal/i)).toBeInTheDocument();
     expect(screen.getByText('Quality Gate Passed')).toBeInTheDocument();
     expect(screen.getByTestId('news-sentiment-readout')).toHaveTextContent(/▲\s*Bullish/);
-    expect(screen.getByRole('meter', { name: /7D News Sentiment/i })).toHaveAttribute('value', '0.34');
+    expect(screen.getByRole('meter', { name: /7-day news sentiment/i })).toHaveAttribute('value', '0.34');
 
     // Long-Term Outlook (1M / 1Q) lazy surface resolves cleanly
     const ltPanel = await screen.findByTestId('long-term-outlook-panel', {}, { timeout: 12_000 });
@@ -698,7 +698,7 @@ describe('OverviewPage unboxed workspace streams, horizon separation & Cuprum in
     expect(cuprumStage).toBeInTheDocument();
 
     // Stream lens SegmentedTabs filtering across views
-    const lensTablist = screen.getByRole('tablist', { name: /Filter open dashboard intelligence stream/i });
+    const lensTablist = screen.getByRole('tablist', { name: /Filter dashboard sections/i });
     expect(lensTablist).toBeInTheDocument();
 
     expect(container.querySelector('#price-forecast')).toBeInTheDocument();
@@ -717,29 +717,29 @@ describe('OverviewPage unboxed workspace streams, horizon separation & Cuprum in
     expect(container.querySelector('#news-intelligence')).not.toBeInTheDocument();
     expect(container.querySelector('#market-map')).not.toBeInTheDocument();
 
-    // Switch to 1M / 1Q / 6M Outlook lens
-    fireEvent.click(within(lensTablist).getByRole('tab', { name: /1M \/ 1Q.*Outlook/i }));
+    // Switch to Long-Term lens
+    fireEvent.click(within(lensTablist).getByRole('tab', { name: /Long-Term/i }));
     expect(container.querySelector('#long-term-outlook')).toBeInTheDocument();
     expect(container.querySelector('#price-forecast')).not.toBeInTheDocument();
 
-    // Switch to 5D Model Focus (TFT-ASRO VSN & Attention)
-    fireEvent.click(within(lensTablist).getByRole('tab', { name: /5D Model Focus/i }));
+    // Switch to Key Signals (5D Model Focus)
+    fireEvent.click(within(lensTablist).getByRole('tab', { name: /Key Signals/i }));
     expect(container.querySelector('#neural-analysis')).toBeInTheDocument();
     expect(await within(container.querySelector('#neural-analysis') as HTMLElement).findByText('COMEX Warehouse Draws', {}, { timeout: 8_000 })).toBeInTheDocument();
     expect(container.querySelector('#price-forecast')).not.toBeInTheDocument();
 
-    // Switch to Copper News
-    fireEvent.click(within(lensTablist).getByRole('tab', { name: /Copper News/i }));
+    // Switch to News
+    fireEvent.click(within(lensTablist).getByRole('tab', { name: /^News$/i }));
     expect(container.querySelector('#news-intelligence')).toBeInTheDocument();
     expect(container.querySelector('#market-drivers')).not.toBeInTheDocument();
 
-    // Switch to Metals Map
-    fireEvent.click(within(lensTablist).getByRole('tab', { name: /Metals Map/i }));
+    // Switch to Market Map
+    fireEvent.click(within(lensTablist).getByRole('tab', { name: /Market Map/i }));
     expect(container.querySelector('#market-map')).toBeInTheDocument();
     expect(container.querySelector('#news-intelligence')).not.toBeInTheDocument();
 
-    // Restore All Streams
-    fireEvent.click(within(lensTablist).getByRole('tab', { name: /All Streams/i }));
+    // Restore Overview
+    fireEvent.click(within(lensTablist).getByRole('tab', { name: /Overview/i }));
     expect(container.querySelector('#price-forecast')).toBeInTheDocument();
     expect(container.querySelector('#long-term-outlook')).toBeInTheDocument();
     expect(container.querySelector('#news-intelligence')).toBeInTheDocument();
@@ -747,7 +747,7 @@ describe('OverviewPage unboxed workspace streams, horizon separation & Cuprum in
     expect(screen.queryByTestId('har-gjr-stress-readout')).not.toBeInTheDocument();
   }, 25_000);
 
-  it('renders the HAR-GJR Market Stress telemetry when volatility_stress is present', async () => {
+  it('renders the Market Stress readout when volatility_stress is present', async () => {
     vi.mocked(api.fetchTFTAnalysis).mockResolvedValue({
       ...TFT_FIXTURE,
       volatility_stress: {
@@ -775,10 +775,10 @@ describe('OverviewPage unboxed workspace streams, horizon separation & Cuprum in
     );
 
     const stressEl = await screen.findByTestId('har-gjr-stress-readout');
-    expect(stressEl).toHaveTextContent(/HAR-GJR Market Stress:\s*High Stress/i);
-    expect(stressEl).toHaveTextContent(/1\.74× 20D baseline/);
-    expect(stressEl).toHaveTextContent(/5D Vol ±5\.4% \(1σ\)/);
-    expect(stressEl).toHaveTextContent(/Size 0\.70×/);
+    expect(stressEl).toHaveTextContent(/Market Stress:\s*High Stress/i);
+    expect(stressEl).toHaveTextContent(/1\.74× normal/);
+    expect(stressEl).toHaveTextContent(/±5\.4% 5D swing/);
+    expect(stressEl).toHaveTextContent(/0\.70× size/);
     expect(screen.getByText('70%')).toBeInTheDocument();
   }, 15_000);
 
@@ -830,9 +830,9 @@ describe('OverviewPage unboxed workspace streams, horizon separation & Cuprum in
     expect(screen.getByTestId('tft-5d-bias-headline')).toHaveTextContent('RANGE-BOUND');
     expect(screen.getByTestId('tft-5d-cone-skew')).toHaveTextContent('Upside Skew 6.37×');
     expect(screen.queryByText('SLIGHT BULLISH')).not.toBeInTheDocument();
-    expect(screen.getByText(/Inside ±0\.3% 5D noise band/i)).toBeInTheDocument();
-    expect(screen.getAllByText(/±2\.8% 1σ/i).length).toBeGreaterThanOrEqual(2);
-    expect(screen.getAllByText(/1\.00× size/i).length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByText(/No strong directional edge/i)).toBeInTheDocument();
+    expect(screen.getAllByText(/±2\.8% 5D swing/i).length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByText(/1\.00× size/i)).toBeInTheDocument();
   }, 15_000);
 
   it('renders active catalyst radar callout when exogenous multi-source shock is present', async () => {
@@ -879,7 +879,7 @@ describe('OverviewPage unboxed workspace streams, horizon separation & Cuprum in
     );
 
     const callout = await screen.findByTestId('catalyst-radar-callout');
-    expect(callout).toHaveTextContent(/CATALYST ACTIVE · Supply Disruption/i);
+    expect(callout).toHaveTextContent(/Active Catalyst · Supply Disruption/i);
     expect(callout).toHaveTextContent(/3 sources \/ 24h/i);
     expect(callout).toHaveTextContent(/statistical 5D price cone may understate near-term gap risk/i);
   }, 15_000);

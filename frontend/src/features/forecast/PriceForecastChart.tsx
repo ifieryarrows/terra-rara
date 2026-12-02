@@ -87,7 +87,7 @@ export function PriceTooltip({ active, payload, onActiveRowChange }: {
   const hasConviction = Array.isArray(row.priceConvictionRange) && row.priceConvictionRange.length === 2;
   const hasReturnRange = finite(row.returnQ10) && finite(row.returnQ90);
   const horizonTag = row.isForecast
-    ? (finite(row.day) ? `T+${row.day} · 5D Path` : 'Daily forecast · USD')
+    ? (finite(row.day) ? `Day ${row.day} Forecast` : 'Forecast · USD')
     : 'USD / lb';
 
   return (
@@ -110,7 +110,7 @@ export function PriceTooltip({ active, payload, onActiveRowChange }: {
             </div>
             {hasConviction && (
               <p className="text-slate-300">
-                Core Q25–Q75: {formatPrice(row.priceConvictionRange![0])} – {formatPrice(row.priceConvictionRange![1])}
+                50% Core: {formatPrice(row.priceConvictionRange![0])} – {formatPrice(row.priceConvictionRange![1])}
               </p>
             )}
             <div className="flex items-baseline justify-between gap-3 text-slate-300">
@@ -119,7 +119,7 @@ export function PriceTooltip({ active, payload, onActiveRowChange }: {
             </div>
             {hasReturnRange && (
               <p className="border-t border-white/10 pt-1 text-[11px] text-slate-400">
-                Return envelope: {formatReturnPct(row.returnQ10)} to {formatReturnPct(row.returnQ90)}
+                80% range: {formatReturnPct(row.returnQ10)} to {formatReturnPct(row.returnQ90)}
               </p>
             )}
           </>
@@ -151,8 +151,8 @@ const ChartHoverReadout = memo(function ChartHoverReadout({
     ? activeRow.returnQ90
     : (chart.weeklyQ90Return ?? chart.horizonRow?.returnQ90 ?? null);
   const horizonTitle = activeRow
-    ? (finite(activeRow.day) ? `T+${activeRow.day} · 5D Path` : 'Forecast')
-    : `5D Horizon · ${forecastRow ? formatChartDate(forecastRow.date, true) : ''}`;
+    ? (finite(activeRow.day) ? `Day ${activeRow.day}` : 'Forecast')
+    : '5D Horizon';
 
   const slotDate = activeRow
     ? formatChartDate(activeRow.date)
@@ -166,15 +166,15 @@ const ChartHoverReadout = memo(function ChartHoverReadout({
         <span className="inline-block w-[6.5rem] shrink-0 font-medium text-slate-200">{slotDate}</span>
         {forecastRow ? (
           <>
-            <span className="inline-block w-[9.5rem] shrink-0 text-[11px] font-semibold tracking-wider text-[#8eadde] uppercase">{horizonTitle}</span>
+            <span className="inline-block w-[6.5rem] shrink-0 text-[11px] font-semibold tracking-wider text-[#8eadde] uppercase">{horizonTitle}</span>
             {activeRow?.isForecast && (
               <span className="inline-block min-w-[11rem] shrink-0 text-slate-100">
-                Q50 <strong className="font-semibold text-white">{formatPrice(forecastRow.priceMedian)}</strong>{' '}
+                Median <strong className="font-semibold text-white">{formatPrice(forecastRow.priceMedian)}</strong>{' '}
                 <span className={returnToneClass(medianRet)}>{formatReturnPct(medianRet)}</span>
               </span>
             )}
             <span className="text-slate-400">
-              {activeRow?.isForecast ? 'Q10–Q90 ' : '80% Cone '}
+              80% Range{' '}
               <span className="text-slate-200">{formatPrice(forecastRow.priceQ10)} – {formatPrice(forecastRow.priceQ90)}</span>
               {finite(q10Ret) && finite(q90Ret) && (
                 <span className="ml-1.5 text-slate-400">({formatReturnPct(q10Ret)} to {formatReturnPct(q90Ret)})</span>
@@ -187,21 +187,21 @@ const ChartHoverReadout = memo(function ChartHoverReadout({
           </span>
         ) : (
           <>
-            <span className="inline-block w-[9.5rem] shrink-0 text-[11px] font-semibold tracking-wider text-[#dda174] uppercase">
+            <span className="inline-block w-[6.5rem] shrink-0 text-[11px] font-semibold tracking-wider text-[#dda174] uppercase">
               Last Close
             </span>
             <span className="inline-block min-w-[11rem] shrink-0 font-semibold text-white">{formatPrice(chart.lastPrice)}</span>
             <span className="text-slate-400">
-              {chart.degraded ? '5D forecast unavailable (degraded)' : 'Historical closes only'}
+              {chart.degraded ? '5D forecast unavailable' : 'Historical closes only'}
             </span>
           </>
         )}
       </div>
 
-      {/* T+1 Diagnostic Impulse kept cleanly separate from the 5D Horizon */}
+      {/* Next-day diagnostic kept distinct from the 5D horizon */}
       {chart.hasForecast && (chart.t1Impulse || finite(chart.t1Return)) && (
         <div className="flex items-center gap-2 border-l border-white/10 pl-3.5 text-[11px]">
-          <span className="tracking-wider text-slate-400 uppercase">T+1 Diagnostic</span>
+          <span className="tracking-wider text-slate-400 uppercase">Next Day</span>
           <span className={`font-semibold tracking-wide ${impulseToneClass(chart.t1Impulse)}`}>
             {chart.t1Impulse ?? 'NEUTRAL'}
             {finite(chart.t1Return) ? ` ${formatReturnPct(chart.t1Return)}` : ''}
@@ -335,7 +335,7 @@ export const PriceForecastChart = memo(function PriceForecastChart({ history, fo
       <span className="cm-reticle cm-reticle--bl" aria-hidden="true">+</span>
       <span className="cm-reticle cm-reticle--br" aria-hidden="true">+</span>
 
-      {/* Micro-segmented telemetry bar with window buttons & telemetry indicators */}
+      {/* Window selector & series legend */}
       <div className="cm-chart-toolbar cm-chart-telemetry-bar">
         <div className="cm-telemetry-segment cm-telemetry-segment--window">
           <fieldset className="cm-chart-window">
@@ -358,18 +358,8 @@ export const PriceForecastChart = memo(function PriceForecastChart({ history, fo
             </div>
           </fieldset>
         </div>
-        <div className="cm-telemetry-segment cm-telemetry-segment--telemetry" aria-hidden="true">
-          <span className="cm-telemetry-pill">
-            <span className="cm-telemetry-dot cm-telemetry-dot--live" />
-            <span>{chart.rows.length} PTS</span>
-          </span>
-          <span className="cm-telemetry-pill">
-            <span>{chart.hasForecast ? '5D TFT-ASRO' : 'HISTORICAL'}</span>
-          </span>
-        </div>
       </div>
 
-      {/* Laser series indicators */}
       <div className="cm-chart-legend" role="group" aria-label="Chart series">
         <button
           type="button"
@@ -384,11 +374,11 @@ export const PriceForecastChart = memo(function PriceForecastChart({ history, fo
           type="button"
           aria-pressed={rangeVisible}
           disabled={!chart.hasForecast}
-          title="Outer Q10–Q90 (80% interval) and inner Q25–Q75 conviction envelope"
+          title="Outer 80% range and inner 50% core band"
           onClick={() => setRangeVisible(value => !value)}
         >
           <i className="cm-chart-key cm-chart-key--range cm-laser-indicator cm-laser-indicator--range" aria-hidden="true" />
-          Q10–Q90 range
+          80% range
         </button>
       </div>
 
@@ -523,7 +513,7 @@ export const PriceForecastChart = memo(function PriceForecastChart({ history, fo
                   x={chart.lastDate}
                   stroke="rgba(221, 161, 116, 0.38)"
                   strokeDasharray="3 4"
-                  label={{ value: 'Last close', position: 'insideTopLeft', fill: '#dda174', fontSize: 11 }}
+                  label={{ value: 'Last close', position: 'insideBottomLeft', fill: '#dda174', fontSize: 11 }}
                 />
               )}
               {chart.hasForecast && forecastCount >= 3 && horizonDate && (
@@ -531,7 +521,7 @@ export const PriceForecastChart = memo(function PriceForecastChart({ history, fo
                   x={horizonDate}
                   stroke="rgba(142, 173, 222, 0.28)"
                   strokeDasharray="2 4"
-                  label={{ value: '5D Horizon', position: 'insideTopRight', fill: '#8eadde', fontSize: 11 }}
+                  label={{ value: '5D', position: 'insideTopRight', fill: '#8eadde', fontSize: 11 }}
                 />
               )}
             </ComposedChart>
@@ -539,12 +529,9 @@ export const PriceForecastChart = memo(function PriceForecastChart({ history, fo
         </div>
       </div>
 
-      {/* Explanatory footnote styled as observatory telemetry note with info reticle */}
       <p id={`${id}-help`} className="cm-chart-note cm-telemetry-note">
-        <span className="cm-reticle cm-reticle--info" aria-hidden="true">⌖</span>
         <span>
-          Hover or use the chart’s arrow keys to inspect a date. On touch screens, the data table provides every value.
-          Outer Q10–Q90 is the 80% interval with an inner Q25–Q75 conviction core; outcomes can fall outside both bands.
+          Inner band shows the 50% core; outer band shows the 80% likely range. Prices can move outside either band.
         </span>
       </p>
 

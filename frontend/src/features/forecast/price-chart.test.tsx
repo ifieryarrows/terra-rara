@@ -78,7 +78,7 @@ it('computes the Q25-Q75 inner conviction envelope and horizon readouts for vali
 
   render(<PriceForecastChart history={history} forecast={fullForecast}/>);
   expect(screen.getByText(/5D Horizon/)).toBeVisible();
-  expect(screen.getByText(/T\+1 Diagnostic/)).toBeVisible();
+  expect(screen.getByText(/Next Day/)).toBeVisible();
   expect(screen.getByText(/BEARISH -0\.40%/)).toBeVisible();
 });
 
@@ -105,7 +105,7 @@ it('lets readers change periods and series and inspect all available table value
 it('labels historical-only, unavailable and loading failures without inventing forecast values', () => {
   const { rerender } = render(<PriceForecastChart history={history} forecast={null}/>);
   expect(screen.getByRole('button', { name: 'Forecast median' })).toBeDisabled();
-  expect(screen.getByRole('button', { name: 'Q10–Q90 range' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: '80% range' })).toBeDisabled();
   rerender(<PriceForecastChart history={[]} forecast={null} historyError/>);
   expect(screen.getByRole('alert')).toHaveTextContent('Price history could not be loaded');
   rerender(<PriceForecastChart history={[]} forecast={null}/>);
@@ -124,11 +124,11 @@ it('does not turn missing daily Sharpe into a healthy status alongside weekly ac
   expect(screen.getByText('54.0%')).toBeVisible();
   expect(screen.getByText('Daily Sharpe').closest('.cm-reliability-row')).toHaveTextContent('—');
   expect(screen.queryByText('HEALTHY')).not.toBeInTheDocument();
-  expect(screen.getByRole('link', { name: /Review model metrics/ })).toHaveAttribute('href', '/models');
+  expect(screen.getByRole('link', { name: /Full model report/ })).toHaveAttribute('href', '/models');
 });
 
 it('renders complete reliability telemetry including Sharpe, PI80, and gate state', () => {
-  render(
+  const { container } = render(
     <MemoryRouter>
       <ModelReliability
         metrics={{
@@ -143,7 +143,9 @@ it('renders complete reliability telemetry including Sharpe, PI80, and gate stat
   );
   expect(screen.getByText('Quality Gate Passed')).toBeVisible();
   expect(screen.getByText('56.2%')).toBeVisible();
+  const details = container.querySelector('details')!;
+  details.open = true;
   expect(screen.getByText('0.84')).toBeVisible();
   expect(screen.queryByText('RMSE / MAE')).not.toBeInTheDocument();
-  expect(screen.getByText('VR 0.92')).toBeVisible();
+  expect(screen.getAllByText('VR 0.92').length).toBeGreaterThanOrEqual(1);
 });

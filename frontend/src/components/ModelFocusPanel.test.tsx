@@ -61,7 +61,7 @@ describe('ModelFocusPanel', () => {
     expect(screen.getByText('+2.10% over last 5 sessions')).toBeVisible();
     expect(screen.getByText('+0.120 over last 5 sessions')).toBeVisible();
     expect(screen.queryByText('Energy sector return')).not.toBeInTheDocument();
-    expect(screen.getByText('Attention · forecast day 1 (t+1)')).toBeVisible();
+    expect(screen.getByText('Recent Memory · Day 1')).toBeVisible();
 
     const footnote = screen.getByText(payload.notes);
     expect(footnote).toBeVisible();
@@ -79,14 +79,14 @@ describe('ModelFocusPanel', () => {
     fireEvent.mouseEnter(bars[5]);
     expect(attentionCard).toHaveTextContent(attentionSeries[5].date!);
 
-    // Custom VSN feature template card renders in a persistent slot and updates on hover without native title tooltip
+    // Custom signal template card renders in a persistent slot and updates on hover
     const firstRow = screen.getByText('Copper close price').closest('.cm-focus-vsn-row')!;
     expect(firstRow).not.toHaveAttribute('title');
     fireEvent.mouseEnter(firstRow);
     const featureCard = screen.getByTestId('model-focus-feature-card');
     expect(featureCard).toBeVisible();
-    expect(featureCard).toHaveTextContent('HG_F_close');
-    expect(featureCard).toHaveTextContent('VSN ENCODER FOCUS');
+    expect(featureCard).toHaveTextContent('Copper close price');
+    expect(featureCard).toHaveTextContent('SIGNAL #1 OF 5');
 
     expect(screen.queryByText('Raw JSON')).not.toBeInTheDocument();
   });
@@ -135,7 +135,7 @@ describe('ModelFocusPanel', () => {
 
     render(<ModelFocusPanel data={laterStep}/>);
 
-    expect(screen.getByText('Attention · forecast day 3 (t+3)')).toBeVisible();
+    expect(screen.getByText('Recent Memory · Day 3')).toBeVisible();
   });
 
   it('falls back to a horizon-less heading when the payload has no step metadata', () => {
@@ -147,6 +147,6 @@ describe('ModelFocusPanel', () => {
 
     render(<ModelFocusPanel data={noStep}/>);
 
-    expect(screen.getByText('Attention', { exact: true })).toBeVisible();
+    expect(screen.getByText('Recent Memory', { exact: true })).toBeVisible();
   });
 });

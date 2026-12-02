@@ -255,16 +255,15 @@ export function ModelReliability({
 
   return (
     <div className="cm-reliability space-y-3">
-      {/* Top status line: separates horizons and reports honest Quality Gate telemetry */}
+      {/* Top status line */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.07] pb-2.5 text-xs">
         <span className="inline-flex items-center gap-2 font-medium tracking-wide">
           <span className={`h-2 w-2 rounded-full ${gateDotClass}`} aria-hidden="true" />
           <span className={gateToneClass}>{gateLabel}</span>
         </span>
-        <span className="text-[11px] text-slate-400">5D Primary vs T+1 Diagnostic</span>
       </div>
 
-      {/* Cosmic Orbital Arc Gauge for Primary 5D Directional Accuracy */}
+      {/* Orbital Arc Gauge for Primary 5D Directional Accuracy */}
       <div className="flex flex-col items-center pt-1 pb-1.5">
         <div className="relative w-full max-w-[13.5rem]">
           <svg viewBox="0 0 190 124" className="block h-auto w-full overflow-visible" aria-hidden="true">
@@ -315,7 +314,7 @@ export function ModelReliability({
 
           <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center pt-3 text-center">
             <span className="text-[10px] font-semibold tracking-[0.2em] text-slate-400 uppercase">
-              5D DA
+              5D Accuracy
             </span>
             <strong
               className={`mt-0.5 text-[1.65rem] leading-none font-medium tracking-tight tabular-nums ${
@@ -328,23 +327,21 @@ export function ModelReliability({
         </div>
 
         <div className="mt-1 flex flex-col items-center text-center">
-          <span className="text-xs font-medium text-slate-200">Weekly Direction Accuracy</span>
+          <span className="text-xs font-medium text-slate-200">5-Day Direction Accuracy</span>
           <span className="mt-0.5 text-[11px] text-slate-400">
-            5 trading days · gate ≥ {(threshold * 100).toFixed(0)}%
+            Pass ≥ {(threshold * 100).toFixed(0)}%
           </span>
         </div>
         {!weeklyKnown && <p className="cm-chart-note">Weekly metric unavailable</p>}
       </div>
 
-      {/* Refined telemetry tracks (open hairline rows, zero box clutter) */}
+      {/* Primary metrics visible upfront */}
       <div className="divide-y divide-white/[0.06]">
         {finite(weeklySharpe) && (
           <div className="cm-reliability-row">
             <div className="min-w-0 flex-1">
-              <span>{hasHacSharpe ? 'Weekly Sharpe (HAC)' : 'Weekly Sharpe'}</span>
-              <small>
-                {hasHacSharpe ? '5D cumulative · HAC √52' : '5D cumulative · √52'} · gate ≥ {thresholds.minWeeklySharpe.toFixed(2)}
-              </small>
+              <span>5-Day Sharpe</span>
+              <small>Risk-adjusted return · min {thresholds.minWeeklySharpe.toFixed(2)}</small>
               {weeklySharpeRatio01 !== null && (
                 <div className="mt-1.5 h-1 w-full max-w-[11rem] overflow-hidden rounded-full bg-white/[0.06]" aria-hidden="true">
                   <div
@@ -374,46 +371,13 @@ export function ModelReliability({
           </div>
         )}
 
-        {finite(weeklyMaeRatio) && (
-          <div className="cm-reliability-row">
-            <div className="min-w-0 flex-1">
-              <span>Weekly MAE vs Naive</span>
-              <small>Zero-baseline ratio · gate ≤ {thresholds.maxWeeklyMaeVsNaiveZero.toFixed(2)}</small>
-            </div>
-            <strong
-              className={
-                weeklyMaeRatio <= 1.0
-                  ? 'cm-tone-good'
-                  : weeklyMaeRatio <= thresholds.maxWeeklyMaeVsNaiveZero
-                    ? 'text-slate-100'
-                    : 'cm-tone-bad'
-              }
-            >
-              {weeklyMaeRatio.toFixed(3)}
-            </strong>
-          </div>
-        )}
-
-        {(finite(predPosRate) || finite(actualPosRate)) && (
-          <div className="cm-reliability-row">
-            <div className="min-w-0 flex-1">
-              <span>Weekly Sign Balance</span>
-              <small>Predicted vs actual positive rate · anti-collapse</small>
-            </div>
-            <strong className={signCollapsed ? 'cm-tone-bad' : 'text-slate-100'}>
-              {finite(predPosRate) ? `${(predPosRate * 100).toFixed(0)}%` : '—'} /{' '}
-              {finite(actualPosRate) ? `${(actualPosRate * 100).toFixed(0)}%` : '—'}
-            </strong>
-          </div>
-        )}
-
         <div className="cm-reliability-row">
           <div className="min-w-0 flex-1">
-            <span>Risk Dispersion &amp; PI80</span>
+            <span>80% Band Hit Rate</span>
             <small>
               {finite(pi80)
-                ? `80% interval empirical coverage (gate ${pi80LowPct}–${pi80HighPct}%)`
-                : 'Dispersion variance ratio & interval calibration'}
+                ? `Target ${pi80LowPct}–${pi80HighPct}%`
+                : 'Interval calibration'}
             </small>
             {finite(pi80) && (
               <div className="relative mt-1.5 h-1 w-full max-w-[11rem] overflow-hidden rounded-full bg-white/[0.06]" aria-hidden="true">
@@ -441,43 +405,92 @@ export function ModelReliability({
             }
           >
             {finite(pi80)
-              ? `${(pi80 * 100).toFixed(0)}%${finite(dispersionRatio) ? ` · VR ${dispersionRatio.toFixed(2)}` : ''}`
+              ? `${(pi80 * 100).toFixed(0)}%`
               : finite(dispersionRatio)
                 ? `VR ${dispersionRatio.toFixed(2)}`
                 : '—'}
           </strong>
         </div>
-
-        <div className="cm-reliability-row">
-          <div className="min-w-0 flex-1">
-            <span>Daily Sharpe</span>
-            <small>T+1 diagnostic · √252 · non-blocking warn &lt; -0.30</small>
-            {dailySharpeRatio01 !== null && (
-              <div className="mt-1.5 h-1 w-full max-w-[11rem] overflow-hidden rounded-full bg-white/[0.06]" aria-hidden="true">
-                <div
-                  className={`h-full w-full origin-left rounded-full ${
-                    dailySharpe! >= 0 ? 'bg-[#8eadde]/85' : dailySharpe! >= -0.3 ? 'bg-[#dda174]/80' : 'bg-[#db8296]/75'
-                  }`}
-                  style={{ transform: `scaleX(${Math.max(0.08, dailySharpeRatio01)})` }}
-                />
-              </div>
-            )}
-          </div>
-          <strong
-            className={
-              !finite(dailySharpe)
-                ? 'text-slate-400'
-                : dailySharpe >= 0
-                  ? 'cm-tone-good'
-                  : dailySharpe < -0.3
-                    ? 'text-[#dda174]'
-                    : 'text-slate-100'
-            }
-          >
-            {finite(dailySharpe) ? dailySharpe.toFixed(2) : '—'}
-          </strong>
-        </div>
       </div>
+
+      {/* Technical researcher diagnostics tucked cleanly into native disclosure */}
+      <details className="cm-chart-table">
+        <summary>Technical details</summary>
+        <div className="mt-2 divide-y divide-white/[0.06]">
+          {finite(weeklyMaeRatio) && (
+            <div className="cm-reliability-row">
+              <div className="min-w-0 flex-1">
+                <span>Weekly MAE vs Naive</span>
+                <small>Max {thresholds.maxWeeklyMaeVsNaiveZero.toFixed(2)}</small>
+              </div>
+              <strong
+                className={
+                  weeklyMaeRatio <= 1.0
+                    ? 'cm-tone-good'
+                    : weeklyMaeRatio <= thresholds.maxWeeklyMaeVsNaiveZero
+                      ? 'text-slate-100'
+                      : 'cm-tone-bad'
+                }
+              >
+                {weeklyMaeRatio.toFixed(3)}
+              </strong>
+            </div>
+          )}
+
+          {(finite(predPosRate) || finite(actualPosRate)) && (
+            <div className="cm-reliability-row">
+              <div className="min-w-0 flex-1">
+                <span>Signal Balance</span>
+                <small>Predicted vs actual up-weeks</small>
+              </div>
+              <strong className={signCollapsed ? 'cm-tone-bad' : 'text-slate-100'}>
+                {finite(predPosRate) ? `${(predPosRate * 100).toFixed(0)}%` : '—'} /{' '}
+                {finite(actualPosRate) ? `${(actualPosRate * 100).toFixed(0)}%` : '—'}
+              </strong>
+            </div>
+          )}
+
+          {finite(dispersionRatio) && (
+            <div className="cm-reliability-row">
+              <div className="min-w-0 flex-1">
+                <span>Variance Ratio</span>
+                <small>Forecast vs realized spread</small>
+              </div>
+              <strong className="text-slate-100">VR {dispersionRatio.toFixed(2)}</strong>
+            </div>
+          )}
+
+          <div className="cm-reliability-row">
+            <div className="min-w-0 flex-1">
+              <span>Daily Sharpe</span>
+              <small>Next-day diagnostic (non-blocking)</small>
+              {dailySharpeRatio01 !== null && (
+                <div className="mt-1.5 h-1 w-full max-w-[11rem] overflow-hidden rounded-full bg-white/[0.06]" aria-hidden="true">
+                  <div
+                    className={`h-full w-full origin-left rounded-full ${
+                      dailySharpe! >= 0 ? 'bg-[#8eadde]/85' : dailySharpe! >= -0.3 ? 'bg-[#dda174]/80' : 'bg-[#db8296]/75'
+                    }`}
+                    style={{ transform: `scaleX(${Math.max(0.08, dailySharpeRatio01)})` }}
+                  />
+                </div>
+              )}
+            </div>
+            <strong
+              className={
+                !finite(dailySharpe)
+                  ? 'text-slate-400'
+                  : dailySharpe >= 0
+                    ? 'cm-tone-good'
+                    : dailySharpe < -0.3
+                      ? 'text-[#dda174]'
+                      : 'text-slate-100'
+              }
+            >
+              {finite(dailySharpe) ? dailySharpe.toFixed(2) : '—'}
+            </strong>
+          </div>
+        </div>
+      </details>
 
       {evaluation.passed === false && evaluation.reasons.length > 0 && (
         <p className="cm-chart-note cm-tone-bad">
@@ -487,11 +500,11 @@ export function ModelReliability({
       )}
       {evaluation.passed === true && evaluation.warnings.length > 0 && (
         <p className="cm-chart-note text-[#dda174]">
-          {evaluation.warnings.length} diagnostic {evaluation.warnings.length === 1 ? 'warning' : 'warnings'} (non-blocking)
+          {evaluation.warnings.length} diagnostic {evaluation.warnings.length === 1 ? 'note' : 'notes'}
         </p>
       )}
       {unavailable && <p className="cm-chart-note">Model metrics could not be refreshed.</p>}
-      <Link className="cm-text-link" to="/models">Review model metrics →</Link>
+      <Link className="cm-text-link" to="/models">Full model report →</Link>
     </div>
   );
 }
