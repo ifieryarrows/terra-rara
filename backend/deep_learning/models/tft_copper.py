@@ -1634,6 +1634,7 @@ def format_prediction(
     conformal_adjustment: float = 0.0,
     weekly_cqr_params: Optional[Dict[str, Any]] = None,
     realized_vol: Optional[float] = None,
+    skew_tilt: Optional[float] = None,
     is_monotonic_logits: bool = False,
     already_ordered: bool = False,
 ) -> Dict[str, Any]:
@@ -1815,6 +1816,7 @@ def format_prediction(
             quantiles=tuple(q_list),
             cqr_params=weekly_cqr_params,
             realized_vol=realized_vol,
+            skew_tilt=skew_tilt,
         )
         weekly_q10_log_cal = float(weekly_calibrated_logs[q10_idx])
         weekly_q90_log_cal = float(weekly_calibrated_logs[q90_idx])

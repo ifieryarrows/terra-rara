@@ -161,6 +161,7 @@ class TFTPredictor:
         self._hybrid_blend: dict = {}
         self._foundation_prior: dict = {}
         self._har_gjr: dict = {}
+        self._tactical_5d: dict = {}
 
     @property
     def _hub_checked(self) -> bool:
@@ -411,6 +412,8 @@ class TFTPredictor:
         self._foundation_prior = dict(raw_foundation) if isinstance(raw_foundation, dict) else {}
         raw_har = metadata.get("har_gjr") or {}
         self._har_gjr = dict(raw_har) if isinstance(raw_har, dict) else {}
+        raw_tactical = metadata.get("tactical_5d") or {}
+        self._tactical_5d = dict(raw_tactical) if isinstance(raw_tactical, dict) else {}
         self._metadata_checked = True
 
     def _load_ensemble_models(self) -> list:
@@ -938,19 +941,40 @@ class TFTPredictor:
 
         volatility_stress = None
         effective_cqr_vol = latest_realized_vol
+        har_params = (
+            self._har_gjr
+            if self._har_gjr.get("enabled")
+            else (conformal_artifact.get("har_gjr") if isinstance(conformal_artifact, dict) else None)
+        )
         try:
             from deep_learning.calibration.volatility_stress import predict_latest_volatility_stress
 
-            har_params = (
-                self._har_gjr
-                if self._har_gjr.get("enabled")
-                else (conformal_artifact.get("har_gjr") if isinstance(conformal_artifact, dict) else None)
-            )
             har_cqr_vol, volatility_stress = predict_latest_volatility_stress(master_df, har_params)
             if har_cqr_vol is not None and har_cqr_vol > 0.0:
                 effective_cqr_vol = har_cqr_vol
         except Exception as har_pred_exc:
             logger.debug("Live HAR-GJR stress evaluation skipped (fail-open): %s", har_pred_exc)
+
+        tactical_5d = None
+        try:
+            from deep_learning.calibration.tactical_5d import predict_latest_tactical_5d
+
+            tactical_params = (
+                self._tactical_5d
+                if self._tactical_5d.get("enabled")
+                else (conformal_artifact.get("tactical_5d") if isinstance(conformal_artifact, dict) else None)
+            )
+            h_days = min(int(self.cfg.forecast.primary_horizon_days), int(pred_for_format.shape[0]))
+            stack_q50_val = float(pred_for_format[:h_days, median_idx].sum()) if h_days > 0 else None
+            tactical_5d = predict_latest_tactical_5d(
+                master_df,
+                tactical_params,
+                har_gjr_params=har_params,
+                stack_q50=stack_q50_val,
+                reference_price=baseline_price,
+            )
+        except Exception as tac_pred_exc:
+            logger.debug("Live tactical_5d evaluation skipped (fail-open): %s", tac_pred_exc)
 
         format_kwargs: Dict[str, Any] = {
             "quantiles": self.cfg.model.quantiles,
@@ -965,7 +989,10 @@ class TFTPredictor:
                 == "WeeklyASROPFLoss"
             ),
         }
-        if "already_ordered" in inspect.signature(format_prediction).parameters:
+        format_sig_params = inspect.signature(format_prediction).parameters
+        if "skew_tilt" in format_sig_params and isinstance(tactical_5d, dict):
+            format_kwargs["skew_tilt"] = tactical_5d.get("skew_tilt")
+        if "already_ordered" in format_sig_params:
             format_kwargs["already_ordered"] = all_members_ordered
         result = format_prediction(pred_for_format, **format_kwargs)
 
@@ -1013,9 +1040,12 @@ class TFTPredictor:
             "foundation_prior_model_id": self._foundation_prior.get("model_id"),
             "foundation_prior_weight": float(self._foundation_prior.get("weight", 0.0) or 0.0),
             "har_gjr_enabled": bool(volatility_stress and volatility_stress.get("enabled")),
+            "tactical_5d_enabled": bool(tactical_5d and tactical_5d.get("enabled")),
         }
         if volatility_stress is not None:
             result["volatility_stress"] = volatility_stress
+        if tactical_5d is not None:
+            result["tactical_5d"] = tactical_5d
 
         # Surface freshness + instrument identity so the UI can label the
         # baseline unambiguously ("Futures HG=F, close of 2026-04-16").
@@ -1566,6 +1596,7 @@ def generate_tft_analysis(
         weekly_regime = "neutral_range"
 
     volatility_stress = prediction.get("volatility_stress")
+    tactical_5d = prediction.get("tactical_5d")
     neutral_band_pct = round(neutral_band * 100.0, 2)
     has_directional_edge = direction != "NEUTRAL"
     abs_weekly_ret = abs(float(weekly_ret or 0.0))
@@ -1621,8 +1652,10 @@ def generate_tft_analysis(
             "t1_return": t1_ret,
             "regime": weekly_regime,
             "volatility_stress": volatility_stress,
+            "tactical_5d": tactical_5d,
         },
         "volatility_stress": volatility_stress,
+        "tactical_5d": tactical_5d,
         "risk_level": risk_level,
         "prediction": prediction,
         "model_metadata": metadata,

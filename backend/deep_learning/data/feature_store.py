@@ -482,6 +482,9 @@ def build_tft_dataframe(
     drop_missing_target: bool = True,
     apply_mrmr: bool = True,
     use_snapshot: bool = True,
+    allow_public_physical_feeds: Optional[bool] = None,
+    lme_override: Optional[pd.DataFrame] = None,
+    cot_override: Optional[pd.DataFrame] = None,
 ) -> tuple[pd.DataFrame, list[str], list[str], list[str], float]:
     """
     Build the master DataFrame for TFT training / inference.
@@ -866,6 +869,49 @@ def build_tft_dataframe(
 
     # ---- 6. Target: daily log-return path plus explicit weekly helpers ----
     close = _sanitize_close_spikes(price_df["close"], symbol=target_symbol)
+
+    from deep_learning.data.physical_feeds import (
+        PHYSICAL_5D_FEATURE_NAMES,
+        build_causal_5d_physical_features,
+        fetch_cftc_copper_cot,
+        fetch_westmetall_lme_copper,
+    )
+
+    if allow_public_physical_feeds is None:
+        disable_env = os.environ.get("COPPERMIND_DISABLE_PUBLIC_PHYSICAL_FEEDS", "").strip().lower() in {
+            "1",
+            "true",
+            "yes",
+        }
+        use_public_phys = not bool(os.environ.get("PYTEST_CURRENT_TEST") or disable_env)
+    else:
+        use_public_phys = bool(allow_public_physical_feeds)
+
+    phys_lme_raw = lme_override
+    if phys_lme_raw is None and use_public_phys:
+        try:
+            phys_lme_raw = fetch_westmetall_lme_copper(
+                start_year=max(2008, int(start_date.year) - 1),
+                end_year=int(end_date.year),
+            )
+        except Exception as exc:
+            logger.debug("Public Westmetall LME fetch skipped (fail-open): %s", exc)
+            phys_lme_raw = None
+
+    phys_cot_raw = cot_override
+    if phys_cot_raw is None and use_public_phys:
+        try:
+            phys_cot_raw = fetch_cftc_copper_cot(limit=3000)
+        except Exception as exc:
+            logger.debug("Public CFTC COT fetch skipped (fail-open): %s", exc)
+            phys_cot_raw = None
+
+    phys_5d_features = build_causal_5d_physical_features(
+        target_index,
+        close,
+        lme_raw=phys_lme_raw,
+        cot_raw=phys_cot_raw,
+    )
     theta_prior_raw_col = f"{target_symbol}_theta_5d_prior"
     theta_prior_series_pre = compute_causal_theta_5d_series(
         close,
@@ -961,6 +1007,7 @@ def build_tft_dataframe(
         emb_features,
         lme_features,
         futures_features,
+        phys_5d_features,
         regime_features,
         calendar_features,
         *ohlcv_parts,
@@ -1027,6 +1074,7 @@ def build_tft_dataframe(
         cfg.forecast.primary_target_col,
         "realized_vol_20d",
         "material_move_5d",
+        *PHYSICAL_5D_FEATURE_NAMES,
     }
     unsigned_vol_cols = {c for c in master.columns if _is_unsigned_vol_feature(c)}
     sanitized_proxy_cols = {
@@ -1116,6 +1164,7 @@ def build_tft_dataframe(
         master[theta_prior_col].copy() if theta_prior_col in master.columns else None
     )
     har_aux_cols = (
+        f"{target_prefix}_ret1",
         f"{target_prefix}_RSI_14",
         f"{target_prefix}_rsi_14_c",
         f"{target_prefix}_dd_60",
@@ -1133,6 +1182,7 @@ def build_tft_dataframe(
         "macro_fair_value_zscore",
         "DX_Y_NYB_ret5",
         "CL=F_ret5",
+        *PHYSICAL_5D_FEATURE_NAMES,
     )
     har_aux_backups = {c: master[c].copy() for c in har_aux_cols if c in master.columns}
     if apply_mrmr and cfg.feature_store.mrmr_top_k > 0 and len(time_varying_unknown) > 0:

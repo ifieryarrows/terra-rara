@@ -477,6 +477,7 @@ def _compute_test_metrics_from_quantiles(
     weekly_interval_conditioning_values: Optional[np.ndarray] = None,
     weekly_cqr_params: Optional[dict] = None,
     realized_vol: Optional[np.ndarray] = None,
+    skew_tilt: Optional[np.ndarray] = None,
     empirical_train_weekly: Optional[np.ndarray] = None,
     already_ordered: bool = False,
 ) -> dict[str, float]:
@@ -503,6 +504,8 @@ def _compute_test_metrics_from_quantiles(
         evaluator_kwargs["weekly_cqr_params"] = weekly_cqr_params
     if realized_vol is not None:
         evaluator_kwargs["realized_vol"] = realized_vol
+    if skew_tilt is not None:
+        evaluator_kwargs["skew_tilt"] = skew_tilt
     if empirical_train_weekly is not None:
         evaluator_kwargs["empirical_train_weekly"] = empirical_train_weekly
     if calibration.get("weekly_interval_conditioning_enabled"):
@@ -1443,6 +1446,11 @@ def train_tft_model(
         "enabled": False,
         "reason": "not_evaluated",
     }
+    tactical_5d_params: dict = {
+        "version": 1,
+        "enabled": False,
+        "reason": "not_evaluated",
+    }
     weekly_cqr_params: Optional[dict] = None
     val_actual_path = None
     val_pred_np = None
@@ -1766,12 +1774,8 @@ def train_tft_model(
                 foundation_prior["reason"] = f"error:{fnd_exc}"
 
         val_cqr_vol = val_realized_vol
+        har_val_pos = None
         try:
-            from deep_learning.calibration.volatility_stress import (
-                fit_har_gjr_volatility_stress,
-                resolve_cqr_vol_scale,
-            )
-
             har_val_pos = _dataset_origin_row_positions(
                 master_df,
                 validation_ds,
@@ -1780,6 +1784,15 @@ def train_tft_model(
                 end_inclusive=val_cutoff - cfg.forecast.primary_horizon_days,
                 expected_count=n_val,
             )
+        except Exception as pos_exc:
+            logger.debug("Validation origin position resolution skipped: %s", pos_exc)
+
+        try:
+            from deep_learning.calibration.volatility_stress import (
+                fit_har_gjr_volatility_stress,
+                resolve_cqr_vol_scale,
+            )
+
             har_gjr_params = fit_har_gjr_volatility_stress(
                 master_df,
                 train_end_pos=train_end_pos,
@@ -1796,18 +1809,59 @@ def train_tft_model(
             logger.warning("HAR-GJR fit skipped (fail-open to realized_vol_20d): %s", har_exc)
             har_gjr_params = {"version": 1, "enabled": False, "reason": f"error:{har_exc}"}
 
-        weekly_cqr_params = fit_weekly_cqr(
-            val_weekly_actual,
-            val_weekly_q,
-            quantiles=tuple(cfg.model.quantiles),
-            realized_vol=val_cqr_vol,
-        )
+        val_skew_tilt = None
+        try:
+            from deep_learning.calibration.tactical_5d import (
+                fit_tactical_5d_engine,
+                predict_tactical_5d,
+            )
+
+            tactical_5d_params = fit_tactical_5d_engine(
+                master_df,
+                train_end_pos=train_end_pos,
+                val_origin_pos=har_val_pos,
+                har_gjr_params=har_gjr_params,
+                horizon=int(cfg.forecast.primary_horizon_days),
+            )
+            if tactical_5d_params.get("enabled") and har_val_pos is not None:
+                val_skew_tilt = predict_tactical_5d(
+                    master_df,
+                    tactical_5d_params,
+                    har_gjr_params=har_gjr_params,
+                    positions=har_val_pos,
+                )["skew_tilt"]
+        except Exception as tac_exc:
+            logger.warning("Tactical 5D fit skipped (fail-open): %s", tac_exc)
+            tactical_5d_params = {"version": 1, "enabled": False, "reason": f"error:{tac_exc}"}
+
+        if tactical_5d_params.get("enabled") and val_skew_tilt is not None:
+            weekly_cqr_params = fit_weekly_cqr(
+                val_weekly_actual,
+                val_weekly_q,
+                quantiles=tuple(cfg.model.quantiles),
+                realized_vol=val_cqr_vol,
+                skew_tilt=val_skew_tilt,
+                prior_blend_lambda=0.35,
+                method="asymmetric_cqr_vol_normalized",
+            )
+        else:
+            weekly_cqr_params = fit_weekly_cqr(
+                val_weekly_actual,
+                val_weekly_q,
+                quantiles=tuple(cfg.model.quantiles),
+                realized_vol=val_cqr_vol,
+            )
         interval_calibration.update(
             {
                 "cqr_enabled": bool(weekly_cqr_params.get("cqr_enabled", False)),
                 "cqr_method": str(weekly_cqr_params.get("method", "mult_cqr_vol_normalized")),
                 "k_80": float(weekly_cqr_params.get("k_80", 1.0) or 1.0),
                 "k_96": float(weekly_cqr_params.get("k_96", 1.0) or 1.0),
+                "k_80_lo": float(weekly_cqr_params.get("k_80_lo", weekly_cqr_params.get("k_80", 1.0)) or 1.0),
+                "k_80_hi": float(weekly_cqr_params.get("k_80_hi", weekly_cqr_params.get("k_80", 1.0)) or 1.0),
+                "k_96_lo": float(weekly_cqr_params.get("k_96_lo", weekly_cqr_params.get("k_96", 1.0)) or 1.0),
+                "k_96_hi": float(weekly_cqr_params.get("k_96_hi", weekly_cqr_params.get("k_96", 1.0)) or 1.0),
+                "skew_tilt_enabled": bool(weekly_cqr_params.get("skew_tilt_enabled", False)),
                 "q_hat_80": float(weekly_cqr_params.get("q_hat_80", 0.0) or 0.0),
                 "q_hat_96": float(weekly_cqr_params.get("q_hat_96", 0.0) or 0.0),
                 "vol_normalized": bool(weekly_cqr_params.get("vol_normalized", False)),
@@ -1964,11 +2018,10 @@ def train_tft_model(
                 logger.debug("Test realized_vol lookup skipped: %s", vol_exc)
 
         test_cqr_vol = test_realized_vol
-        if har_gjr_params.get("enabled"):
+        test_origin_pos_cqr = None
+        if har_gjr_params.get("enabled") or tactical_5d_params.get("enabled"):
             try:
-                from deep_learning.calibration.volatility_stress import resolve_cqr_vol_scale
-
-                har_test_pos = _dataset_origin_row_positions(
+                test_origin_pos_cqr = _dataset_origin_row_positions(
                     master_df,
                     test_ds,
                     horizon=cfg.forecast.primary_horizon_days,
@@ -1976,14 +2029,35 @@ def train_tft_model(
                     end_inclusive=max_time_idx - cfg.forecast.primary_horizon_days,
                     expected_count=len(pred_np),
                 )
+            except Exception as pos_test_exc:
+                logger.debug("Test origin position resolution skipped: %s", pos_test_exc)
+
+        if har_gjr_params.get("enabled"):
+            try:
+                from deep_learning.calibration.volatility_stress import resolve_cqr_vol_scale
+
                 test_cqr_vol = resolve_cqr_vol_scale(
                     master_df,
-                    har_test_pos,
+                    test_origin_pos_cqr,
                     har_gjr_params=har_gjr_params,
                     fallback_vol=test_realized_vol,
                 )
             except Exception as har_test_exc:
                 logger.debug("Test HAR-GJR scale skipped (fail-open): %s", har_test_exc)
+
+        test_skew_tilt = None
+        if tactical_5d_params.get("enabled") and test_origin_pos_cqr is not None:
+            try:
+                from deep_learning.calibration.tactical_5d import predict_tactical_5d
+
+                test_skew_tilt = predict_tactical_5d(
+                    master_df,
+                    tactical_5d_params,
+                    har_gjr_params=har_gjr_params,
+                    positions=test_origin_pos_cqr,
+                )["skew_tilt"]
+            except Exception as tac_test_exc:
+                logger.debug("Test Tactical 5D skew skipped (fail-open): %s", tac_test_exc)
 
         emp_train_weekly = None
         if cfg.forecast.primary_target_col in master_df.columns and val_end_pos > 0:
@@ -2003,6 +2077,7 @@ def train_tft_model(
             cfg,
             weekly_cqr_params=weekly_cqr_params,
             realized_vol=test_cqr_vol,
+            skew_tilt=test_skew_tilt,
             empirical_train_weekly=emp_train_weekly,
             already_ordered=True,
         )
@@ -2027,6 +2102,7 @@ def train_tft_model(
         weekly_interval_calibration=interval_calibration,
         weekly_cqr_params=weekly_cqr_params,
         har_gjr_params=har_gjr_params,
+        tactical_5d_params=tactical_5d_params,
         precomputed_val_pred_np=val_pred_np,
         precomputed_val_actual_path=val_actual_path,
         already_ordered=True,
@@ -2044,6 +2120,7 @@ def train_tft_model(
         "hybrid_blend": hybrid_blend,
         "foundation_prior": foundation_prior,
         "har_gjr": har_gjr_params,
+        "tactical_5d": tactical_5d_params,
         "split_dates": split_dates,
         "test_metrics": test_metrics,
         "variable_importance": var_importance,
@@ -2085,6 +2162,7 @@ def train_tft_model(
             "foundation_prior_enabled": bool(foundation_prior.get("enabled", False)),
             "foundation_prior_weight": float(foundation_prior.get("weight", 0.0) or 0.0),
             "har_gjr_enabled": bool(har_gjr_params.get("enabled", False)),
+            "tactical_5d_enabled": bool(tactical_5d_params.get("enabled", False)),
             "forecast_contract_version": FORECAST_CONTRACT_VERSION,
             "target_return_type": TARGET_RETURN_TYPE,
             "primary_horizon_days": cfg.forecast.primary_horizon_days,
@@ -2180,6 +2258,7 @@ def _write_conformal_calibration_artifact(
     weekly_interval_calibration: Optional[dict] = None,
     weekly_cqr_params: Optional[dict] = None,
     har_gjr_params: Optional[dict] = None,
+    tactical_5d_params: Optional[dict] = None,
     precomputed_val_pred_np: Optional[np.ndarray] = None,
     precomputed_val_actual_path: Optional[np.ndarray] = None,
     already_ordered: bool = False,
@@ -2406,6 +2485,11 @@ def _write_conformal_calibration_artifact(
             "method": cqr_data.get("method", "mult_cqr_vol_normalized"),
             "k_80": float(cqr_data.get("k_80", 1.0) if cqr_data.get("k_80") is not None else 1.0),
             "k_96": float(cqr_data.get("k_96", 1.0) if cqr_data.get("k_96") is not None else 1.0),
+            "k_80_lo": float(cqr_data.get("k_80_lo", cqr_data.get("k_80", 1.0)) if cqr_data.get("k_80_lo", cqr_data.get("k_80")) is not None else 1.0),
+            "k_80_hi": float(cqr_data.get("k_80_hi", cqr_data.get("k_80", 1.0)) if cqr_data.get("k_80_hi", cqr_data.get("k_80")) is not None else 1.0),
+            "k_96_lo": float(cqr_data.get("k_96_lo", cqr_data.get("k_96", 1.0)) if cqr_data.get("k_96_lo", cqr_data.get("k_96")) is not None else 1.0),
+            "k_96_hi": float(cqr_data.get("k_96_hi", cqr_data.get("k_96", 1.0)) if cqr_data.get("k_96_hi", cqr_data.get("k_96")) is not None else 1.0),
+            "skew_tilt_enabled": bool(cqr_data.get("skew_tilt_enabled", False)),
             "shrink_k": float(cqr_data.get("shrink_k", 0.55) if cqr_data.get("shrink_k") is not None else 0.55),
             "alpha_80": float(cqr_data.get("alpha_80", 0.20) if cqr_data.get("alpha_80") is not None else 0.20),
             "alpha_96": float(cqr_data.get("alpha_96", 0.04) if cqr_data.get("alpha_96") is not None else 0.04),
@@ -2517,6 +2601,7 @@ def _write_conformal_calibration_artifact(
             "calibration_status": calibration_status,
             "vol_scale_source": "har_gjr" if (har_gjr_params and har_gjr_params.get("enabled")) else "realized_vol_20d",
             "har_gjr": har_gjr_params if (har_gjr_params and har_gjr_params.get("enabled")) else None,
+            "tactical_5d": tactical_5d_params if (tactical_5d_params and tactical_5d_params.get("enabled")) else None,
         }
 
         calibration_path = Path(cfg.training.best_model_path).parent / "conformal_calibration.json"

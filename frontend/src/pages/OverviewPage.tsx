@@ -502,6 +502,7 @@ export const OverviewPage = () => {
   const tftRiskLevel = tftAnalysis?.risk_level;
   const tftRiskPips = tftRiskLevel === 'HIGH' ? 3 : tftRiskLevel === 'MEDIUM' ? 2 : tftRiskLevel === 'LOW' ? 1 : 0;
   const volStress = tftAnalysis?.volatility_stress ?? tftAnalysis?.weekly_forecast?.volatility_stress ?? tftAnalysis?.prediction?.volatility_stress ?? null;
+  const tactical5d = tftAnalysis?.tactical_5d ?? tftAnalysis?.weekly_forecast?.tactical_5d ?? tftAnalysis?.prediction?.tactical_5d ?? null;
   const volStressLabel = volStress?.regime === 'HIGH_STRESS' ? 'High Stress' : volStress?.regime === 'ELEVATED' ? 'Elevated' : 'Calm';
   const volStressTone = volStress?.regime === 'HIGH_STRESS' ? 'text-[#db8296]' : volStress?.regime === 'ELEVATED' ? 'text-[#dda174]' : 'text-[#74c7a9]';
   const volStressRibbonTone: 'good' | 'bad' | 'copper' | 'neutral' =
@@ -1087,6 +1088,26 @@ export const OverviewPage = () => {
                               {volStress.har_vol5_pct != null ? ` · 5D Vol ±${volStress.har_vol5_pct.toFixed(1)}% (1σ)` : ''}
                               {volStress.risk_budget_mult != null ? ` · Size ${volStress.risk_budget_mult.toFixed(2)}×` : ''}
                             </span>
+                          </div>
+                        )}
+                        {tactical5d?.enabled && (
+                          <div data-testid="tactical-5d-scenario-readout" className="mt-2 border-t border-white/10 pt-2 text-xs text-slate-300 space-y-1">
+                            <div className="flex flex-wrap justify-between gap-2">
+                              <span>5D Barrier: <strong className={tactical5d.stance === 'BULLISH' ? 'text-[#74c7a9]' : tactical5d.stance === 'BEARISH' ? 'text-[#db8296]' : ''}>{tactical5d.stance}</strong></span>
+                              <span className="font-mono cm-tabular">
+                                {`Bull ${tactical5d.prob_bull != null ? Math.round(tactical5d.prob_bull * 100) : '--'}% · Range ${tactical5d.prob_range != null ? Math.round(tactical5d.prob_range * 100) : '--'}% · Bear ${tactical5d.prob_bear != null ? Math.round(tactical5d.prob_bear * 100) : '--'}%`}
+                              </span>
+                            </div>
+                            <div className="flex flex-wrap justify-between gap-2 font-mono cm-tabular text-slate-400">
+                              <span>
+                                {tactical5d.signal_active && tactical5d.primary_scenario_return != null
+                                  ? `Target ${formatSignedPct(tactical5d.primary_scenario_return)}${tactical5d.primary_scenario_price != null ? ` ($${tactical5d.primary_scenario_price.toFixed(2)})` : ''}${tactical5d.invalidation_return != null ? ` · Stop ${formatSignedPct(tactical5d.invalidation_return)}` : ''}`
+                                  : `Corridor ${formatSignedPct(tactical5d.mae_5d_return ?? null)}..${formatSignedPct(tactical5d.mfe_5d_return ?? null)}`}
+                              </span>
+                              {tactical5d.excursion_asymmetry != null && (
+                                <span>{`MFE/MAE ${tactical5d.excursion_asymmetry.toFixed(2)}×${tactical5d.risk_reward_ratio != null ? ` · R/R ${tactical5d.risk_reward_ratio.toFixed(2)}×` : ''}`}</span>
+                              )}
+                            </div>
                           </div>
                         )}
                         {catalystRadar && catalystRadar.status !== 'QUIET' && catalystRadar.dominant_cluster && (

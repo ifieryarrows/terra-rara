@@ -245,6 +245,25 @@ def _apply_feedforward_vol_scaling(
     return out
 
 
+def _resolve_skew_tilt_multipliers(
+    skew_tilt: np.ndarray | float | None,
+    n_samples: int,
+) -> Optional[tuple[np.ndarray, np.ndarray]]:
+    """Compute normalized lower/upper spread multipliers from ``skew_tilt`` in [-0.35, 0.35]."""
+    if skew_tilt is None or n_samples <= 0:
+        return None
+    st = np.asarray(skew_tilt, dtype=np.float64).reshape(-1)
+    if st.size == 1 and n_samples > 1:
+        st = np.full(n_samples, float(st[0]), dtype=np.float64)
+    if st.size != n_samples:
+        return None
+    st = np.where(np.isfinite(st), np.clip(st, -0.35, 0.35), 0.0)
+    lo_mult = np.exp(-0.35 * st)
+    hi_mult = np.exp(0.35 * st)
+    norm = 2.0 / np.maximum(lo_mult + hi_mult, 1e-8)
+    return lo_mult * norm, hi_mult * norm
+
+
 def _build_mult_cqr_base_cone(
     q_arr: np.ndarray,
     q_list: list[float],
@@ -256,9 +275,11 @@ def _build_mult_cqr_base_cone(
     base_vol_power: float,
     prior_vol_power: float | None = None,
     horizon: int = 5,
+    skew_tilt: np.ndarray | float | None = None,
 ) -> np.ndarray:
     """Build the single-scaled base cone blending TFT quantiles with a Student-t HAR-GJR cone."""
     out = np.asarray(q_arr, dtype=np.float64).copy()
+    n = out.shape[0]
     med_idx = len(q_list) // 2
     med = out[:, med_idx].copy()
 
@@ -288,7 +309,15 @@ def _build_mult_cqr_base_cone(
         q_probs = np.clip(np.asarray(q_list, dtype=np.float64), 1e-4, 1.0 - 1e-4)
         z_t = stats.t.ppf(q_probs, df=df) * t_scale
         z_t = z_t - z_t[med_idx]
-        q_prior = med[:, None] + vol5[:, None] * z_t[None, :]
+        z_mat = np.broadcast_to(z_t[None, :], (n, len(q_list))).copy()
+        skew_pair = _resolve_skew_tilt_multipliers(skew_tilt, n)
+        if skew_pair is not None:
+            lo_mult, hi_mult = skew_pair
+            if med_idx > 0:
+                z_mat[:, :med_idx] *= lo_mult[:, None]
+            if med_idx + 1 < len(q_list):
+                z_mat[:, med_idx + 1 :] *= hi_mult[:, None]
+        q_prior = med[:, None] + vol5[:, None] * z_mat
         q_base = lam_f * q_tft_scaled + (1.0 - lam_f) * q_prior
     else:
         q_base = q_tft_scaled
@@ -308,6 +337,7 @@ def fit_weekly_cqr(
     *,
     quantiles: tuple[float, ...] | list[float] = _DEFAULT_QUANTILES,
     realized_vol: np.ndarray | None = None,
+    skew_tilt: np.ndarray | float | None = None,
     alpha_80: float = 0.20,
     alpha_96: float = 0.04,
     min_samples: int = 20,
@@ -323,14 +353,12 @@ def fit_weekly_cqr(
     shrink_k: float = 0.55,
     method: str = "mult_cqr_vol_normalized",
 ) -> dict[str, float | int | bool | str | None]:
-    """Fit single-scaled Multiplicative CQR (V6) or legacy FF-NexCP Split-CQR calibration.
+    """Fit Multiplicative CQR (V6), Two-Sided Asymmetric CQR, or legacy FF-NexCP Split-CQR.
 
-    Default V6 (``method="mult_cqr_vol_normalized"``):
-    - Applies volatility scaling ``vf = clip(vol / med_vol, lo, hi) ** base_vol_power``
-      to raw TFT half-widths and ``prior_vol_power`` (default 1.0) to the Student-t(df=5.5)
-      HAR-GJR volatility cone (``prior_blend_lambda=0.35``), giving crisp crisis-regime adaptation;
-    - Fits regularized multiplicative nonconformity scales ``k_80`` and ``k_96`` on
-      the validation split with finite-sample safeguards against 98th-percentile blowups.
+    - ``method="mult_cqr_vol_normalized"`` (default): single-scaled symmetric cone;
+    - ``method="asymmetric_cqr_vol_normalized"``: blends raw quantiles with a
+      skew-tilted Student-t(df) HAR-GJR cone and fits independent two-sided
+      nonconformity multipliers ``(k_80_lo, k_80_hi)`` and ``(k_96_lo, k_96_hi)``.
 
     Preserves ``q50`` invariance and strict quantile monotonicity.
     """
@@ -339,11 +367,12 @@ def fit_weekly_cqr(
     q_list = list(quantiles)
     n = min(len(y), len(q_arr))
     n_eff = _effective_sample_size(n, overlap_horizon=overlap_horizon)
-    resolved_method = (
-        "ff_nexcp_vol_normalized"
-        if method == "ff_nexcp_vol_normalized"
-        else "mult_cqr_vol_normalized"
-    )
+    if method == "ff_nexcp_vol_normalized":
+        resolved_method = "ff_nexcp_vol_normalized"
+    elif method == "asymmetric_cqr_vol_normalized":
+        resolved_method = "asymmetric_cqr_vol_normalized"
+    else:
+        resolved_method = "mult_cqr_vol_normalized"
     if q_arr.ndim != 2 or q_arr.shape[1] != len(q_list) or n < int(min_samples):
         return {
             "cqr_enabled": False,
@@ -353,6 +382,11 @@ def fit_weekly_cqr(
             "overlap_horizon": int(max(int(overlap_horizon), 1)),
             "k_80": 1.0,
             "k_96": 1.0,
+            "k_80_lo": 1.0,
+            "k_80_hi": 1.0,
+            "k_96_lo": 1.0,
+            "k_96_hi": 1.0,
+            "skew_tilt_enabled": resolved_method == "asymmetric_cqr_vol_normalized",
             "shrink_k": float(shrink_k),
             "q_hat_80": 0.0,
             "q_hat_96": 0.0,
@@ -385,6 +419,11 @@ def fit_weekly_cqr(
     y = y[:n]
     q_arr = q_arr[:n]
     vol_slice = realized_vol[:n] if realized_vol is not None else None
+    skew_slice: np.ndarray | float | None
+    if skew_tilt is None or np.ndim(skew_tilt) == 0:
+        skew_slice = skew_tilt
+    else:
+        skew_slice = np.asarray(skew_tilt, dtype=np.float64).reshape(-1)[:n]
     vol_factors, median_val_vol = _vol_scale_factors(
         vol_slice,
         n,
@@ -398,7 +437,99 @@ def fit_weekly_cqr(
     q90_idx = q_list.index(0.90) if 0.90 in q_list else len(q_list) - 2
     q98_idx = q_list.index(0.98) if 0.98 in q_list else len(q_list) - 1
 
-    if resolved_method == "mult_cqr_vol_normalized":
+    if resolved_method == "asymmetric_cqr_vol_normalized":
+        q_base = _build_mult_cqr_base_cone(
+            q_arr,
+            q_list,
+            vol_factors,
+            median_val_vol=median_val_vol,
+            lam=prior_blend_lambda,
+            student_t_df=prior_student_t_df,
+            base_vol_power=base_vol_power,
+            prior_vol_power=prior_vol_power,
+            horizon=overlap_horizon,
+            skew_tilt=skew_slice,
+        )
+        v_med = q_base[:, med_idx]
+        min_step = 1e-4
+        shrink_f = min(max(float(shrink_k), 0.0), 1.0)
+
+        v_lo80 = np.maximum(v_med - q_base[:, q10_idx], min_step)
+        v_hi80 = np.maximum(q_base[:, q90_idx] - v_med, min_step)
+        ratio80_joint = np.where(y < v_med, (v_med - y) / v_lo80, (y - v_med) / v_hi80)
+        clean80_joint = ratio80_joint[np.isfinite(ratio80_joint)]
+        k80_joint_raw = float(np.quantile(clean80_joint, 1.0 - float(alpha_80))) if clean80_joint.size else 1.0
+        k_80_joint = float(np.clip(1.0 + shrink_f * (k80_joint_raw - 1.0), 0.85, 1.30))
+
+        ratio80_lo = (v_med - y) / v_lo80
+        ratio80_hi = (y - v_med) / v_hi80
+        clean80_lo = ratio80_lo[np.isfinite(ratio80_lo)]
+        clean80_hi = ratio80_hi[np.isfinite(ratio80_hi)]
+        level80_side = 1.0 - float(alpha_80) / 2.0
+        k80_lo_raw = float(np.quantile(clean80_lo, level80_side)) if clean80_lo.size else 1.0
+        k80_hi_raw = float(np.quantile(clean80_hi, level80_side)) if clean80_hi.size else 1.0
+        k_80_lo = float(np.clip(0.65 * k_80_joint + 0.35 * (1.0 + shrink_f * (k80_lo_raw - 1.0)), 0.80, 1.35))
+        k_80_hi = float(np.clip(0.65 * k_80_joint + 0.35 * (1.0 + shrink_f * (k80_hi_raw - 1.0)), 0.80, 1.35))
+
+        v_lo96 = np.maximum(v_med - q_base[:, q02_idx], min_step)
+        v_hi96 = np.maximum(q_base[:, q98_idx] - v_med, min_step)
+        ratio96_joint = np.where(y < v_med, (v_med - y) / v_lo96, (y - v_med) / v_hi96)
+        clean96_joint = ratio96_joint[np.isfinite(ratio96_joint)]
+        level96_joint = min(0.975, (1.0 - float(alpha_96)) + 0.005)
+        k96_joint_raw = float(np.quantile(clean96_joint, level96_joint)) if clean96_joint.size else 1.0
+        k_96_joint = float(
+            np.clip(
+                0.50 * k_80_joint + 0.50 * (1.0 + shrink_f * (k96_joint_raw - 1.0)),
+                max(0.86, k_80_joint * 1.02),
+                min(1.45, k_80_joint * 1.20),
+            )
+        )
+
+        ratio96_lo = (v_med - y) / v_lo96
+        ratio96_hi = (y - v_med) / v_hi96
+        clean96_lo = ratio96_lo[np.isfinite(ratio96_lo)]
+        clean96_hi = ratio96_hi[np.isfinite(ratio96_hi)]
+        level96_side = min(0.985, 1.0 - float(alpha_96) / 2.0 + 0.003)
+        k96_lo_raw = float(np.quantile(clean96_lo, level96_side)) if clean96_lo.size else 1.0
+        k96_hi_raw = float(np.quantile(clean96_hi, level96_side)) if clean96_hi.size else 1.0
+        k96_lo_side = 0.50 * k_80_lo + 0.50 * (1.0 + shrink_f * (k96_lo_raw - 1.0))
+        k96_hi_side = 0.50 * k_80_hi + 0.50 * (1.0 + shrink_f * (k96_hi_raw - 1.0))
+        k_96_lo = float(np.clip(0.65 * k_96_joint + 0.35 * k96_lo_side, max(0.82, k_80_lo * 1.02), min(1.50, k_80_lo * 1.25)))
+        k_96_hi = float(np.clip(0.65 * k_96_joint + 0.35 * k96_hi_side, max(0.82, k_80_hi * 1.02), min(1.50, k_80_hi * 1.25)))
+
+        k_80 = 0.5 * (k_80_lo + k_80_hi)
+        k_96 = 0.5 * (k_96_lo + k_96_hi)
+        params: dict[str, float | int | bool | str | None] = {
+            "cqr_enabled": True,
+            "method": "asymmetric_cqr_vol_normalized",
+            "n_calibration": int(n),
+            "n_eff": float(n_eff),
+            "overlap_horizon": int(max(int(overlap_horizon), 1)),
+            "k_80": float(k_80),
+            "k_96": float(k_96),
+            "k_80_lo": float(k_80_lo),
+            "k_80_hi": float(k_80_hi),
+            "k_96_lo": float(k_96_lo),
+            "k_96_hi": float(k_96_hi),
+            "skew_tilt_enabled": True,
+            "shrink_k": float(shrink_f),
+            "q_hat_80": 0.0,
+            "q_hat_96": 0.0,
+            "median_val_vol": float(median_val_vol) if median_val_vol is not None else None,
+            "vol_normalized": median_val_vol is not None,
+            "base_vol_power": float(base_vol_power),
+            "prior_vol_power": float(prior_vol_power),
+            "prior_blend_lambda": float(prior_blend_lambda),
+            "prior_student_t_df": float(prior_student_t_df),
+            "vol_clip_low": float(vol_clip_low),
+            "vol_clip_high": float(vol_clip_high),
+            "nexcp_gamma": float(nexcp_gamma),
+            "left_tail_extra": float(left_tail_extra),
+            "alpha_80": float(alpha_80),
+            "alpha_96": float(alpha_96),
+            "min_half_width_retention": 0.35,
+        }
+    elif resolved_method == "mult_cqr_vol_normalized":
         q_base = _build_mult_cqr_base_cone(
             q_arr,
             q_list,
@@ -515,6 +646,7 @@ def fit_weekly_cqr(
         quantiles=tuple(q_list),
         cqr_params=params,
         realized_vol=vol_slice,
+        skew_tilt=skew_slice,
     )
     params.update(
         {
@@ -537,13 +669,15 @@ def apply_weekly_cqr(
     quantiles: tuple[float, ...] | list[float] = _DEFAULT_QUANTILES,
     cqr_params: dict | None = None,
     realized_vol: np.ndarray | float | None = None,
+    skew_tilt: np.ndarray | float | None = None,
 ) -> np.ndarray:
     """Apply validation-fitted CQR calibration in ordered weekly quantile space.
 
-    Supports V6 ``mult_cqr_vol_normalized`` as well as legacy V5
-    ``ff_nexcp_vol_normalized`` and V1 ``split_cqr_vol_normalized`` JSON artifacts.
-    Preserves the weekly median (``q50``) exactly and guarantees strictly
-    monotonic outer envelopes ``q02 < q10 < q25 < q50 < q75 < q90 < q98``.
+    Supports ``asymmetric_cqr_vol_normalized`` (Two-Sided Asymmetric CQR),
+    V6 ``mult_cqr_vol_normalized``, legacy V5 ``ff_nexcp_vol_normalized``, and
+    V1 ``split_cqr_vol_normalized`` JSON artifacts. Preserves the weekly median
+    (``q50``) exactly and guarantees strictly monotonic outer envelopes
+    ``q02 < q10 < q25 < q50 < q75 < q90 < q98``.
     """
     arr = np.asarray(ordered_weekly_quantiles, dtype=np.float64).copy()
     was_1d = arr.ndim == 1
@@ -595,9 +729,22 @@ def apply_weekly_cqr(
     base_vol_power = float(cqr_params.get("base_vol_power", 0.0) or 0.0)
     min_step = 1e-4
 
-    if cqr_params.get("method") == "mult_cqr_vol_normalized" and cqr_params.get("k_80") is not None:
+    method_name = str(cqr_params.get("method") or "")
+    if method_name in ("mult_cqr_vol_normalized", "asymmetric_cqr_vol_normalized") and (
+        cqr_params.get("k_80") is not None or cqr_params.get("k_80_lo") is not None
+    ):
         k_80 = float(cqr_params.get("k_80", 1.0) or 1.0)
         k_96 = float(cqr_params.get("k_96", k_80) or k_80)
+        if method_name == "asymmetric_cqr_vol_normalized":
+            k_80_lo = float(cqr_params.get("k_80_lo", k_80) or k_80)
+            k_80_hi = float(cqr_params.get("k_80_hi", k_80) or k_80)
+            k_96_lo = float(cqr_params.get("k_96_lo", k_96) or k_96)
+            k_96_hi = float(cqr_params.get("k_96_hi", k_96) or k_96)
+            use_skew = bool(cqr_params.get("skew_tilt_enabled", True))
+        else:
+            k_80_lo = k_80_hi = k_80
+            k_96_lo = k_96_hi = k_96
+            use_skew = False
         raw_prior_vp = cqr_params.get("prior_vol_power")
         base_cone = _build_mult_cqr_base_cone(
             arr,
@@ -609,26 +756,27 @@ def apply_weekly_cqr(
             base_vol_power=base_vol_power,
             prior_vol_power=(float(raw_prior_vp) if raw_prior_vp is not None else None),
             horizon=overlap_horizon,
+            skew_tilt=skew_tilt if use_skew else None,
         )
         med = base_cone[:, med_idx]
-        lo80_e = np.maximum(med - base_cone[:, q10_idx], min_step) * k_80
-        hi80_e = np.maximum(base_cone[:, q90_idx] - med, min_step) * k_80
-        lo96_e = np.maximum(np.maximum(med - base_cone[:, q02_idx], min_step) * k_96, lo80_e + min_step)
-        hi96_e = np.maximum(np.maximum(base_cone[:, q98_idx] - med, min_step) * k_96, hi80_e + min_step)
+        lo80_e = np.maximum(med - base_cone[:, q10_idx], min_step) * k_80_lo
+        hi80_e = np.maximum(base_cone[:, q90_idx] - med, min_step) * k_80_hi
+        lo96_e = np.maximum(np.maximum(med - base_cone[:, q02_idx], min_step) * k_96_lo, lo80_e + min_step)
+        hi96_e = np.maximum(np.maximum(base_cone[:, q98_idx] - med, min_step) * k_96_hi, hi80_e + min_step)
 
         out = base_cone.copy()
         if q10_idx < q25_idx < med_idx:
-            inner_k = 0.4 + 0.6 * k_80
+            inner_k_lo = 0.4 + 0.6 * k_80_lo
             lo25_e = np.clip(
-                np.maximum(med - base_cone[:, q25_idx], min_step * 0.5) * inner_k,
+                np.maximum(med - base_cone[:, q25_idx], min_step * 0.5) * inner_k_lo,
                 min_step * 0.5,
                 np.maximum(lo80_e - min_step * 0.5, min_step * 0.5),
             )
             out[:, q25_idx] = np.clip(med - lo25_e, (med - lo80_e) + min_step * 0.5, med - min_step * 0.5)
         if med_idx < q75_idx < q90_idx:
-            inner_k = 0.4 + 0.6 * k_80
+            inner_k_hi = 0.4 + 0.6 * k_80_hi
             hi75_e = np.clip(
-                np.maximum(base_cone[:, q75_idx] - med, min_step * 0.5) * inner_k,
+                np.maximum(base_cone[:, q75_idx] - med, min_step * 0.5) * inner_k_hi,
                 min_step * 0.5,
                 np.maximum(hi80_e - min_step * 0.5, min_step * 0.5),
             )

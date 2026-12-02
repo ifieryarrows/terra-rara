@@ -54,6 +54,31 @@ export interface VolatilityStressBlock {
   vol_scale_source?: string | null;
 }
 
+export interface Tactical5DScenarioBlock {
+  enabled?: boolean;
+  engine_version?: string | null;
+  stance: 'BULLISH' | 'BEARISH' | 'RANGE_BOUND' | string;
+  signal_active?: boolean;
+  prob_bull?: number | null;
+  prob_range?: number | null;
+  prob_bear?: number | null;
+  mfe_5d_return?: number | null;
+  mae_5d_return?: number | null;
+  mfe_5d_price?: number | null;
+  mae_5d_price?: number | null;
+  excursion_asymmetry?: number | null;
+  conditional_bull_return?: number | null;
+  conditional_bear_return?: number | null;
+  expected_return_unconditional?: number | null;
+  primary_scenario_return?: number | null;
+  primary_scenario_price?: number | null;
+  invalidation_return?: number | null;
+  invalidation_price?: number | null;
+  risk_reward_ratio?: number | null;
+  skew_tilt?: number | null;
+  barrier_kappa?: number | null;
+}
+
 export interface WeeklyForecastBlock {
   horizon: "5D";
   expected_return: number;
@@ -71,6 +96,7 @@ export interface WeeklyForecastBlock {
   t1_return?: number | null;
   regime?: string | null;
   volatility_stress?: VolatilityStressBlock | null;
+  tactical_5d?: Tactical5DScenarioBlock | null;
 }
 
 export interface HistoryDataPoint {
@@ -199,6 +225,7 @@ export interface TFTPrediction {
   weekly_interval_calibration_adjustment?: number | null;
   weekly_interval_calibrated?: boolean;
   volatility_stress?: VolatilityStressBlock | null;
+  tactical_5d?: Tactical5DScenarioBlock | null;
   prediction_horizon_days: number;
   daily_forecasts: TFTDailyForecast[];
   /** Explicit contract: the close used as the basis for all returns/prices */
@@ -298,6 +325,7 @@ export interface TFTAnalysisResponse {
   t1_return?: number | null;
   weekly_forecast?: WeeklyForecastBlock | null;
   volatility_stress?: VolatilityStressBlock | null;
+  tactical_5d?: Tactical5DScenarioBlock | null;
   risk_level?: 'HIGH' | 'MEDIUM' | 'LOW';
   prediction?: TFTPrediction;
   model_metadata?: TFTModelMetadata | null;

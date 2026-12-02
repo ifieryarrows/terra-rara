@@ -956,6 +956,7 @@ async def _execute_pipeline_stages_v2(
                         "is_stale": bool(tft_report.get("is_stale", False)),
                         "baseline_staleness_days": tft_report.get("baseline_staleness_days", 0),
                         "volatility_stress": tft_report.get("volatility_stress"),
+                        "tactical_5d": tft_report.get("tactical_5d"),
                     }
                     update_run_metrics(session, run_id, tft_snapshot_generated=True)
                     session.commit()

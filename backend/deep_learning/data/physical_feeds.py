@@ -32,6 +32,25 @@ WESTMETALL_LME_CU_URL = "https://www.westmetall.com/en/markdaten.php"
 CFTC_COT_SOCRATA_URL = "https://publicreporting.cftc.gov/resource/72hh-3qpy.json"
 CFTC_COPPER_CONTRACT_CODE = "085692"
 
+LBS_PER_METRIC_TONNE = 2204.62262
+
+PHYSICAL_DIRECTION_FEATURES: tuple[str, ...] = (
+    "phys_comex_lme_arb_z60",
+    "phys_lme_stock_chg5d",
+    "phys_lme_spread_pct",
+)
+PHYSICAL_DIRECTION_SIGNS: dict[str, int] = {
+    name: -1 for name in PHYSICAL_DIRECTION_FEATURES
+}
+PHYSICAL_BREAKOUT_FEATURES: tuple[str, ...] = (
+    "phys_cot_oi_chg20d",
+    "phys_lme_stock_chg20d",
+)
+PHYSICAL_5D_FEATURE_NAMES: tuple[str, ...] = (
+    *PHYSICAL_DIRECTION_FEATURES,
+    *PHYSICAL_BREAKOUT_FEATURES,
+)
+
 
 def _default_physical_cache_dir() -> Path:
     model_dir = os.environ.get("MODEL_DIR", "").strip()
@@ -255,9 +274,30 @@ def fetch_cftc_copper_cot(
     contract_code: str = CFTC_COPPER_CONTRACT_CODE,
     limit: int = 2000,
     timeout_seconds: float = 12.0,
+    cache_dir: Optional[Path] = None,
+    cache_ttl_hours: float = 6.0,
 ) -> pd.DataFrame:
     """Fetch COMEX Copper Disaggregated COT history from CFTC Socrata API (free, zero-key)."""
     import requests
+
+    resolved_cache = Path(cache_dir) if cache_dir is not None else _default_physical_cache_dir()
+    try:
+        resolved_cache.mkdir(parents=True, exist_ok=True)
+    except Exception:
+        pass
+    cache_file = resolved_cache / f"cftc_cot_copper_{contract_code}.json"
+
+    if cache_file.exists() and float(cache_ttl_hours) > 0.0:
+        try:
+            age_hours = (
+                datetime.now(timezone.utc).timestamp() - cache_file.stat().st_mtime
+            ) / 3600.0
+            if age_hours <= float(cache_ttl_hours):
+                cached = _year_frame_from_cache(cache_file)
+                if not cached.empty:
+                    return cached
+        except Exception:
+            pass
 
     headers: dict[str, str] = {"User-Agent": "CopperMind/1.0 (Commodity Research)"}
     app_token = os.environ.get("CFTC_APP_TOKEN", "").strip()
@@ -278,11 +318,109 @@ def fetch_cftc_copper_cot(
         )
         if resp.status_code != 200:
             logger.debug("CFTC COT fetch returned HTTP %s", resp.status_code)
-            return pd.DataFrame()
+            return _year_frame_from_cache(cache_file)
         payload = resp.json()
         if not isinstance(payload, list):
-            return pd.DataFrame()
-        return parse_cftc_cot_json(payload)
+            return _year_frame_from_cache(cache_file)
+        df = parse_cftc_cot_json(payload)
+        if not df.empty:
+            _year_frame_to_cache(df, cache_file)
+            return df
+        return _year_frame_from_cache(cache_file)
     except Exception as exc:
         logger.debug("CFTC COT fetch failed (fail-open): %s", exc)
-        return pd.DataFrame()
+        return _year_frame_from_cache(cache_file)
+
+
+def _normalize_date_index(index_obj: Any) -> pd.DatetimeIndex:
+    dt = pd.to_datetime(index_obj, errors="coerce")
+    idx = pd.DatetimeIndex(dt)
+    if idx.tz is not None:
+        idx = idx.tz_localize(None)
+    return idx.normalize()
+
+
+def build_causal_5d_physical_features(
+    target_index: pd.DatetimeIndex,
+    target_close: pd.Series | np.ndarray,
+    lme_raw: Optional[pd.DataFrame] = None,
+    cot_raw: Optional[pd.DataFrame] = None,
+    *,
+    lme_lag_days: int = 1,
+    cot_lag_days: int = 4,
+) -> pd.DataFrame:
+    """Build strictly causal, matched-lag 5D physical copper & positioning features.
+
+    Enforces:
+      - LME daily stocks / 3M / cash-3M spread shifted forward by ``lme_lag_days`` (+1d)
+      - Matched-timestamp COMEX-LME arbitrage using lagged ``HG=F`` close (``shift(1)``)
+      - CFTC Tuesday COT Open Interest shifted forward by ``cot_lag_days`` (+4d)
+      - Zero backward-fill (``.bfill()``) anywhere; ``ffill`` only with conservative limits.
+    """
+    out = pd.DataFrame(0.0, index=target_index, columns=list(PHYSICAL_5D_FEATURE_NAMES), dtype="float64")
+    if len(target_index) == 0:
+        return out
+
+    norm_target = _normalize_date_index(target_index)
+    valid_target_mask = norm_target.notna()
+    if not bool(valid_target_mask.any()):
+        return out
+    clean_idx = norm_target[valid_target_mask]
+
+    work = pd.DataFrame(0.0, index=clean_idx, columns=list(PHYSICAL_5D_FEATURE_NAMES), dtype="float64")
+
+    if isinstance(lme_raw, pd.DataFrame) and not lme_raw.empty:
+        try:
+            lme_df = lme_raw.copy()
+            lme_df.index = _normalize_date_index(lme_df.index)
+            lme_df = lme_df.loc[lme_df.index.notna()]
+            lme_df = lme_df[~lme_df.index.duplicated(keep="last")].sort_index()
+            if not lme_df.empty:
+                lme_df.index = lme_df.index + pd.Timedelta(days=int(lme_lag_days))
+                lme_df = lme_df[~lme_df.index.duplicated(keep="last")].sort_index()
+                lme_d = lme_df.reindex(clean_idx, method="ffill", limit=5)
+
+                if "lme_stock_tonnes" in lme_d.columns:
+                    stock = pd.to_numeric(lme_d["lme_stock_tonnes"], errors="coerce").where(lambda s: s > 0.0)
+                    stock_5 = np.log(stock / stock.shift(5))
+                    work["phys_lme_stock_chg5d"] = (np.tanh(stock_5 / 0.10) * 0.10).fillna(0.0)
+                    work["phys_lme_stock_chg20d"] = np.log(stock / stock.shift(20)).clip(-0.50, 0.50).fillna(0.0)
+
+                if "lme_cash_3m_spread_pct" in lme_d.columns:
+                    spread = pd.to_numeric(lme_d["lme_cash_3m_spread_pct"], errors="coerce")
+                    work["phys_lme_spread_pct"] = (np.tanh(spread / 0.015) * 0.015).fillna(0.0)
+
+                if "lme_3m_usd_t" in lme_d.columns:
+                    lme_3m = pd.to_numeric(lme_d["lme_3m_usd_t"], errors="coerce").where(lambda s: s > 0.0)
+                    close_vals = np.asarray(target_close, dtype=np.float64).reshape(-1)
+                    if len(close_vals) == len(target_index):
+                        hg_s = pd.Series(close_vals[valid_target_mask], index=clean_idx, dtype="float64").where(
+                            lambda s: s > 0.0
+                        )
+                        hg_lag1 = hg_s.shift(1)
+                        arb_raw = np.log((hg_lag1 * LBS_PER_METRIC_TONNE) / lme_3m)
+                        arb_mean = arb_raw.rolling(60, min_periods=20).mean()
+                        arb_std = arb_raw.rolling(60, min_periods=20).std().clip(lower=1e-6)
+                        arb_z60 = (arb_raw - arb_mean) / arb_std
+                        work["phys_comex_lme_arb_z60"] = (np.tanh(arb_z60 / 2.0) * 2.0).fillna(0.0)
+        except Exception as exc:
+            logger.debug("Physical LME 5D feature build skipped (fail-open): %s", exc)
+
+    if isinstance(cot_raw, pd.DataFrame) and not cot_raw.empty and "open_interest" in cot_raw.columns:
+        try:
+            cot_df = cot_raw.copy()
+            cot_df.index = _normalize_date_index(cot_df.index)
+            cot_df = cot_df.loc[cot_df.index.notna()]
+            cot_df = cot_df[~cot_df.index.duplicated(keep="last")].sort_index()
+            if not cot_df.empty:
+                cot_df.index = cot_df.index + pd.Timedelta(days=int(cot_lag_days))
+                cot_df = cot_df[~cot_df.index.duplicated(keep="last")].sort_index()
+                cot_d = cot_df.reindex(clean_idx, method="ffill", limit=14)
+                oi = pd.to_numeric(cot_d["open_interest"], errors="coerce").where(lambda s: s > 0.0)
+                work["phys_cot_oi_chg20d"] = np.log(oi / oi.shift(20)).clip(-0.40, 0.40).fillna(0.0)
+        except Exception as exc:
+            logger.debug("Physical COT 5D feature build skipped (fail-open): %s", exc)
+
+    clean_arr = np.nan_to_num(work.to_numpy(dtype=np.float64), nan=0.0, posinf=0.0, neginf=0.0)
+    out.iloc[valid_target_mask, :] = clean_arr
+    return out

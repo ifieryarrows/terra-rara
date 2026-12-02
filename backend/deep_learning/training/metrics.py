@@ -1360,6 +1360,7 @@ def compute_weekly_metrics(
     realized_vol: np.ndarray | None = None,
     empirical_train_weekly: np.ndarray | None = None,
     already_ordered: bool = False,
+    skew_tilt: np.ndarray | None = None,
 ) -> dict[str, float]:
     """
     Compute weekly-first metrics from a daily log-return path using RSS quantile
@@ -1385,6 +1386,7 @@ def compute_weekly_metrics(
             quantiles=tuple(quantiles),
             cqr_params=weekly_cqr_params,
             realized_vol=realized_vol,
+            skew_tilt=skew_tilt,
         )
 
     q10_idx = quantiles.index(0.10)
@@ -1631,6 +1633,7 @@ def evaluate_quantile_predictions(
     realized_vol: np.ndarray | None = None,
     empirical_train_weekly: np.ndarray | None = None,
     already_ordered: bool = False,
+    skew_tilt: np.ndarray | None = None,
 ) -> dict[str, float]:
     """
     Evaluate multi-horizon quantile predictions through the production metric path.
@@ -1710,6 +1713,8 @@ def evaluate_quantile_predictions(
         weekly_metrics_kwargs["weekly_cqr_params"] = weekly_cqr_params
     if realized_vol is not None:
         weekly_metrics_kwargs["realized_vol"] = realized_vol[:n_path]
+    if skew_tilt is not None:
+        weekly_metrics_kwargs["skew_tilt"] = np.asarray(skew_tilt, dtype=np.float64).reshape(-1)[:n_path]
     if empirical_train_weekly is not None:
         weekly_metrics_kwargs["empirical_train_weekly"] = empirical_train_weekly
     weekly_metrics = compute_weekly_metrics(

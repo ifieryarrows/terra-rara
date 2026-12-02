@@ -43,6 +43,32 @@ class VolatilityStressBlock(BaseModel):
     vol_scale_source: Optional[str] = Field(None, description="har_gjr | realized_vol_20d")
 
 
+class Tactical5DScenarioBlock(BaseModel):
+    """Decoupled 5D Triple-Barrier probability, MFE/MAE excursion, and conditional scenario block."""
+    enabled: bool = True
+    engine_version: Optional[str] = Field(None, description="Tactical 5D engine version")
+    stance: str = Field(..., description="BULLISH | BEARISH | RANGE_BOUND")
+    signal_active: bool = False
+    prob_bull: Optional[float] = Field(None, ge=0.0, le=1.0)
+    prob_range: Optional[float] = Field(None, ge=0.0, le=1.0)
+    prob_bear: Optional[float] = Field(None, ge=0.0, le=1.0)
+    mfe_5d_return: Optional[float] = None
+    mae_5d_return: Optional[float] = None
+    mfe_5d_price: Optional[float] = None
+    mae_5d_price: Optional[float] = None
+    excursion_asymmetry: Optional[float] = None
+    conditional_bull_return: Optional[float] = None
+    conditional_bear_return: Optional[float] = None
+    expected_return_unconditional: Optional[float] = None
+    primary_scenario_return: Optional[float] = None
+    primary_scenario_price: Optional[float] = None
+    invalidation_return: Optional[float] = None
+    invalidation_price: Optional[float] = None
+    risk_reward_ratio: Optional[float] = None
+    skew_tilt: Optional[float] = None
+    barrier_kappa: Optional[float] = None
+
+
 class WeeklyForecastBlock(BaseModel):
     """Weekly-first TFT public forecast block using simple returns."""
     horizon: str = Field("5D")
@@ -64,6 +90,7 @@ class WeeklyForecastBlock(BaseModel):
     t1_return: Optional[float] = None
     regime: Optional[str] = None
     volatility_stress: Optional[VolatilityStressBlock] = None
+    tactical_5d: Optional[Tactical5DScenarioBlock] = None
 
 
 class AnalysisReport(BaseModel):

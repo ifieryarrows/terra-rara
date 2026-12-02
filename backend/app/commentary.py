@@ -466,6 +466,36 @@ def _build_tft_xai_prompt_block(
             skew_val = None
         if skew_val is not None and math.isfinite(skew_val) and skew_label:
             lines.append(f"- 80% cone tail asymmetry: {skew_label} ({skew_val:.2f}x upside/downside tail).")
+        tactical_5d = tft_summary.get("tactical_5d")
+        if isinstance(tactical_5d, dict) and tactical_5d.get("enabled"):
+            t_stance = str(tactical_5d.get("stance") or "RANGE_BOUND").upper()
+            try:
+                p_bull = float(tactical_5d.get("prob_bull")) * 100.0
+                p_rng = float(tactical_5d.get("prob_range")) * 100.0
+                p_bear = float(tactical_5d.get("prob_bear")) * 100.0
+                prob_str = f"P(Bull={p_bull:.0f}%, Range={p_rng:.0f}%, Bear={p_bear:.0f}%)"
+            except (TypeError, ValueError, OverflowError):
+                prob_str = ""
+            try:
+                mfe_pct = float(tactical_5d.get("mfe_5d_return")) * 100.0
+                mae_pct = float(tactical_5d.get("mae_5d_return")) * 100.0
+                exc_str = f"expected 5D excursion corridor [{mae_pct:+.2f}%, {mfe_pct:+.2f}%]"
+            except (TypeError, ValueError, OverflowError):
+                exc_str = ""
+            scen_parts = [p for p in (f"stance {t_stance}", prob_str, exc_str) if p]
+            if tactical_5d.get("signal_active") and tactical_5d.get("primary_scenario_return") is not None:
+                try:
+                    scen_pct = float(tactical_5d["primary_scenario_return"]) * 100.0
+                    inv_val = tactical_5d.get("invalidation_return")
+                    if inv_val is not None:
+                        inv_pct = float(inv_val) * 100.0
+                        scen_parts.append(f"active target {scen_pct:+.2f}% / invalidation {inv_pct:+.2f}%")
+                    else:
+                        scen_parts.append(f"active target {scen_pct:+.2f}%")
+                except (TypeError, ValueError, OverflowError):
+                    pass
+            if scen_parts:
+                lines.append(f"- Tactical 5D barrier & path excursions: {'; '.join(scen_parts)}.")
 
     signals = tft_digest.get("top_encoder_signals") if isinstance(tft_digest, dict) else None
     if signals:
