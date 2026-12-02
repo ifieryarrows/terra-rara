@@ -1661,9 +1661,11 @@ def format_prediction(
     n_days = pred.shape[0]
     q_list = list(quantiles)
     median_idx = len(q_list) // 2
-    q10_idx = q_list.index(0.10) if 0.10 in q_list else 1
-    q90_idx = q_list.index(0.90) if 0.90 in q_list else len(q_list) - 2
     q02_idx = q_list.index(0.02) if 0.02 in q_list else 0
+    q10_idx = q_list.index(0.10) if 0.10 in q_list else 1
+    q25_idx = q_list.index(0.25) if 0.25 in q_list else max(0, median_idx - 1)
+    q75_idx = q_list.index(0.75) if 0.75 in q_list else min(len(q_list) - 1, median_idx + 1)
+    q90_idx = q_list.index(0.90) if 0.90 in q_list else len(q_list) - 2
     q98_idx = q_list.index(0.98) if 0.98 in q_list else len(q_list) - 1
     raw_pred = pred.copy()
 
@@ -1767,6 +1769,93 @@ def format_prediction(
         return float(baseline_price * np.exp(cum_log_return))
 
     cum_quantiles_rss = aggregate_cumulative_quantiles_np(bounded_pred, median_idx=median_idx)
+    weekly_quantile_logs = aggregate_weekly_quantiles_np(bounded_pred, median_idx=median_idx)
+    weekly_log_return = float(weekly_quantile_logs[median_idx])
+    weekly_q10_log_raw = float(weekly_quantile_logs[q10_idx])
+    weekly_q90_log_raw = float(weekly_quantile_logs[q90_idx])
+
+    if weekly_cqr_params and bool(weekly_cqr_params.get("cqr_enabled", False)):
+        from deep_learning.calibration.conformal import apply_weekly_cqr
+
+        weekly_calibrated_logs = apply_weekly_cqr(
+            weekly_quantile_logs,
+            quantiles=tuple(q_list),
+            cqr_params=weekly_cqr_params,
+            realized_vol=realized_vol,
+            skew_tilt=skew_tilt,
+        )
+        weekly_q10_log_cal = float(weekly_calibrated_logs[q10_idx])
+        weekly_q90_log_cal = float(weekly_calibrated_logs[q90_idx])
+        conformal_adjustment = float(
+            max(
+                0.0,
+                max(weekly_q10_log_raw - weekly_q10_log_cal, weekly_q90_log_cal - weekly_q90_log_raw),
+            )
+        )
+        interval_calibrated = True
+    else:
+        conformal_adjustment = max(float(conformal_adjustment or 0.0), 0.0)
+        weekly_calibrated_logs = np.array(weekly_quantile_logs, dtype=np.float64, copy=True)
+        interval_calibrated = conformal_adjustment > 0
+        if interval_calibrated:
+            raw_lo80 = max(weekly_log_return - weekly_q10_log_raw, 1e-6)
+            raw_hi80 = max(weekly_q90_log_raw - weekly_log_return, 1e-6)
+            cal_lo80 = raw_lo80 + conformal_adjustment
+            cal_hi80 = raw_hi80 + conformal_adjustment
+            weekly_calibrated_logs[q10_idx] = weekly_log_return - cal_lo80
+            weekly_calibrated_logs[q90_idx] = weekly_log_return + cal_hi80
+            weekly_calibrated_logs[q02_idx] = float(weekly_quantile_logs[q02_idx]) - conformal_adjustment
+            weekly_calibrated_logs[q98_idx] = float(weekly_quantile_logs[q98_idx]) + conformal_adjustment
+            if q10_idx < q25_idx < median_idx:
+                raw_lo25 = max(weekly_log_return - float(weekly_quantile_logs[q25_idx]), 1e-6)
+                weekly_calibrated_logs[q25_idx] = weekly_log_return - min(
+                    raw_lo25 * (cal_lo80 / raw_lo80), max(cal_lo80 - 1e-5, 1e-6)
+                )
+            if median_idx < q75_idx < q90_idx:
+                raw_hi75 = max(float(weekly_quantile_logs[q75_idx]) - weekly_log_return, 1e-6)
+                weekly_calibrated_logs[q75_idx] = weekly_log_return + min(
+                    raw_hi75 * (cal_hi80 / raw_hi80), max(cal_hi80 - 1e-5, 1e-6)
+                )
+        weekly_q10_log_cal = float(weekly_calibrated_logs[q10_idx])
+        weekly_q90_log_cal = float(weekly_calibrated_logs[q90_idx])
+
+    # Propagate calibrated terminal half-widths smoothly across all forecast days
+    # using the cumulative RSS progress ratio (sqrt(h/H) fallback). This eliminates
+    # the Day-(H-1) -> Day-H trumpet jump caused by calibrating only daily_forecasts[-1],
+    # preserves exact terminal CQR parity on Day H, carries asymmetric skew_tilt cleanly
+    # across Days 1..H, and keeps all 7 quantiles strictly non-crossing at every step.
+    cum_quantiles_display = np.array(cum_quantiles_rss, dtype=np.float64, copy=True)
+    if interval_calibrated and n_days > 0:
+        cal_med_h = float(weekly_calibrated_logs[median_idx])
+        cal_lo_hw = np.maximum(cal_med_h - weekly_calibrated_logs[:median_idx], 0.0)
+        cal_hi_hw = np.maximum(weekly_calibrated_logs[median_idx + 1 :] - cal_med_h, 0.0)
+        raw_lo_h = max(float(cum_quantiles_rss[-1, median_idx] - cum_quantiles_rss[-1, q10_idx]), 0.0)
+        raw_hi_h = max(float(cum_quantiles_rss[-1, q90_idx] - cum_quantiles_rss[-1, median_idx]), 0.0)
+        for d in range(n_days):
+            med_d = float(cum_quantiles_rss[d, median_idx])
+            if d == n_days - 1:
+                prog_lo = 1.0
+                prog_hi = 1.0
+            else:
+                sqrt_frac = _math.sqrt((d + 1.0) / float(n_days))
+                raw_lo_d = max(float(med_d - cum_quantiles_rss[d, q10_idx]), 0.0)
+                raw_hi_d = max(float(cum_quantiles_rss[d, q90_idx] - med_d), 0.0)
+                prog_lo = (
+                    float(np.clip(raw_lo_d / raw_lo_h, 1e-6, 1.0))
+                    if raw_lo_h > 1e-9 and raw_lo_d > 0.0
+                    else sqrt_frac
+                )
+                prog_hi = (
+                    float(np.clip(raw_hi_d / raw_hi_h, 1e-6, 1.0))
+                    if raw_hi_h > 1e-9 and raw_hi_d > 0.0
+                    else sqrt_frac
+                )
+            cum_quantiles_display[d, median_idx] = med_d
+            if median_idx > 0:
+                cum_quantiles_display[d, :median_idx] = med_d - prog_lo * cal_lo_hw
+            if median_idx + 1 < len(q_list):
+                cum_quantiles_display[d, median_idx + 1 :] = med_d + prog_hi * cal_hi_hw
+
     daily_forecasts = []
     cum_log_median = 0.0
     forecast_dates: list[Optional[str]] = []
@@ -1783,7 +1872,7 @@ def format_prediction(
         raw_med = float(raw_pred[d, median_idx])
         daily_log = float(bounded_pred[d, median_idx])
         cum_log_median += daily_log
-        cum_q = cum_quantiles_rss[d]
+        cum_q = cum_quantiles_display[d]
 
         daily_forecasts.append(
             {
@@ -1797,6 +1886,8 @@ def format_prediction(
                 "cumulative_log_return": float(cum_log_median),
                 "price_median": _price(cum_log_median),
                 "price_q10": _price(float(cum_q[q10_idx])),
+                "price_q25": _price(float(cum_q[q25_idx])),
+                "price_q75": _price(float(cum_q[q75_idx])),
                 "price_q90": _price(float(cum_q[q90_idx])),
                 "price_q02": _price(float(cum_q[q02_idx])),
                 "price_q98": _price(float(cum_q[q98_idx])),
@@ -1804,48 +1895,6 @@ def format_prediction(
         )
 
     first = daily_forecasts[0]
-    weekly_quantile_logs = aggregate_weekly_quantiles_np(bounded_pred, median_idx=median_idx)
-    weekly_log_return = float(weekly_quantile_logs[median_idx])
-    weekly_q10_log_raw = float(weekly_quantile_logs[q10_idx])
-    weekly_q90_log_raw = float(weekly_quantile_logs[q90_idx])
-    if weekly_cqr_params and bool(weekly_cqr_params.get("cqr_enabled", False)):
-        from deep_learning.calibration.conformal import apply_weekly_cqr
-
-        weekly_calibrated_logs = apply_weekly_cqr(
-            weekly_quantile_logs,
-            quantiles=tuple(q_list),
-            cqr_params=weekly_cqr_params,
-            realized_vol=realized_vol,
-            skew_tilt=skew_tilt,
-        )
-        weekly_q10_log_cal = float(weekly_calibrated_logs[q10_idx])
-        weekly_q90_log_cal = float(weekly_calibrated_logs[q90_idx])
-        weekly_q02_log_cal = float(weekly_calibrated_logs[q02_idx])
-        weekly_q98_log_cal = float(weekly_calibrated_logs[q98_idx])
-        conformal_adjustment = float(
-            max(
-                0.0,
-                max(weekly_q10_log_raw - weekly_q10_log_cal, weekly_q90_log_cal - weekly_q90_log_raw),
-            )
-        )
-        interval_calibrated = True
-        if daily_forecasts:
-            daily_forecasts[-1]["price_q10"] = _price(weekly_q10_log_cal)
-            daily_forecasts[-1]["price_q90"] = _price(weekly_q90_log_cal)
-            daily_forecasts[-1]["price_q02"] = _price(weekly_q02_log_cal)
-            daily_forecasts[-1]["price_q98"] = _price(weekly_q98_log_cal)
-    else:
-        conformal_adjustment = max(float(conformal_adjustment or 0.0), 0.0)
-        weekly_q10_log_cal = weekly_q10_log_raw - conformal_adjustment
-        weekly_q90_log_cal = weekly_q90_log_raw + conformal_adjustment
-        interval_calibrated = conformal_adjustment > 0
-        if interval_calibrated and daily_forecasts:
-            weekly_q02_log_cal = float(weekly_quantile_logs[q02_idx]) - conformal_adjustment
-            weekly_q98_log_cal = float(weekly_quantile_logs[q98_idx]) + conformal_adjustment
-            daily_forecasts[-1]["price_q10"] = _price(weekly_q10_log_cal)
-            daily_forecasts[-1]["price_q90"] = _price(weekly_q90_log_cal)
-            daily_forecasts[-1]["price_q02"] = _price(weekly_q02_log_cal)
-            daily_forecasts[-1]["price_q98"] = _price(weekly_q98_log_cal)
 
     q10_price = first.get("price_q10")
     q90_price = first.get("price_q90")

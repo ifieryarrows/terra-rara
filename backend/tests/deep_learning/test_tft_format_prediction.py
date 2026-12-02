@@ -91,3 +91,93 @@ def test_format_prediction_clips_negative_anomaly_before_monotonic_and_preserves
     assert vals_shifted == sorted(vals_shifted)
     assert np.isclose(res_shifted["quantiles_log"]["q0.50"], -0.12)
     assert np.isclose(res_shifted["quantiles_log"]["q0.90"] - res_shifted["quantiles_log"]["q0.10"], 0.06)
+
+
+def test_format_prediction_propagates_cqr_and_skew_smoothly_across_all_days():
+    """Calibrated CQR half-widths and asymmetric skew must expand smoothly across Days 1..5
+    without a Day-4 -> Day-5 trumpet jump, and emit strictly ordered price_q25/price_q75."""
+    daily_path = np.tile(np.array([[-0.018, -0.010, -0.005, 0.0005, 0.005, 0.010, 0.018]]), (5, 1))
+    cqr_params = {
+        "cqr_enabled": True,
+        "method": "asymmetric_cqr_vol_normalized",
+        "k_80": 1.35,
+        "k_96": 1.45,
+        "k_80_lo": 1.25,
+        "k_80_hi": 1.45,
+        "k_96_lo": 1.35,
+        "k_96_hi": 1.55,
+        "skew_tilt_enabled": True,
+        "median_val_vol": 0.018,
+        "vol_normalized": True,
+        "base_vol_power": 0.50,
+        "prior_vol_power": 0.80,
+        "prior_blend_lambda": 0.50,
+        "prior_student_t_df": 5.5,
+        "vol_clip_low": 0.50,
+        "vol_clip_high": 2.60,
+        "overlap_horizon": 5,
+    }
+    res_bull = format_prediction(
+        daily_path,
+        baseline_price=5.50,
+        weekly_cqr_params=cqr_params,
+        realized_vol=0.022,
+        skew_tilt=0.35,
+        already_ordered=True,
+    )
+    res_bear = format_prediction(
+        daily_path,
+        baseline_price=5.50,
+        weekly_cqr_params=cqr_params,
+        realized_vol=0.022,
+        skew_tilt=-0.35,
+        already_ordered=True,
+    )
+
+    dfs = res_bull["daily_forecasts"]
+    assert len(dfs) == 5
+    hi_log_hw = []
+    lo_log_hw = []
+    for d_idx, row in enumerate(dfs):
+        # Strictly non-crossing 7-quantile envelope on every day
+        ordered = [
+            row["price_q02"],
+            row["price_q10"],
+            row["price_q25"],
+            row["price_median"],
+            row["price_q75"],
+            row["price_q90"],
+            row["price_q98"],
+        ]
+        assert all(v is not None for v in ordered)
+        assert all(ordered[i] < ordered[i + 1] for i in range(len(ordered) - 1))
+        hi_log_hw.append(np.log(row["price_q90"] / row["price_median"]))
+        lo_log_hw.append(np.log(row["price_median"] / row["price_q10"]))
+        # Asymmetric skew propagates on every day (not only Day 5)
+        bear_row = res_bear["daily_forecasts"][d_idx]
+        bull_asym = np.log(row["price_q90"] / row["price_median"]) / np.log(row["price_median"] / row["price_q10"])
+        bear_asym = np.log(bear_row["price_q90"] / bear_row["price_median"]) / np.log(
+            bear_row["price_median"] / bear_row["price_q10"]
+        )
+        assert bull_asym > bear_asym
+
+    # Concave sqrt(t) fan expansion: day-over-day increments must strictly decrease (no Day-5 trumpet flare)
+    hi_steps = np.diff(hi_log_hw)
+    lo_steps = np.diff(lo_log_hw)
+    assert np.all(hi_steps > 0.0)
+    assert np.all(lo_steps > 0.0)
+    assert hi_steps[-1] < hi_steps[-2] < hi_steps[0]
+    assert lo_steps[-1] < lo_steps[-2] < lo_steps[0]
+
+    # Exact terminal CQR parity on Day 5
+    assert np.isclose(
+        dfs[-1]["price_q10"],
+        5.50 * np.exp(res_bull["weekly_log_return_q10_calibrated"]),
+        atol=1e-12,
+    )
+    assert np.isclose(
+        dfs[-1]["price_q90"],
+        5.50 * np.exp(res_bull["weekly_log_return_q90_calibrated"]),
+        atol=1e-12,
+    )
+

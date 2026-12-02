@@ -199,6 +199,8 @@ export interface TFTDailyForecast {
   cumulative_log_return?: number;
   price_median: number | null;
   price_q10: number | null;
+  price_q25?: number | null;
+  price_q75?: number | null;
   price_q90: number | null;
   price_q02: number | null;
   price_q98: number | null;
