@@ -9,6 +9,7 @@ with the TFT-ASRO path while preserving strict quantile monotonicity.
 
 from __future__ import annotations
 
+import inspect
 import logging
 import os
 from pathlib import Path
@@ -194,6 +195,18 @@ def predict_chronos2_weekly_log_quantiles(
 
     out = np.full((n_req, 7), np.nan, dtype=np.float64)
     try:
+        # Guard against batch-level cross-learning lookahead leakage across sliding
+        # chronological windows (Chronos-3 flipped cross_learning default to True).
+        predict_kwargs: dict[str, Any] = {}
+        try:
+            sig = inspect.signature(pipe.predict_quantiles)
+            if "cross_learning" in sig.parameters or any(
+                p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+            ):
+                predict_kwargs["cross_learning"] = False
+        except (TypeError, ValueError):
+            pass
+
         q9_batches: list[np.ndarray] = []
         for b in range(0, len(contexts), bs):
             batch_ctx = contexts[b : b + bs]
@@ -201,6 +214,7 @@ def predict_chronos2_weekly_log_quantiles(
                 inputs=batch_ctx,
                 prediction_length=h,
                 quantile_levels=q_levels,
+                **predict_kwargs,
             )
             if isinstance(q_out, list):
                 arr = np.stack(

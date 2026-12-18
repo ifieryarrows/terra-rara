@@ -168,7 +168,11 @@ class TrainingConfig:
     test_ratio: float = 0.10
     lookback_days: int = 1825
     seed: int = 42
-    ensemble_seeds: tuple[int, ...] = (42, 137, 256)
+    # 5-seed candidate pool with top-3 validation selection prevents single-seed
+    # collapse when 1-2 seeds drift on trending validation windows while keeping
+    # the promoted HF Hub / serving footprint capped at 3 checkpoints.
+    ensemble_seeds: tuple[int, ...] = (42, 137, 256, 512, 777)
+    max_ensemble_members: int = 3
     num_workers: int = 0
     optuna_n_trials: int = 30
     cv_n_folds: int = 3

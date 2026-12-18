@@ -145,6 +145,36 @@ def test_predict_chronos2_causal_slicing_and_list_output_handling():
     assert np.all(np.diff(q7, axis=-1) >= -1e-12)
 
 
+def test_predict_chronos2_forces_cross_learning_false_when_supported():
+    closes = 4.5 + 0.01 * np.arange(80, dtype=np.float64)
+    received_kwargs: list[dict] = []
+
+    class _CrossLearningCapablePipe:
+        def predict_quantiles(
+            self, *, inputs, prediction_length, quantile_levels, **kwargs
+        ):
+            received_kwargs.append(dict(kwargs))
+            out_list = [
+                torch.tensor(
+                    np.tile(series[-1].item() * np.linspace(0.97, 1.03, 9), (prediction_length, 1)),
+                    dtype=torch.float32,
+                ).unsqueeze(0)
+                for series in inputs
+            ]
+            return out_list, None
+
+    q7 = predict_chronos2_weekly_log_quantiles(
+        closes,
+        [30, 40],
+        horizon=5,
+        context_len=30,
+        pipeline=_CrossLearningCapablePipe(),
+        allow_runtime=True,
+    )
+    assert q7 is not None
+    assert received_kwargs == [{"cross_learning": False}]
+
+
 def test_apply_foundation_prior_preserves_rss_weekly_quantiles_and_monotonicity():
     rng = np.random.default_rng(123)
     n, h, q_dim = 6, 5, 7

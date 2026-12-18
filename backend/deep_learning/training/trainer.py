@@ -1002,6 +1002,7 @@ def _filter_ensemble_members(
     min_val_pred_pos_rate: float = 0.15,
     max_val_pred_pos_rate: float = 0.85,
     min_val_sign_corr: float = -0.02,
+    max_members: Optional[int] = None,
 ) -> tuple[list[dict], list[dict]]:
     """Keep seeds passing validation skill, loss ratio, and train/val drift gates.
 
@@ -1098,6 +1099,31 @@ def _filter_ensemble_members(
         diagnostics.append(diag)
         if ok:
             accepted.append(item)
+
+    if max_members is not None and int(max_members) > 0 and len(accepted) > int(max_members):
+        cap = int(max_members)
+        accepted_with_idx = [
+            (idx, candidates[idx])
+            for idx, d in enumerate(diagnostics)
+            if d.get("accepted")
+        ]
+        accepted_with_idx.sort(
+            key=lambda pair: (
+                float(pair[1].get("val_loss", float("inf")))
+                if np.isfinite(float(pair[1].get("val_loss", float("inf"))))
+                else float("inf"),
+                float(pair[1].get("val_mae_vs_naive", float("inf")))
+                if np.isfinite(float(pair[1].get("val_mae_vs_naive", float("inf"))))
+                else float("inf"),
+            )
+        )
+        kept_indices = {idx for idx, _ in accepted_with_idx[:cap]}
+        accepted = [item for _, item in accepted_with_idx[:cap]]
+        for idx, d in enumerate(diagnostics):
+            if d.get("accepted") and idx not in kept_indices:
+                d["accepted"] = False
+                d["trimmed_by_cap"] = True
+                d["reject_reasons"].append(f"trimmed_beyond_top_{cap}")
 
     if not accepted:
         ranked_indices = sorted(
@@ -1499,7 +1525,11 @@ def train_tft_model(
         rec.update(stats)
 
     if len(candidate_records) > 1:
-        accepted_records, ensemble_member_diagnostics = _filter_ensemble_members(candidate_records)
+        max_ensemble_members = int(getattr(cfg.training, "max_ensemble_members", 3) or 3)
+        accepted_records, ensemble_member_diagnostics = _filter_ensemble_members(
+            candidate_records,
+            max_members=max_ensemble_members,
+        )
         for diag in ensemble_member_diagnostics:
             logger.info(
                 "Ensemble seed=%s accepted=%s val_loss=%.4f val_mae/0=%.4f val_mean=%+.5f train_mean=%+.5f pos_rate=%s corr=%s reasons=%s",

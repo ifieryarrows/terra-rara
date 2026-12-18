@@ -382,6 +382,32 @@ def _ensure_performance_indexes(conn) -> None:
             conn.execute(text(ddl))
 
 
+def _ensure_postgres_rls(conn, is_sqlite: bool) -> None:
+    """Ensure every application table in PostgreSQL `public` has RLS enabled.
+
+    Prevents newly added SQLAlchemy models (like `long_term_outlook_snapshots`)
+    from ever landing in Supabase's exposed `public` schema with RLS disabled.
+    Safe on both Supabase (`postgres` has BYPASSRLS) and local Postgres (table
+    owners bypass non-forced RLS).
+    """
+    if is_sqlite:
+        return
+
+    rows = conn.execute(
+        text(
+            "SELECT tablename FROM pg_tables "
+            "WHERE schemaname = 'public' AND NOT rowsecurity"
+        )
+    ).fetchall()
+    managed_tables = set(Base.metadata.tables.keys())
+    for (table_name,) in rows:
+        if table_name in managed_tables:
+            # table_name is strictly vetted against Base.metadata.tables
+            quoted = '"' + table_name.replace('"', '""') + '"'
+            conn.execute(text(f"ALTER TABLE public.{quoted} ENABLE ROW LEVEL SECURITY"))
+            logger.info("Security guard: Enabled RLS on public.%s", table_name)
+
+
 def _run_migrations(engine):
     """
     Run necessary database migrations for schema changes.
@@ -492,8 +518,9 @@ def _run_migrations(engine):
         try:
             _ensure_production_flow_schema(conn, is_sqlite)
             _ensure_performance_indexes(conn)
+            _ensure_postgres_rls(conn, is_sqlite)
             conn.commit()
-            logger.info("Migration: Ensured production-flow schema and performance indexes exist")
+            logger.info("Migration: Ensured production-flow schema, performance indexes, and RLS exist")
         except Exception:
             conn.rollback()
             logger.exception("Migration failed for production-flow schema")

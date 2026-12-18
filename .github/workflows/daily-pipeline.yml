@@ -2,8 +2,9 @@ name: "Pipeline: Daily Forecast & Sentiment Refresh"
 
 on:
     schedule:
-        # Tue-Sat 00:10 UTC (right after Mon-Fri US settlement + OpenRouter quota reset)
-        - cron: "10 0 * * 2-6"
+        # Tue-Sat 01:37 UTC (after Mon-Fri US settlement + OpenRouter UTC quota reset;
+        # scheduled off the congested 00:00-00:15 UTC cron spike to avoid multi-hour lag)
+        - cron: "37 1 * * 2-6"
 
     workflow_dispatch:
 

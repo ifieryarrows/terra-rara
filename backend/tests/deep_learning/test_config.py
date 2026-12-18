@@ -25,7 +25,8 @@ def test_default_config_creates_valid_instance():
     assert cfg.training.early_stopping_patience == 7
     assert cfg.training.val_ratio == 0.12
     assert cfg.training.test_ratio == 0.10
-    assert cfg.training.ensemble_seeds == (42, 137, 256)
+    assert cfg.training.ensemble_seeds == (42, 137, 256, 512, 777)
+    assert cfg.training.max_ensemble_members == 3
     assert len(cfg.model.quantiles) == 7
 
 

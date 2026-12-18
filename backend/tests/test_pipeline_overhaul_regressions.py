@@ -2009,6 +2009,20 @@ def test_filter_ensemble_members_rejects_drifted_or_weak_seeds_without_val_mean_
     assert [c["seed"] for c in fb_acc] == [137, 42]
     assert all(d.get("fallback_best") is True for d in fb_diags)
 
+    # 5-seed pool capped to top-3 surviving members by validation loss
+    five_seeds = [
+        {"seed": 42, "path": Path("s0.ckpt"), "val_loss": 0.318, "val_mae_vs_naive": 0.96, "val_pred_mean": 0.001, "train_pred_mean": 0.0005, "val_pred_pos_rate": 0.62, "val_sign_corr": 0.25},
+        {"seed": 137, "path": Path("s1.ckpt"), "val_loss": 0.325, "val_mae_vs_naive": 0.95, "val_pred_mean": 0.004, "train_pred_mean": 0.0032, "val_pred_pos_rate": 0.95, "val_sign_corr": 0.22},
+        {"seed": 256, "path": Path("s2.ckpt"), "val_loss": 0.312, "val_mae_vs_naive": 0.94, "val_pred_mean": 0.0008, "train_pred_mean": 0.0003, "val_pred_pos_rate": 0.58, "val_sign_corr": 0.31},
+        {"seed": 512, "path": Path("s3.ckpt"), "val_loss": 0.320, "val_mae_vs_naive": 0.97, "val_pred_mean": 0.0005, "train_pred_mean": 0.0002, "val_pred_pos_rate": 0.55, "val_sign_corr": 0.28},
+        {"seed": 777, "path": Path("s4.ckpt"), "val_loss": 0.315, "val_mae_vs_naive": 0.95, "val_pred_mean": 0.0009, "train_pred_mean": 0.0004, "val_pred_pos_rate": 0.60, "val_sign_corr": 0.29},
+    ]
+    capped_acc, capped_diags = _filter_ensemble_members(five_seeds, max_members=3)
+    assert [c["seed"] for c in capped_acc] == [256, 777, 42]
+    assert capped_diags[1]["accepted"] is False
+    assert capped_diags[3]["accepted"] is False
+    assert capped_diags[3].get("trimmed_by_cap") is True
+
 
 def test_theta_hybrid_blend_never_forces_theta_when_worsening_validation_score():
     from deep_learning.calibration.hybrid import fit_theta_hybrid_blend
