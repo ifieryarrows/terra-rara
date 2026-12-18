@@ -988,6 +988,7 @@ def _evaluate_seed_member_stats(
         "val_pred_mean": float(np.mean(val_med)) if len(val_med) else 0.0,
         "train_pred_mean": float(train_med_mean),
         "val_pred_pos_rate": float(np.mean(val_med > 0.0)) if len(val_med) else 0.5,
+        "val_centered_pos_rate": float(np.mean((val_med - train_med_mean) > 0.0)) if len(val_med) else 0.5,
         "val_sign_corr": val_sign_corr,
     }
 
@@ -1044,6 +1045,12 @@ def _filter_ensemble_members(
         v_mean = float(item.get("val_pred_mean", 0.0))
         t_mean = float(item.get("train_pred_mean", 0.0))
         has_pos_rate = "val_pred_pos_rate" in item and item.get("val_pred_pos_rate") is not None
+        raw_centered_pos = item.get("val_centered_pos_rate")
+        has_centered_pos = (
+            "val_centered_pos_rate" in item
+            and raw_centered_pos is not None
+            and np.isfinite(float(raw_centered_pos))
+        )
         has_sign_corr = "val_sign_corr" in item and item.get("val_sign_corr") is not None
 
         reasons: list[str] = []
@@ -1055,7 +1062,8 @@ def _filter_ensemble_members(
             reasons.append(f"|val_pred_mean|={abs(v_mean):.5f}>{max_abs_val_pred_mean:.4f}")
         if not np.isfinite(t_mean) or abs(t_mean) > float(max_abs_train_pred_mean):
             reasons.append(f"|train_pred_mean|={abs(t_mean):.5f}>{max_abs_train_pred_mean:.4f}")
-        v_pos = None
+        v_pos = float(item["val_pred_pos_rate"]) if has_pos_rate else None
+        v_centered_pos = float(raw_centered_pos) if has_centered_pos else None
         v_corr = None
         if has_sign_corr:
             v_corr = float(item["val_sign_corr"])
@@ -1063,12 +1071,12 @@ def _filter_ensemble_members(
                 reasons.append("val_sign_corr=non_finite")
             elif has_positive_corr_peer and v_corr < float(min_val_sign_corr):
                 reasons.append(f"val_sign_corr={v_corr:+.3f}<{min_val_sign_corr:+.2f}")
-        if has_pos_rate:
-            v_pos = float(item["val_pred_pos_rate"])
-            hard_collapse = not np.isfinite(v_pos) or v_pos < 0.08 or v_pos > 0.92
+        v_pos_gate = v_centered_pos if has_centered_pos else v_pos
+        if v_pos_gate is not None:
+            hard_collapse = not np.isfinite(v_pos_gate) or v_pos_gate < 0.08 or v_pos_gate > 0.92
             soft_skew = (
-                np.isfinite(v_pos)
-                and (v_pos < float(min_val_pred_pos_rate) or v_pos > float(max_val_pred_pos_rate))
+                np.isfinite(v_pos_gate)
+                and (v_pos_gate < float(min_val_pred_pos_rate) or v_pos_gate > float(max_val_pred_pos_rate))
                 and (
                     v_corr is None
                     or not np.isfinite(v_corr)
@@ -1077,8 +1085,9 @@ def _filter_ensemble_members(
                 )
             )
             if hard_collapse or soft_skew:
+                pos_label = "val_centered_pos_rate" if has_centered_pos else "val_pred_pos_rate"
                 reasons.append(
-                    f"val_pred_pos_rate={v_pos:.3f} outside "
+                    f"{pos_label}={v_pos_gate:.3f} outside "
                     f"[{min_val_pred_pos_rate:.2f},{max_val_pred_pos_rate:.2f}]"
                 )
 
@@ -1092,6 +1101,7 @@ def _filter_ensemble_members(
             "val_pred_mean": v_mean,
             "train_pred_mean": t_mean,
             "val_pred_pos_rate": v_pos,
+            "val_centered_pos_rate": v_centered_pos,
             "val_sign_corr": v_corr,
             "accepted": ok,
             "reject_reasons": reasons,
@@ -1532,7 +1542,7 @@ def train_tft_model(
         )
         for diag in ensemble_member_diagnostics:
             logger.info(
-                "Ensemble seed=%s accepted=%s val_loss=%.4f val_mae/0=%.4f val_mean=%+.5f train_mean=%+.5f pos_rate=%s corr=%s reasons=%s",
+                "Ensemble seed=%s accepted=%s val_loss=%.4f val_mae/0=%.4f val_mean=%+.5f train_mean=%+.5f pos_rate=%s centered_pos=%s corr=%s reasons=%s",
                 diag["seed"],
                 diag["accepted"],
                 diag["val_loss"],
@@ -1540,6 +1550,7 @@ def train_tft_model(
                 diag["val_pred_mean"],
                 diag["train_pred_mean"],
                 f"{diag['val_pred_pos_rate']:.3f}" if diag.get("val_pred_pos_rate") is not None else "n/a",
+                f"{diag['val_centered_pos_rate']:.3f}" if diag.get("val_centered_pos_rate") is not None else "n/a",
                 f"{diag['val_sign_corr']:+.3f}" if diag.get("val_sign_corr") is not None else "n/a",
                 diag["reject_reasons"],
             )
@@ -1695,7 +1706,11 @@ def train_tft_model(
                     horizon=cfg.forecast.primary_horizon_days,
                 )
 
-        if not hybrid_blend.get("enabled") and val_theta_prior is not None:
+        if (
+            not hybrid_blend.get("enabled")
+            and hybrid_blend.get("reason") != "tft_standalone_strong_on_validation"
+            and val_theta_prior is not None
+        ):
             hybrid_blend = fit_theta_hybrid_blend(
                 val_weekly_actual,
                 val_weekly_q[:, median_idx],

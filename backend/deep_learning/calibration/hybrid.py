@@ -8,6 +8,7 @@ chronological validation split).
 from __future__ import annotations
 
 import logging
+import math
 from collections.abc import Mapping
 from typing import Optional, Sequence
 
@@ -511,6 +512,30 @@ LEGACY_CORE_LINEAR_PRIOR_FEATURES: tuple[str, ...] = (
     "macro_fair_value_zscore",
 )
 
+HIGH_VOL_LINEAR_PRIOR_FEATURES: tuple[str, ...] = (
+    "HG=F_macro_equity_lead_1d",
+    "HG=F_fx_copper_val_20d",
+    "HG=F_signed_vol_ratio",
+    "HG=F_clv_1d",
+    "HG=F_close_sma_20_ratio",
+    "HG=F_ret5",
+)
+
+HIGH_VOL_LINEAR_PRIOR_SIGNS: dict[str, int] = {
+    "HG=F_macro_equity_lead_1d": 1,
+    "HG=F_fx_copper_val_20d": 1,
+    "HG=F_signed_vol_ratio": 1,
+    "HG=F_clv_1d": -1,
+    "HG=F_close_sma_20_ratio": -1,
+    "HG=F_ret5": -1,
+}
+
+VOL_REGIME_FEATURE: str = "realized_vol_20d"
+
+
+def _sigmoid_np(x: np.ndarray) -> np.ndarray:
+    return 1.0 / (1.0 + np.exp(-np.clip(x, -20.0, 20.0)))
+
 
 def _solve_sign_constrained_ridge(
     Xs: np.ndarray,
@@ -581,6 +606,10 @@ def fit_causal_linear_prior(
     ridge_alpha: float = 45.0,
     min_samples: int = 120,
     sign_constraints: Optional[Mapping[str, int]] = None,
+    enable_vol_regime: bool = True,
+    vol_regime_temp_mult: float = 0.45,
+    low_vol_alpha: float = 60.0,
+    high_vol_alpha: float = 80.0,
 ) -> dict:
     """Fit a pure-JSON zero-intercept causal Ridge prior strictly on training rows.
 
@@ -672,7 +701,7 @@ def fit_causal_linear_prior(
     resolved_signs = [int(active_signs_map.get(name, 0)) for name in resolved_names]
     coef = _solve_sign_constrained_ridge(Xs, yc, alpha, resolved_signs)
 
-    return {
+    result: dict = {
         "enabled": True,
         "version": 1,
         "model_family": "causal_sign_guarded_ridge_v3",
@@ -684,6 +713,122 @@ def fit_causal_linear_prior(
         "alpha": float(alpha),
         "n_train": n_valid,
     }
+
+    if enable_vol_regime and is_default_core and sign_constraints is None:
+        vol_col = _resolve_feature_column(master_df, VOL_REGIME_FEATURE)
+        hi_names: list[str] = []
+        hi_cols: list[str] = []
+        for feat in HIGH_VOL_LINEAR_PRIOR_FEATURES:
+            col = _resolve_feature_column(master_df, str(feat))
+            if col is None or col in hi_cols:
+                continue
+            ser = pd.to_numeric(sub_df[col], errors="coerce").dropna()
+            if ser.empty or float(ser.std()) <= 1e-8:
+                continue
+            hi_names.append(str(feat))
+            hi_cols.append(col)
+
+        if vol_col is not None and len(hi_cols) >= 4:
+            rv_tr = (
+                pd.to_numeric(sub_df[vol_col], errors="coerce")
+                .ffill()
+                .fillna(0.012)
+                .clip(lower=1e-4)
+                .to_numpy(dtype=np.float64)
+            )
+            y_all_tr = pd.to_numeric(sub_df[target_col], errors="coerce").to_numpy(dtype=np.float64)
+            log_rv_tr = np.log(rv_tr)
+            ok_rv = np.isfinite(y_all_tr) & np.isfinite(log_rv_tr)
+            if int(ok_rv.sum()) >= 60:
+                log_rv_median = float(np.median(log_rv_tr[ok_rv]))
+                iqr = max(
+                    float(
+                        np.percentile(log_rv_tr[ok_rv], 75)
+                        - np.percentile(log_rv_tr[ok_rv], 25)
+                    ),
+                    0.10,
+                )
+                log_rv_scale = max(iqr * float(vol_regime_temp_mult), 0.05)
+                g_tr = _sigmoid_np((log_rv_tr - log_rv_median) / log_rv_scale)
+
+                def _fit_weighted_branch(
+                    branch_feats: list[str],
+                    branch_cols: list[str],
+                    signs_map: Mapping[str, int],
+                    weights: np.ndarray,
+                    branch_alpha: float,
+                ) -> Optional[dict]:
+                    Xb = (
+                        sub_df[branch_cols]
+                        .apply(pd.to_numeric, errors="coerce")
+                        .to_numpy(dtype=np.float64)
+                    )
+                    mask = (
+                        np.isfinite(y_all_tr)
+                        & np.isfinite(Xb).all(axis=1)
+                        & np.isfinite(weights)
+                        & (weights > 1e-6)
+                    )
+                    if int(mask.sum()) < 60:
+                        return None
+                    Xv = Xb[mask]
+                    yv = y_all_tr[mask]
+                    wv = weights[mask]
+                    eff_n = float(np.sum(wv))
+                    if eff_n < 40.0 or float(np.std(yv)) <= 1e-8:
+                        return None
+                    mu = np.average(Xv, axis=0, weights=wv)
+                    sd = np.maximum(
+                        np.sqrt(np.average((Xv - mu) ** 2, axis=0, weights=wv)),
+                        1e-6,
+                    )
+                    Xs_b = np.clip((Xv - mu) / sd, -4.0, 4.0)
+                    yc_b = yv - float(np.average(yv, weights=wv))
+                    sw = np.sqrt(np.maximum(wv, 1e-6))
+                    branch_signs = [int(signs_map.get(name, 0)) for name in branch_feats]
+                    coef_b = _solve_sign_constrained_ridge(
+                        Xs_b * sw[:, None],
+                        yc_b * sw,
+                        max(float(branch_alpha), 1e-6),
+                        branch_signs,
+                    )
+                    return {
+                        "features": list(branch_feats),
+                        "sign_constraints": branch_signs,
+                        "scaler_mean": [float(v) for v in mu],
+                        "scaler_scale": [float(v) for v in sd],
+                        "coef": [float(v) for v in coef_b],
+                        "alpha": float(branch_alpha),
+                        "eff_n": round(eff_n, 2),
+                    }
+
+                low_cols = [_resolve_feature_column(master_df, n) for n in resolved_names]
+                if all(c is not None for c in low_cols):
+                    low_branch = _fit_weighted_branch(
+                        resolved_names,
+                        [str(c) for c in low_cols],
+                        active_signs_map,
+                        1.0 - g_tr,
+                        low_vol_alpha,
+                    )
+                    high_branch = _fit_weighted_branch(
+                        hi_names,
+                        hi_cols,
+                        HIGH_VOL_LINEAR_PRIOR_SIGNS,
+                        g_tr,
+                        high_vol_alpha,
+                    )
+                    if low_branch is not None and high_branch is not None:
+                        result["vol_regime"] = {
+                            "enabled": True,
+                            "vol_feature": VOL_REGIME_FEATURE,
+                            "log_rv_median": log_rv_median,
+                            "log_rv_scale": log_rv_scale,
+                            "low": low_branch,
+                            "high": high_branch,
+                        }
+
+    return result
 
 
 def predict_causal_linear_prior(
@@ -718,6 +863,50 @@ def predict_causal_linear_prior(
         return np.empty(0, dtype=np.float64)
     if int(idx.min()) < 0 or int(idx.max()) >= len(df):
         return None
+
+    vr = linear_prior_params.get("vol_regime")
+    if isinstance(vr, dict) and vr.get("enabled"):
+        vol_col = _resolve_feature_column(df, str(vr.get("vol_feature", VOL_REGIME_FEATURE)))
+        low_b = vr.get("low")
+        high_b = vr.get("high")
+        if vol_col is not None and isinstance(low_b, dict) and isinstance(high_b, dict):
+            def _eval_branch(branch: dict) -> Optional[np.ndarray]:
+                b_feats = list(branch.get("features") or [])
+                b_coef = np.asarray(branch.get("coef") or [], dtype=np.float64)
+                b_mean = np.asarray(branch.get("scaler_mean") or [], dtype=np.float64)
+                b_scale = np.asarray(branch.get("scaler_scale") or [], dtype=np.float64)
+                if (
+                    not b_feats
+                    or len(b_coef) != len(b_feats)
+                    or len(b_mean) != len(b_feats)
+                    or len(b_scale) != len(b_feats)
+                ):
+                    return None
+                b_cols: list[str] = []
+                for feat in b_feats:
+                    col = _resolve_feature_column(df, str(feat))
+                    if col is None:
+                        return None
+                    b_cols.append(col)
+                Xb = df[b_cols].iloc[idx].apply(pd.to_numeric, errors="coerce").to_numpy(dtype=np.float64)
+                Xbs = np.clip(
+                    (Xb - b_mean.reshape(1, -1)) / np.maximum(b_scale.reshape(1, -1), 1e-6),
+                    -4.0,
+                    4.0,
+                )
+                Xbs = np.where(np.isfinite(Xbs), Xbs, 0.0)
+                return (Xbs @ b_coef).astype(np.float64)
+
+            p_lo = _eval_branch(low_b)
+            p_hi = _eval_branch(high_b)
+            if p_lo is not None and p_hi is not None:
+                med = float(vr["log_rv_median"])
+                sc = max(float(vr["log_rv_scale"]), 1e-4)
+                rv_vals = pd.to_numeric(df[vol_col].iloc[idx], errors="coerce").to_numpy(dtype=np.float64)
+                rv_vals = np.where(np.isfinite(rv_vals) & (rv_vals > 0.0), rv_vals, math.exp(med))
+                rv_vals = np.maximum(rv_vals, 1e-4)
+                g = _sigmoid_np((np.log(rv_vals) - med) / sc)
+                return ((1.0 - g) * p_lo + g * p_hi).astype(np.float64)
 
     X = df[resolved_cols].iloc[idx].apply(pd.to_numeric, errors="coerce").to_numpy(dtype=np.float64)
     Xs = np.clip((X - mean.reshape(1, -1)) / np.maximum(scale.reshape(1, -1), 1e-6), -4.0, 4.0)
@@ -845,6 +1034,7 @@ def fit_linear_hybrid_blend(
         + 0.35 * abs(tft_pos_rate - 0.50)
     )
     anchor_used = False
+    light_used = False
 
     if prior_gate_ok and mode == "orthogonal_additive":
         orth_pairs = (
@@ -881,11 +1071,56 @@ def fit_linear_hybrid_blend(
                 best_pos = float(blended_pos)
                 best_reg = reg_score
         if not found:
+            tft_reg = (
+                0.55 * float(base["mae_vs_naive"])
+                - 0.35 * (float(base["da"]) - 0.50)
+                - 0.25 * float(np.clip(tft_corr, -0.5, 0.5))
+                + 0.35 * abs(tft_pos_rate - 0.50)
+            )
+            light_pairs = (
+                (0.85, 0.35),
+                (0.90, 0.25),
+                (0.75, 0.55),
+            )
+            for w_t, w_p in light_pairs:
+                blended = float(w_t) * p_tft_adj + float(w_p) * p_lin
+                blended_pos = float((blended > 0.0).mean())
+                blended_corr = _safe_corr(y, blended)
+                stats = _blend_validation_score(y, blended, horizon=horizon)
+                if not (0.20 <= blended_pos <= 0.80):
+                    continue
+                if stats["mae_vs_naive"] > max(1.025, base["mae_vs_naive"] + float(max_mae_degradation)):
+                    continue
+                if stats["da"] < max(0.45, base["da"] - float(max_da_degradation)):
+                    continue
+                reg_score = (
+                    0.55 * float(stats["mae_vs_naive"])
+                    - 0.35 * (float(stats["da"]) - 0.50)
+                    - 0.25 * float(np.clip(blended_corr, -0.5, 0.5))
+                    + 0.35 * abs(blended_pos - 0.50)
+                )
+                if reg_score > tft_reg + 0.03:
+                    continue
+                if (not found) or (reg_score < best_reg):
+                    found = True
+                    light_used = True
+                    best_w_tft = float(w_t)
+                    best_w_prior = float(w_p)
+                    best_stats = stats
+                    best_corr = float(blended_corr)
+                    best_pos = float(blended_pos)
+                    best_reg = reg_score
+        if not found:
             w_t_fb, w_p_fb = 0.60, 1.15
             blended_fb = w_t_fb * p_tft_adj + w_p_fb * p_lin
             pos_fb = float((blended_fb > 0.0).mean())
             stats_fb = _blend_validation_score(y, blended_fb, horizon=horizon)
-            if stats_fb["mae_vs_naive"] <= 1.06 and 0.18 <= pos_fb <= 0.82:
+            if (
+                base["da"] < 0.54
+                and stats_fb["da"] >= base["da"] - 0.03
+                and stats_fb["mae_vs_naive"] <= 1.06
+                and 0.18 <= pos_fb <= 0.82
+            ):
                 anchor_used = True
                 best_w_tft = w_t_fb
                 best_w_prior = w_p_fb
@@ -938,12 +1173,20 @@ def fit_linear_hybrid_blend(
     enabled = bool(best_w_prior > 0.0)
     selected_tft = float(round(best_w_tft if enabled else 1.0, 4))
     reason = (
-        "orthogonal_anchor_fallback"
-        if (enabled and anchor_used)
+        "orthogonal_light_prior_stabilizer"
+        if (enabled and light_used)
         else (
-            "orthogonal_additive_enabled"
-            if (enabled and mode == "orthogonal_additive")
-            else ("causal_linear_stabilizer_enabled" if enabled else "prior_validation_gate_not_met")
+            "orthogonal_anchor_fallback"
+            if (enabled and anchor_used)
+            else (
+                "orthogonal_additive_enabled"
+                if (enabled and mode == "orthogonal_additive")
+                else (
+                    "tft_standalone_strong_on_validation"
+                    if (prior_gate_ok and mode == "orthogonal_additive" and not enabled)
+                    else ("causal_linear_stabilizer_enabled" if enabled else "prior_validation_gate_not_met")
+                )
+            )
         )
     )
     return {

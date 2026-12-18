@@ -299,6 +299,86 @@ def test_structural_6f_sign_guarded_wide_prior_and_blend_bounds():
     assert len(prior_leg["features"]) >= 3
 
 
+def test_causal_linear_prior_vol_regime_signs_causality_and_fail_open():
+    import json
+
+    rng = np.random.default_rng(2027)
+    n = 360
+    dates = pd.bdate_range("2022-01-03", periods=n)
+    rv = np.where(np.arange(n) < 180, rng.uniform(0.008, 0.011, n), rng.uniform(0.022, 0.032, n))
+    is_hi = rv > 0.016
+
+    f1 = rng.normal(0.0, 0.015, n)
+    f2 = rng.normal(0.0, 0.020, n)
+    f3 = rng.normal(0.0, 0.020, n)
+    f4 = rng.normal(0.0, 0.30, n)
+    f5 = rng.uniform(-1.0, 1.0, n)
+    f6 = rng.normal(0.0, 0.020, n)
+    sma20 = rng.normal(0.0, 0.025, n)
+    ret5 = rng.normal(0.0, 0.020, n)
+
+    # Low vol: positive core leads; high vol: strong mean-reversion on sma20 & ret5
+    y = (
+        0.35 * f1
+        + 0.25 * f3
+        - 0.010 * f5
+        + np.where(is_hi, -0.45 * sma20 - 0.40 * ret5, 0.35 * f2 + 0.25 * f6)
+        + rng.normal(0.0, 0.008, n)
+    )
+    df = pd.DataFrame(
+        {
+            "HG=F_macro_equity_lead_1d": f1,
+            "HG=F_miner_copper_lead_5d": f2,
+            "HG=F_fx_copper_val_20d": f3,
+            "HG=F_signed_vol_ratio": f4,
+            "HG=F_clv_1d": f5,
+            "HG=F_metal_pl_spread_10d": f6,
+            "HG=F_close_sma_20_ratio": sma20,
+            "HG=F_ret5": ret5,
+            "realized_vol_20d": rv,
+            "target_5d_log_return": y,
+        },
+        index=dates,
+    )
+
+    train_end = 260
+    prior = fit_causal_linear_prior(df, train_end_pos=train_end, horizon=5)
+    assert prior["enabled"] is True
+    assert "vol_regime" in prior and prior["vol_regime"]["enabled"] is True
+    vr = prior["vol_regime"]
+    hi_coefs = dict(zip(vr["high"]["features"], vr["high"]["coef"]))
+    assert hi_coefs["HG=F_close_sma_20_ratio"] < 0.0
+    assert hi_coefs["HG=F_ret5"] < 0.0
+    assert hi_coefs["HG=F_macro_equity_lead_1d"] >= 0.0
+    assert hi_coefs["HG=F_clv_1d"] <= 0.0
+
+    # Pure JSON roundtrip
+    prior_rt = json.loads(json.dumps(prior))
+
+    # Strict mutant invariance: mutate >= train_end and verify bit-identical weights & <= cut preds
+    df_mut = df.copy()
+    for col in df_mut.columns:
+        df_mut.iloc[train_end:, df_mut.columns.get_loc(col)] = 9.9
+    prior_mut = fit_causal_linear_prior(df_mut, train_end_pos=train_end, horizon=5)
+    assert prior_mut["vol_regime"]["log_rv_median"] == vr["log_rv_median"]
+    assert prior_mut["vol_regime"]["log_rv_scale"] == vr["log_rv_scale"]
+    np.testing.assert_allclose(prior_mut["vol_regime"]["low"]["coef"], vr["low"]["coef"], atol=0.0)
+    np.testing.assert_allclose(prior_mut["vol_regime"]["high"]["coef"], vr["high"]["coef"], atol=0.0)
+
+    pred_clean = predict_causal_linear_prior(df, np.arange(0, train_end), prior_rt)
+    pred_mut = predict_causal_linear_prior(df_mut, np.arange(0, train_end), prior_mut)
+    assert pred_clean is not None and pred_mut is not None
+    assert float(np.max(np.abs(pred_clean - pred_mut))) == 0.0
+
+    # Fail-open to top-level static Ridge when realized_vol_20d is missing at inference time
+    df_no_rv = df.drop(columns=["realized_vol_20d"])
+    pred_fallback = predict_causal_linear_prior(df_no_rv, np.arange(260, 320), prior_rt)
+    prior_static_only = {k: v for k, v in prior_rt.items() if k != "vol_regime"}
+    pred_static = predict_causal_linear_prior(df_no_rv, np.arange(260, 320), prior_static_only)
+    assert pred_fallback is not None and pred_static is not None
+    np.testing.assert_allclose(pred_fallback, pred_static, atol=0.0)
+
+
 def test_mult_cqr_invariance_monotonicity_stress_tightening_and_legacy_compat():
     rng = np.random.default_rng(7)
     n = 140

@@ -9,6 +9,7 @@ Hiçbir Ar-Ge adayı tek başına ham `MAE`, `Pinball` veya tek-offset `Sharpe` 
 - **Referans dokümanlar:**
   - [5d-forecasting-risk-cone-postmortem-and-status-20261127.md](./reports/5d-forecasting-risk-cone-postmortem-and-status-20261127.md) (Benchmark V4/V5 — 4 Kurumsal Sütun & anti-benchmarkmaxxing)
   - [tactical-5d-two-pillar-v7-audit-20261202.md](./reports/tactical-5d-two-pillar-v7-audit-20261202.md) (17.5 yıl / 8-fold / 5-offset Tactical 5D v7 denetim standardı)
+  - [5d-volregime-tactical-v8-and-ci-repair-audit-20261219.md](./reports/5d-volregime-tactical-v8-and-ci-repair-audit-20261219.md) (Soft-Gated Vol-Regime Ridge, Tactical 5D v8 ve kronik CI ensemble onarımı)
 - **Zorunlu kriterler:**
   1. **Sıfır Sızıntı:** Mutant gelecek-bozma testi (`max_diff == 0.00e+00`) ve batch-bağımsızlık testi (`batch_size=1 == batch_size=N`, örn. Chronos-3'te `cross_learning=False`).
   2. **Karar & Genlik Faydası (Anti-`TinyBenchmaxxing`):** `RealHit40` (`|y| >= 1.5%`), `TinyFalseHit` (`|y| >= 3.5%`), `Target Hit vs Invalidation Hit` oranı, koşulsuz 3-sınıf `LogLoss` ve `Brier` (Climatology altı).
@@ -39,3 +40,10 @@ Hiçbir Ar-Ge adayı tek başına ham `MAE`, `Pinball` veya tek-offset `Sharpe` 
 ### 4. Anlık Katalizör / Olay-Şok Radarı (*Nowcast* Katmanı)
 - **Durum:** Beklemede (bkz. [2026-11-27 raporu](./reports/5d-forecasting-risk-cone-postmortem-and-status-20261127.md#L142-L145))
 - **Motivasyon:** Yalnızca geçmiş fiyat/makro ile ani tarife/Çin teşvik/maden grevi şoklarının ilk vuruşu öngörülemiyor; haberlerden fiyat regresyonu uydurmadan `24s/72s` olay kümesiyle şok/rejim uyarısı üretmek.
+
+### 5. Volatilite-Rejimli Ridge Prior, Tactical 5D v8 ve Kronik CI Ensemble Onarımı
+- **Durum:** Tamamlandı / Üretime Alındı (2026-12-19 — bkz. [Vol-Regime Tactical 5D v8 & CI Onarım Raporu](./reports/5d-volregime-tactical-v8-and-ci-repair-audit-20261219.md))
+- **Karar & Bulgular:**
+  - Son 8 haftalık TFT eğitim koşusunun 5'i `quality_gate` aşamasında geri alınmıştı; `train_mean`-centered seed filtresi (`trainer.py`, `val_pred_mean` çıkarılmadan) ve güçlü tekil TFT'yi ezen `orthogonal_anchor_fallback` sabotaj koruması (`orthogonal_light_prior_stabilizer` / `tft_standalone_strong_on_validation`, `hybrid.py`) eklendi. `quality_gate.py` (`-0.35` HAC Sharpe) korundu.
+  - `Soft-Gated Volatility-Regime Ridge` (`vol_regime_temp_mult=0.45`, `low_vol_alpha=60`, `high_vol_alpha=80`, yüksek vol'de `close_sma_20_ratio`/`ret5: -1`) 5-offset standalone `Sh4`'ü `H1`'de `+0.377 -> +0.519` ve `H2`'de `+0.446 -> +0.641` (`IC +0.0846 -> +0.1360`, `MDD -46.0% -> -38.0%`) iyileştirdi.
+  - `Tactical 5D v8` (`theta_z` çıkarıldı, konkav `sqrt_sigma_5d`/`sqrt_rv20_5d` + eğitim-only `p98` winsorization, legacy `v7` uyumlu) `H1` `Sh4`'ü `+0.531 -> +0.717` (`PF 1.381 -> 1.532`) ve `H2` `Sh4`'ü `+0.605 -> +0.720` (`PF 1.507 -> 1.659`, `MFE R² -0.0211 -> -0.0119`, `MAE R² +0.0231 -> +0.0349`) taşıdı; mutant sıfır sızıntı `0.0` ve `1025 passed`.

@@ -152,8 +152,8 @@ def test_fit_predict_roundtrip_and_consensus_downgrade() -> None:
         horizon=5,
     )
     assert is_valid_tactical_5d_params(params) is True
-    assert params["version"] == 7
-    assert params["model_family"] == "tactical_5d_2pillar_rv20_v7_json"
+    assert params["version"] == 8
+    assert params["model_family"] == "tactical_5d_2pillar_volregime_v8_json"
     assert params["excursion_mode"] == "affine_return"
     assert params["barrier_scale_mode"] == "rv20_5d"
     assert params["dir_target_mode"] == "breakout_settled_close"
@@ -391,8 +391,8 @@ def test_physical_5d_features_causal_lags_mutant_zero_leakage_and_two_pillar_fit
         horizon=5,
     )
     assert is_valid_tactical_5d_params(params) is True
-    assert params["version"] == 7
-    assert params["model_family"] == "tactical_5d_2pillar_rv20_v7_json"
+    assert params["version"] == 8
+    assert params["model_family"] == "tactical_5d_2pillar_volregime_v8_json"
     assert params["dir_target_mode"] == "breakout_settled_close"
     assert params["physical_pillar_enabled"] is True
     assert params["phys_linear_prior"]["enabled"] is True
@@ -418,7 +418,7 @@ def test_two_pillar_non_opposition_guard_and_legacy_compat() -> None:
     )
     assert is_valid_tactical_5d_params(rt) is True
 
-    # Configure deterministic direction head (unit standardization on z_dir, z_phys, theta_z)
+    # Configure deterministic direction head (unit standardization on z_dir, z_phys)
     guard_rt = dict(rt)
     guard_rt["physical_pillar_enabled"] = True
     guard_rt["max_pillar_opposition"] = 0.15
@@ -430,9 +430,9 @@ def test_two_pillar_non_opposition_guard_and_legacy_compat() -> None:
     guard_rt["brk_coef"] = [0.0] * len(guard_rt["brk_features"])
     guard_rt["brk_intercept"] = math.log(0.75 / 0.25)
     guard_rt["brk_temperature"] = 1.0
-    guard_rt["dir_scaler_mean"] = [0.0, 0.0, 0.0]
-    guard_rt["dir_scaler_scale"] = [1.0, 1.0, 1.0]
-    guard_rt["dir_coef"] = [1.0, 0.8, 0.0]
+    guard_rt["dir_scaler_mean"] = [0.0, 0.0]
+    guard_rt["dir_scaler_scale"] = [1.0, 1.0]
+    guard_rt["dir_coef"] = [1.0, 0.8]
     guard_rt["dir_intercept"] = 0.0
     guard_rt["dir_temperature"] = 1.0
     guard_rt["dir_linear_prior"] = {
@@ -513,11 +513,70 @@ def test_tactical_5d_zero_off_by_one_purge_gap_0_and_honest_expectation() -> Non
     )
     np.testing.assert_allclose(out["expected_return_unconditional"], expected_uncond, atol=1e-12)
 
-    # Disabled early returns consistently carry version == 7
+    # Disabled early returns consistently carry version == 8
     empty_res = fit_tactical_5d_engine(df.iloc[:0], train_end_pos=0, horizon=5)
-    assert empty_res["enabled"] is False and empty_res["version"] == 7
+    assert empty_res["enabled"] is False and empty_res["version"] == 8
     short_res = fit_tactical_5d_engine(df.iloc[:40], train_end_pos=40, horizon=5)
-    assert short_res["enabled"] is False and short_res["version"] == 7
+    assert short_res["enabled"] is False and short_res["version"] == 8
+
+
+def test_tactical_5d_v7_legacy_compat_and_v8_vol_regime_zero_leakage() -> None:
+    df = _synthetic_market_df(340, seed=67)
+    train_end_pos = 250
+    # Provide realized_vol_20d with clear low/high volatility regimes
+    rng = np.random.default_rng(71)
+    rv = np.concatenate([
+        rng.uniform(0.008, 0.012, size=140),
+        rng.uniform(0.020, 0.032, size=len(df) - 140),
+    ])
+    df["realized_vol_20d"] = rv
+    df["HG=F_macro_equity_lead_1d"] = rng.normal(0.0, 0.015, size=len(df))
+    df["HG=F_miner_copper_lead_5d"] = rng.normal(0.0, 0.025, size=len(df))
+    df["HG=F_fx_copper_val_20d"] = rng.normal(0.0, 0.020, size=len(df))
+    df["HG=F_clv_1d"] = rng.uniform(-1.0, 1.0, size=len(df))
+    df["HG=F_metal_pl_spread_10d"] = rng.normal(0.0, 0.020, size=len(df))
+
+    tac_v8 = fit_tactical_5d_engine(df, train_end_pos=train_end_pos, horizon=5)
+    assert tac_v8["enabled"] is True
+    assert tac_v8["version"] == 8
+    assert tac_v8["vol_regime_enabled"] is True
+    assert tac_v8["dir_features"] == ["z_dir", "z_phys"]
+    assert tac_v8["exc_features"] == ["sqrt_sigma_5d", "sqrt_rv20_5d", "z_dir_sigma", "z_phys_sigma"]
+
+    # Legacy v7 serialized params compatibility (with theta_z + linear sigma_5d/rv20_5d)
+    legacy_v7 = json.loads(json.dumps(tac_v8))
+    legacy_v7["version"] = 7
+    legacy_v7["model_family"] = "tactical_5d_2pillar_rv20_v7_json"
+    legacy_v7["dir_features"] = ["z_dir", "z_phys", "theta_z"]
+    legacy_v7["dir_scaler_mean"] = list(legacy_v7["dir_scaler_mean"]) + [0.0]
+    legacy_v7["dir_scaler_scale"] = list(legacy_v7["dir_scaler_scale"]) + [1.0]
+    legacy_v7["dir_coef"] = list(legacy_v7["dir_coef"]) + [0.0]
+    legacy_v7["exc_features"] = ["sigma_5d", "rv20_5d", "z_dir_sigma", "z_phys_sigma"]
+    assert is_valid_tactical_5d_params(legacy_v7) is True
+    out_v7 = predict_tactical_5d(df, legacy_v7, positions=np.arange(255, 300, dtype=int))
+    assert np.all(np.isfinite(out_v7["p_bull"]))
+    assert np.all(out_v7["mfe_5d"] > 0.0)
+
+    # Strict mutant future-corruption test on v8 with vol_regime active
+    df_mut = df.copy()
+    for col in df_mut.select_dtypes(include=[np.number]).columns:
+        df_mut.iloc[train_end_pos:, df_mut.columns.get_loc(col)] *= 2.15
+    df_mut["target_5d_log_return"] = np.log(df_mut["target_close"].shift(-5) / df_mut["target_close"])
+
+    tac_mut = fit_tactical_5d_engine(df_mut, train_end_pos=train_end_pos, horizon=5)
+    assert tac_mut["vol_regime_enabled"] is True
+    vr_clean = tac_v8["dir_linear_prior"]["vol_regime"]
+    vr_mut = tac_mut["dir_linear_prior"]["vol_regime"]
+    assert vr_clean["log_rv_median"] == vr_mut["log_rv_median"]
+    assert vr_clean["log_rv_scale"] == vr_mut["log_rv_scale"]
+    np.testing.assert_allclose(vr_clean["low"]["coef"], vr_mut["low"]["coef"], atol=0.0)
+    np.testing.assert_allclose(vr_clean["high"]["coef"], vr_mut["high"]["coef"], atol=0.0)
+
+    cut_pos = train_end_pos - 1
+    out_clean = predict_tactical_5d(df, tac_v8, positions=np.arange(0, cut_pos + 1, dtype=int))
+    out_mut = predict_tactical_5d(df_mut, tac_mut, positions=np.arange(0, cut_pos + 1, dtype=int))
+    assert float(np.max(np.abs(out_clean["p_bull"] - out_mut["p_bull"]))) == 0.0
+    assert float(np.max(np.abs(out_clean["mfe_5d"] - out_mut["mfe_5d"]))) == 0.0
 
 
 def test_tft_backtest_runner_passes_tactical_skew_tilt_to_cqr() -> None:

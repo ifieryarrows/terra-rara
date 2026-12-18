@@ -563,6 +563,121 @@ def test_fit_linear_hybrid_blend_activates_when_skillful_and_rejects_weak_prior(
     assert np.allclose(resolved_th, [0.012, -0.008])
 
 
+def test_orthogonal_anchor_fallback_does_not_sabotage_strong_tft():
+    from deep_learning.calibration.hybrid import fit_linear_hybrid_blend
+
+    rng = np.random.default_rng(14)
+    n = 140
+    y = rng.normal(0.0, 0.025, n)
+    # Strong standalone TFT (DA ~ 0.76) on realistic smaller magnitude
+    p_tft = 0.25 * y + rng.normal(0.0, 0.005, n)
+    # Weak orthogonal prior that passes prior_gate_ok (corr ~ 0.0, DA ~ 0.43, mae_vs_naive <= 1.08)
+    # yet degrades every heavy-prior pair in orth_pairs
+    noise = rng.normal(0.0, 0.010, n)
+    noise -= (np.dot(noise, y) / np.dot(y, y)) * y
+    p_lin_weak = -0.60 * noise
+    lin_params = {
+        "enabled": True,
+        "version": 1,
+        "model_family": "causal_sign_guarded_ridge_v3",
+        "features": ["HG=F_ret5", "macro_fair_value_zscore"],
+        "scaler_mean": [0.0, 0.0],
+        "scaler_scale": [1.0, 1.0],
+        "coef": [0.01, -0.01],
+        "alpha": 45.0,
+        "n_train": 500,
+    }
+
+    res = fit_linear_hybrid_blend(y, p_tft, p_lin_weak, linear_prior_params=lin_params)
+    assert res["val_tft_da"] >= 0.70
+    assert res["val_prior_mae_vs_naive"] <= 1.08
+    assert res["val_prior_da"] >= 0.40
+    assert res["val_prior_corr"] >= -0.10
+    assert res["reason"] != "orthogonal_anchor_fallback"
+    assert res["enabled"] is True
+    assert res["reason"] == "orthogonal_light_prior_stabilizer"
+    assert res["val_hybrid_da"] >= res["val_tft_da"] - 0.05
+
+    # Under a tight DA degradation cap, even light_pairs are rejected -> keep standalone TFT untouched
+    res_strict = fit_linear_hybrid_blend(
+        y,
+        p_tft,
+        p_lin_weak,
+        linear_prior_params=lin_params,
+        max_da_degradation=0.01,
+    )
+    assert res_strict["enabled"] is False
+    assert res_strict["reason"] == "tft_standalone_strong_on_validation"
+    assert res_strict["w_tft"] == 1.0
+    assert res_strict["w_prior"] == 0.0
+
+
+def test_filter_ensemble_members_uses_train_centered_pos_rate():
+    from pathlib import Path
+    from deep_learning.training.trainer import _filter_ensemble_members
+
+    candidates = [
+        # Healthy anchor seed
+        {
+            "seed": 42,
+            "path": Path("seed0.ckpt"),
+            "val_loss": 0.3164,
+            "val_mae_vs_naive": 0.9600,
+            "val_pred_mean": 0.0012,
+            "train_pred_mean": 0.0008,
+            "val_pred_pos_rate": 0.777,
+            "val_centered_pos_rate": 0.540,
+            "val_sign_corr": 0.305,
+        },
+        # Dec 14-style shifted but genuinely healthy seed: raw pos_rate=0.89, centered=0.56
+        {
+            "seed": 137,
+            "path": Path("seed1.ckpt"),
+            "val_loss": 0.3180,
+            "val_mae_vs_naive": 0.9542,
+            "val_pred_mean": 0.0024,
+            "train_pred_mean": 0.0019,
+            "val_pred_pos_rate": 0.890,
+            "val_centered_pos_rate": 0.560,
+            "val_sign_corr": 0.250,
+        },
+        # Truly collapsed directional seed even after train_mean centering (0.96)
+        {
+            "seed": 256,
+            "path": Path("seed2.ckpt"),
+            "val_loss": 0.3200,
+            "val_mae_vs_naive": 0.9700,
+            "val_pred_mean": 0.0035,
+            "train_pred_mean": 0.0015,
+            "val_pred_pos_rate": 0.970,
+            "val_centered_pos_rate": 0.960,
+            "val_sign_corr": 0.180,
+        },
+        # Excessive training drift (|train_pred_mean| = 0.008 > 0.004)
+        {
+            "seed": 512,
+            "path": Path("seed3.ckpt"),
+            "val_loss": 0.3190,
+            "val_mae_vs_naive": 0.9650,
+            "val_pred_mean": 0.0030,
+            "train_pred_mean": 0.0080,
+            "val_pred_pos_rate": 0.650,
+            "val_centered_pos_rate": 0.520,
+            "val_sign_corr": 0.220,
+        },
+    ]
+
+    accepted, diags = _filter_ensemble_members(candidates)
+    assert [c["seed"] for c in accepted] == [42, 137]
+    assert diags[0]["accepted"] is True
+    assert diags[1]["accepted"] is True
+    assert diags[1]["val_centered_pos_rate"] == pytest.approx(0.560)
+    assert diags[2]["accepted"] is False
+    assert any("val_centered_pos_rate" in r for r in diags[2]["reject_reasons"])
+    assert diags[3]["accepted"] is False
+    assert any("train_pred_mean" in r for r in diags[3]["reject_reasons"])
+
+
 def test_predictor_and_backtest_runner_parity_with_causal_linear_hybrid():
     import pandas as pd
     from deep_learning.calibration.hybrid import (

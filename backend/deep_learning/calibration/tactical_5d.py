@@ -1,4 +1,4 @@
-"""Decoupled Two-Pillar 5D Tactical Scenario, Physical+Financial & Skew Engine (v7).
+"""Decoupled Two-Pillar 5D Tactical Scenario, Physical+Financial & Skew Engine (v8).
 
 Pure NumPy / SciPy / scikit-learn, 100% pure-JSON serializable, strictly causal
 at forecast origin ``t``. Decomposes 5D forecasting into:
@@ -7,10 +7,11 @@ at forecast origin ``t``. Decomposes 5D forecasting into:
          stock & CFTC COT open-interest flows;
        - Head 1B: ``P(Settled Bull vs Bear | Breakout)`` (``breakout_settled_close``)
          combining two orthogonal pillars: financial/macro ``z_dir`` (Core-6
-         sign-guarded Ridge) + physical copper ``z_phys`` (LME stock flow, Cash-3M
-         spread, COMEX-LME arb) + ``theta_z``, with non-negative weight constraints
-         and cooling-only temperature;
-  2. Direct affine return-space Ridge heads for ``MFE_5d`` and ``MAE_5d``;
+         soft-gated volatility-regime sign-guarded Ridge) + physical copper ``z_phys``
+         (LME stock flow, Cash-3M spread, COMEX-LME arb), with non-negative weight
+         constraints and cooling-only temperature;
+  2. Direct affine return-space Ridge heads for ``MFE_5d`` and ``MAE_5d`` using
+     concave ``sqrt`` volatility scales and causal p98 train-tail winsorization;
   3. Direct affine return-space conditional scenario targets ``E[R | Bull, X]`` and ``E[R | Bear, X]``;
   4. Temperature-invariant conviction gate (``|z_signal| >= min_signal_z``) + prior-shift stance
      + Two-Pillar non-opposition guard (``max_pillar_opposition``) + ``skew_tilt`` for Two-Sided Asymmetric CQR.
@@ -75,12 +76,11 @@ BREAKOUT_FEATURE_NAMES: tuple[str, ...] = (
 DIRECTION_FEATURE_NAMES: tuple[str, ...] = (
     "z_dir",
     "z_phys",
-    "theta_z",
 )
 
 EXCURSION_FEATURE_NAMES: tuple[str, ...] = (
-    "sigma_5d",
-    "rv20_5d",
+    "sqrt_sigma_5d",
+    "sqrt_rv20_5d",
     "z_dir_sigma",
     "z_phys_sigma",
 )
@@ -426,6 +426,8 @@ def _build_compact_head_matrices(
         "phys_lme_stock_chg20d": phys_lme_20d,
         "sigma_5d": sig_clip,
         "rv20_5d": rv20_5d,
+        "sqrt_sigma_5d": np.sqrt(sig_clip),
+        "sqrt_rv20_5d": np.sqrt(rv20_5d),
         "z_dir_sigma": z_dir_sigma,
         "z_phys_sigma": z_phys_sigma,
     }
@@ -662,17 +664,17 @@ def fit_tactical_5d_engine(
     invalidation_mult: float = DEFAULT_INVALIDATION_MULT,
     min_train_samples: int = 120,
 ) -> dict[str, Any]:
-    """Fit pure-JSON Two-Pillar Physical+Financial Paket A+B (v7) tactical 5D engine."""
+    """Fit pure-JSON Two-Pillar Physical+Financial (v8) tactical 5D engine."""
     n = len(master_df)
     h = max(int(horizon), 1)
     if n == 0:
-        return {"version": 7, "enabled": False, "reason": "empty_dataframe", "n_train": 0}
+        return {"version": 8, "enabled": False, "reason": "empty_dataframe", "n_train": 0}
 
     # train_end_pos is exclusive ([0 .. train_end_pos - 1]), matching fit_causal_linear_prior.
     train_slice_end = max(0, min(int(train_end_pos), n) - h)
     if train_slice_end < int(min_train_samples):
         return {
-            "version": 7,
+            "version": 8,
             "enabled": False,
             "reason": "insufficient_train_slice",
             "n_train": int(train_slice_end),
@@ -748,7 +750,7 @@ def fit_tactical_5d_engine(
     n_valid_tr = int(valid_tr.sum())
     if n_valid_tr < int(min_train_samples):
         return {
-            "version": 7,
+            "version": 8,
             "enabled": False,
             "reason": "insufficient_finite_targets",
             "n_train": n_valid_tr,
@@ -766,7 +768,7 @@ def fit_tactical_5d_engine(
     unique_classes = np.unique(y_cls_v)
     if len(unique_classes) < 3:
         return {
-            "version": 7,
+            "version": 8,
             "enabled": False,
             "reason": f"missing_barrier_classes:{unique_classes.tolist()}",
             "n_train": n_valid_tr,
@@ -862,16 +864,23 @@ def fit_tactical_5d_engine(
         temp_bounds=(1.0, 2.5),
     )
 
-    # Direct Affine Return-Space MFE & MAE Heads
+    # Direct Affine Return-Space MFE & MAE Heads (causal p98 train-tail winsorization)
+    if len(mfe_v) >= 50:
+        mfe_fit = np.minimum(mfe_v, float(np.percentile(mfe_v, 98.0)))
+        mae_fit = np.minimum(mae_v, float(np.percentile(mae_v, 98.0)))
+    else:
+        mfe_fit = mfe_v
+        mae_fit = mae_v
+
     mfe_coef, mfe_intercept, mfe_scale = _fit_ridge_affine_return(
         X_exc_tr_s,
-        mfe_v,
+        mfe_fit,
         mask_tr=np.ones(n_valid_tr, dtype=bool),
         val_floor=0.0,
     )
     mae_coef, mae_intercept, mae_scale = _fit_ridge_affine_return(
         X_exc_tr_s,
-        mae_v,
+        mae_fit,
         mask_tr=np.ones(n_valid_tr, dtype=bool),
         val_floor=0.0,
     )
@@ -964,14 +973,20 @@ def fit_tactical_5d_engine(
         "bull": int((y_cls_v == 2).sum()),
     }
 
+    vol_regime_enabled = bool(
+        isinstance(dir_linear_prior, dict)
+        and isinstance(dir_linear_prior.get("vol_regime"), dict)
+        and dir_linear_prior["vol_regime"].get("enabled", False)
+    )
     return {
-        "version": 7,
+        "version": 8,
         "enabled": True,
-        "model_family": "tactical_5d_2pillar_rv20_v7_json",
+        "model_family": "tactical_5d_2pillar_volregime_v8_json",
         "excursion_mode": "affine_return",
         "barrier_scale_mode": "rv20_5d",
         "dir_target_mode": "breakout_settled_close",
         "physical_pillar_enabled": phys_enabled,
+        "vol_regime_enabled": vol_regime_enabled,
         "horizon": int(h),
         "barrier_kappa": float(barrier_kappa),
         "close_thresh": float(close_thresh),
