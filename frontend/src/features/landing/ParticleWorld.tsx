@@ -1825,6 +1825,9 @@ export function ParticleWorld({ progress, releaseProgress, quality = 'high' }: {
     activeCanvas.dataset.renderer = renderer.name;
     activeCanvas.dataset.particleCount = String(config.count);
     activeCanvas.dataset.quality = activeQuality;
+    const minFrameIntervalMs = renderer.name === 'webgl2' ? 7.5 : 14;
+    const reducedMotionMedia = window.matchMedia?.('(prefers-reduced-motion: reduce)');
+    let prefersReducedMotion = reducedMotionMedia?.matches ?? false;
     let frame = 0;
     let visible = true;
     let width = 1;
@@ -1835,7 +1838,7 @@ export function ParticleWorld({ progress, releaseProgress, quality = 'high' }: {
     let smoothPointerY = 0.5;
     let pointerActive = false;
     let elapsed = 0;
-    let previousTimestamp = performance.now();
+    let previousTimestamp = 0;
     let targetProgress = progress.get();
     let particleProgress = targetProgress;
     let previousParticleProgress = particleProgress;
@@ -1846,9 +1849,19 @@ export function ParticleWorld({ progress, releaseProgress, quality = 'high' }: {
     const draw = (timestamp: number) => {
       frame = 0;
       if (!visible || document.hidden) return;
-      const deltaTime = Math.min(50, Math.max(0, timestamp - previousTimestamp));
+      if (previousTimestamp > 0) {
+        const rawDelta = timestamp - previousTimestamp;
+        // Pace high-refresh displays (144Hz-400Hz) to <=120fps WebGL / <=60fps Canvas2D
+        // so heavy finale particle overdraw never saturates GPU compositing during scroll.
+        if (rawDelta >= 0 && rawDelta < minFrameIntervalMs) {
+          schedule();
+          return;
+        }
+      }
+      const deltaTime = previousTimestamp > 0
+        ? Math.min(50, Math.max(0, timestamp - previousTimestamp))
+        : 16.667;
       previousTimestamp = timestamp;
-      const prefersReducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches ?? false;
       if (!prefersReducedMotion) {
         elapsed += Math.min(32, deltaTime);
       }
@@ -1860,9 +1873,10 @@ export function ParticleWorld({ progress, releaseProgress, quality = 'high' }: {
       particleProgress += (targetProgress - particleProgress) * response;
       if (Math.abs(targetProgress - particleProgress) < .0001) particleProgress = targetProgress;
       const delta = prefersReducedMotion ? 0 : Math.max(-.08, Math.min(.08, particleProgress - previousParticleProgress));
+      const frameScale = deltaTime / 16.667;
       scrollImpulse = prefersReducedMotion
         ? 0
-        : scrollImpulse * Math.pow(SCROLL_IMPULSE_DAMPING, deltaTime / 16.667) + delta * SCROLL_IMPULSE_GAIN;
+        : scrollImpulse * Math.pow(SCROLL_IMPULSE_DAMPING, frameScale) + delta * SCROLL_IMPULSE_GAIN;
 
       const goalPtrX = prefersReducedMotion || !pointerActive ? 0.5 : targetPointerX;
       const goalPtrY = prefersReducedMotion || !pointerActive ? 0.5 : targetPointerY;
@@ -1872,11 +1886,11 @@ export function ParticleWorld({ progress, releaseProgress, quality = 'high' }: {
 
       const progressDelta = Math.abs(particleProgress - previousParticleProgress);
       const cruiseSpeed = prefersReducedMotion ? 0 : 0.00038;
-      const scrollSpeed = prefersReducedMotion ? 0 : (progressDelta / Math.max(1, deltaTime)) * 1.9 + Math.abs(scrollImpulse) * 0.92;
+      const scrollSpeed = prefersReducedMotion ? 0 : (progressDelta / Math.max(4, deltaTime)) * 1.9 + Math.abs(scrollImpulse) * 0.92;
       const targetWarp = prefersReducedMotion ? 0 : Math.min(1.0, scrollSpeed * 26.0);
       warpVelocity += (targetWarp - warpVelocity) * (prefersReducedMotion ? 1 : 1 - Math.exp(-deltaTime / 120));
       if (!prefersReducedMotion) {
-        travelDistance += (cruiseSpeed * deltaTime + (particleProgress - previousParticleProgress) * 4.2 + scrollImpulse * 0.018);
+        travelDistance += (cruiseSpeed * deltaTime + (particleProgress - previousParticleProgress) * 4.2 + scrollImpulse * 0.018 * frameScale);
         travelDistance = ((travelDistance % 4650) + 4650) % 4650;
       }
 
@@ -1887,6 +1901,11 @@ export function ParticleWorld({ progress, releaseProgress, quality = 'high' }: {
       }
     };
     const schedule = () => { if (!frame && visible && !document.hidden) frame = window.requestAnimationFrame(draw); };
+    const onReducedMotionChange = (event: MediaQueryListEvent) => {
+      prefersReducedMotion = event.matches;
+      schedule();
+    };
+    reducedMotionMedia?.addEventListener?.('change', onReducedMotionChange);
     const resize = () => {
       const bounds = activeCanvas.getBoundingClientRect();
       const nextWidth = Math.max(1, bounds.width);
@@ -1948,6 +1967,7 @@ export function ParticleWorld({ progress, releaseProgress, quality = 'high' }: {
     return () => {
       unsubscribe();
       unsubscribeRelease?.();
+      reducedMotionMedia?.removeEventListener?.('change', onReducedMotionChange);
       resizeObserver.disconnect();
       intersectionObserver.disconnect();
       window.removeEventListener('pointermove', onPointerMove);

@@ -1,7 +1,7 @@
 /* Continuous, native-scroll cinematic world. The static story remains the
    complete reduced-motion, Save-Data and constrained-device fallback. */
 .cm-landing--cinematic { background: var(--cm-bg, #060a11); }
-.cm-cinematic.cm-story--enhanced { --pointer-x: 72%; --pointer-y: 46%; position: relative; isolation: isolate; display: grid; grid-template-columns: minmax(0, 1fr); max-width: none; min-height: 500svh; margin: 0; padding: 0; overflow: clip; }
+.cm-cinematic.cm-story--enhanced { position: relative; isolation: isolate; display: grid; grid-template-columns: minmax(0, 1fr); max-width: none; min-height: 500svh; margin: 0; padding: 0; overflow: clip; }
 .cm-cinematic-sticky,
 .cm-cinematic-copy,
 .cm-cosmic-hud-container { grid-area: 1 / 1; }
@@ -31,7 +31,7 @@
 .cm-cinematic-surface .cm-chart-heading { padding: 1.25rem 1.35rem 0; }
 .cm-cinematic-surface .cm-preview-chart { max-height: 17.5rem; margin-block: .8rem; }
 .cm-cinematic-surface .cm-preview-caption { margin-top: auto; border-top-color: #e6a47a1f; }
-.cm-cinematic-copy { position: sticky; z-index: 5; top: 0; align-self: start; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); width: 100%; height: 100svh; overflow: clip; pointer-events: none; }
+.cm-cinematic-copy { position: sticky; z-index: 5; top: 0; align-self: start; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); width: 100%; height: 100svh; overflow: clip; contain: layout paint style; pointer-events: none; }
 .cm-cinematic-copy > .cm-cinematic-beat { grid-area: 1 / 1; }
 .cm-cinematic-beat { min-height: 100svh; display: flex; align-items: center; padding: clamp(5.5rem, 11vh, 8.5rem) clamp(1.5rem, 5vw, 5rem) clamp(3.5rem, 8vh, 6rem); scroll-margin-top: 0; }
 .cm-cinematic-copy-block { position: relative; z-index: 0; width: min(36vw, 32rem); pointer-events: auto; }
@@ -51,15 +51,16 @@
 .cm-cinematic-copy .cm-story-link:focus-visible { color: #ffd0ae; }
 .cm-cinematic-progress { display: none; position: absolute; z-index: 6; right: 1.25rem; bottom: max(.85rem, env(safe-area-inset-bottom, 0px)); left: 1.25rem; height: 1px; background: #71809638; }
 .cm-cinematic-progress span { display: block; width: 100%; height: 100%; transform-origin: left; background: linear-gradient(90deg, var(--cm-copper), var(--cm-forecast)); }
-.cm-cinematic-entry-layer { position: sticky; z-index: 7; grid-area: 1 / 1; top: 0; align-self: start; width: 100%; height: 100svh; overflow: clip; pointer-events: none; }
+.cm-cinematic-entry-layer { position: sticky; z-index: 7; grid-area: 1 / 1; top: 0; align-self: start; width: 100%; height: 100svh; overflow: clip; contain: layout paint style; pointer-events: none; }
 .cm-cinematic-entry { position: absolute !important; inset: 0; width: 100%; height: 100%; min-height: 100% !important; border-top: 0; pointer-events: auto; }
+.cm-cinematic-entry--active { will-change: transform, opacity; }
 /* The CTA is another beat in the same pinned world, not a separate panel. */
 .cm-landing--cinematic .cm-enter { position: relative; z-index: 2; min-height: 82svh; display: flex; flex-direction: column; align-items: center; justify-content: center; background: transparent; }
 .cm-landing--cinematic .cm-enter::before { display: none; }
 
 /* Minimal Cosmic Observatory Controls, Scroll-Activated Scale Ruler & Target Reticle */
 /* Sticky top HUD layer sits above .cm-cinematic-entry-layer (z-index: 7) instead of inside .cm-cinematic-sticky's contain stacking context. */
-.cm-cosmic-hud-container { position: sticky; top: 0; align-self: start; width: 100%; height: 100vh; height: 100svh; pointer-events: none; z-index: 8; overflow: hidden; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+.cm-cosmic-hud-container { position: sticky; top: 0; align-self: start; width: 100%; height: 100vh; height: 100svh; pointer-events: none; z-index: 8; overflow: hidden; contain: layout paint style; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
 .cm-cosmic-hud-top { position: absolute; top: clamp(.85rem, 2.2vh, 1.5rem); right: clamp(1rem, 2.6vw, 2.25rem); display: flex; align-items: center; justify-content: flex-end; pointer-events: auto; user-select: none; }
 .cm-hud-toggle { display: inline-flex; align-items: center; gap: .38rem; padding: .3rem .68rem; border-radius: 9999px; border: 1px solid #ede6d829; background: #060a11cc; backdrop-filter: blur(10px); color: #cfc6b8; font-size: .62rem; font-weight: 500; letter-spacing: .12em; cursor: pointer; transition: border-color 180ms ease, color 180ms ease, background-color 180ms ease; white-space: nowrap; }
 .cm-hud-toggle:hover { border-color: var(--cm-copper); color: #fff3e2; }
@@ -72,9 +73,10 @@
 .cm-cosmic-ruler-tick { position: absolute; right: 0; width: 5px; height: 1px; background: #ede6d838; transform: translateY(-50%); }
 .cm-cosmic-ruler-tick--major { width: 10px; background: #ede6d878; }
 .cm-cosmic-ruler-stop { position: absolute; right: 20px; transform: translateY(-50%); font-size: .48rem; font-weight: 500; color: #a79e92cc; letter-spacing: .12em; white-space: nowrap; pointer-events: none; }
-.cm-cosmic-ruler-notch-group { position: absolute; right: -1px; display: flex; align-items: center; gap: .48rem; transform: translateY(-50%); z-index: 2; }
-.cm-cosmic-ruler-readout { display: flex; flex-direction: column; align-items: flex-end; text-align: right; padding: 3px 7px 4px; border-radius: 4px; background: #060a11de; border: 1px solid #ede6d824; backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
-.cm-cosmic-ruler[style*="visibility: hidden"] .cm-cosmic-ruler-readout { backdrop-filter: none; -webkit-backdrop-filter: none; }
+.cm-cosmic-ruler-notch-track { position: absolute; top: 6%; right: 0; bottom: 8%; left: 0; pointer-events: none; }
+.cm-cosmic-ruler-notch-mover { position: absolute; inset: 0; will-change: transform; }
+.cm-cosmic-ruler-notch-group { position: absolute; top: 0; right: -1px; display: flex; align-items: center; gap: .48rem; transform: translateY(-50%); z-index: 2; }
+.cm-cosmic-ruler-readout { display: flex; flex-direction: column; align-items: flex-end; text-align: right; padding: 3px 7px 4px; border-radius: 4px; background: #060a11eb; border: 1px solid #ede6d824; }
 .cm-cosmic-ruler-num { font-size: clamp(.92rem, 1.25vw, 1.15rem); font-weight: 500; color: #f5efe6; line-height: 1; letter-spacing: -.02em; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .cm-cosmic-ruler-unit { font-size: .46rem; color: var(--cm-copper); font-weight: 600; letter-spacing: .14em; text-transform: uppercase; margin-top: .16rem; white-space: nowrap; }
 .cm-cosmic-ruler-notch { display: block; width: 20px; height: 1.5px; background: var(--cm-copper); flex-shrink: 0; }

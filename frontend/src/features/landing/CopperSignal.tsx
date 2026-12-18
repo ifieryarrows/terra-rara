@@ -20,8 +20,8 @@ export function CopperSignal({ progress }: { progress?: MotionValue<number> }) {
   const targetTiltY = useMotionValue(-9);
   const rotateX = useSpring(targetTiltX, TILT_SPRING);
   const rotateY = useSpring(targetTiltY, TILT_SPRING);
-  const glintX = useTransform(rotateY, [-18, 18], ['34%', '66%']);
-  const glintY = useTransform(rotateX, [-16, 16], ['64%', '30%']);
+  const glintX = useTransform(rotateY, [-18, 18], ['-14%', '18%']);
+  const glintY = useTransform(rotateX, [-16, 16], ['24%', '-10%']);
 
   useEffect(() => {
     if (reducedMotion || typeof window === 'undefined') return;
@@ -177,7 +177,7 @@ export function CopperSignal({ progress }: { progress?: MotionValue<number> }) {
           <div className="cm-signal-layer cm-signal-layer--core" aria-hidden="true">
             <motion.span
               className="cm-signal-core-glint"
-              style={reducedMotion ? undefined : { left: glintX, top: glintY }}
+              style={reducedMotion ? undefined : { x: glintX, y: glintY }}
             />
           </div>
           <div className="cm-signal-emblem cm-signal-layer cm-signal-layer--face" aria-hidden="true">

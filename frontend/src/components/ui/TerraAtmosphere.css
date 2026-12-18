@@ -20,7 +20,8 @@
 .cm-terra-atmosphere--landing-static { position: fixed; inset: 0 0 auto 0; width: 100%; height: 100vh; height: 100lvh; z-index: 0; }
 .cm-terra-atmosphere--workspace { --pointer-x: 50%; --pointer-y: 50%; }
 .cm-terra-atmosphere--workspace .cm-atmosphere-base { background-image: radial-gradient(ellipse 85% 58% at 50% 8%, #0d152466 0, transparent 62%), radial-gradient(ellipse at 14% 17%, #bf7e4f1e 0, transparent 37%), radial-gradient(ellipse at 82% 30%, #8eadde22 0, transparent 43%), radial-gradient(ellipse at 57% 93%, #db829612 0, transparent 41%); }
-.cm-terra-atmosphere--workspace .cm-atmosphere-pointer { inset: auto; left: -32rem; top: -32rem; width: 64rem; height: 64rem; background: radial-gradient(30rem circle at 50% 50%, #dda17414, transparent 66%); will-change: transform; }
+.cm-terra-atmosphere--workspace .cm-atmosphere-pointer,
+.cm-terra-atmosphere--landing-cinematic .cm-atmosphere-pointer { inset: auto; left: -32rem; top: -32rem; width: 64rem; height: 64rem; background: radial-gradient(30rem circle at 50% 50%, #dda17414, transparent 66%); will-change: transform; }
 .cm-terra-atmosphere--workspace .cm-atmosphere-stars { transform: none; transition: none; }
 .cm-terra-atmosphere--transition { position: absolute; z-index: 0; }
 @media (max-width: 1023px) {

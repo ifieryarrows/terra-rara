@@ -1,4 +1,4 @@
-import { lazy, Suspense, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useRef, type ReactNode } from 'react';
 import { ArrowRight, ChartNoAxesCombined, Newspaper, ScanLine, ShieldCheck } from 'lucide-react';
 import { motion, useMotionValue, useSpring, useTransform, type MotionValue } from 'framer-motion';
 import { Hero } from './Hero';
@@ -51,6 +51,7 @@ function EntryCTAContent({ progress, revealProgress, animated, cinematic = false
 const CINEMATIC_CTA_SPRING = { stiffness: 105, damping: 21, mass: .9 };
 
 function CinematicEntryCTA({ progress, revealProgress }: { progress: MotionValue<number>; revealProgress: MotionValue<number> }) {
+  const sectionRef = useRef<HTMLElement>(null);
   const targetOpacity = useTransform(progress, getCinematicEntryOpacity);
   const opacity = useSpring(targetOpacity, CINEMATIC_CTA_SPRING);
   const scrollY = useTransform(progress, [CINEMATIC_ENTRY_FADE_FROM, CINEMATIC_ENTRY_TRIGGER], [28, 0]);
@@ -61,7 +62,16 @@ function CinematicEntryCTA({ progress, revealProgress }: { progress: MotionValue
   const scale = useSpring(targetScale, CINEMATIC_CTA_SPRING);
   const visibility = useTransform(opacity, value => value > .004 ? 'visible' : 'hidden');
   const pointerEvents = useTransform(progress, value => value >= .905 ? 'auto' : 'none');
-  return <motion.section className="cm-enter cm-enter--cinematic cm-cinematic-entry" aria-labelledby="enter-title" style={{ opacity, y, scale, visibility, pointerEvents }}><EntryCTAContent progress={progress} revealProgress={revealProgress} animated cinematic/></motion.section>;
+  useEffect(() => {
+    const el = sectionRef.current;
+    if (!el) return;
+    const sync = (value: string) => {
+      el.classList.toggle('cm-cinematic-entry--active', value === 'visible');
+    };
+    sync(visibility.get());
+    return visibility.on('change', sync);
+  }, [visibility]);
+  return <motion.section ref={sectionRef} className="cm-enter cm-enter--cinematic cm-cinematic-entry" aria-labelledby="enter-title" style={{ opacity, y, scale, visibility, pointerEvents }}><EntryCTAContent progress={progress} revealProgress={revealProgress} animated cinematic/></motion.section>;
 }
 
 function StaticEntryCTA() {

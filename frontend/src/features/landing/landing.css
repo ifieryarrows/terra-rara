@@ -34,7 +34,7 @@
   width: 68%;
   height: 68%;
   border-radius: 50%;
-  transform: translate(-50%, -50%);
+  translate: -50% -50%;
   background: radial-gradient(circle, rgba(255, 240, 218, 0.28) 0%, rgba(142, 173, 222, 0.12) 40%, transparent 72%);
 }
 .cm-signal-layer--face { transform: translateZ(10px); filter: drop-shadow(0 8px 18px rgba(0, 0, 0, 0.52)); }

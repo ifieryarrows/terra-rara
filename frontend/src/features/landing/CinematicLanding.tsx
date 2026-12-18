@@ -139,7 +139,7 @@ function StickyWorld({ progress, releaseProgress, quality }: { progress: MotionV
   const signalPath = useTransform(progress, [0, .14], [.28, 1]);
   const signalVisibility = useTransform(signalOpacity, value => value > .003 ? 'visible' : 'hidden');
   return <div className="cm-cinematic-sticky">
-    <TerraAtmosphere progress={progress}/>
+    <TerraAtmosphere progress={progress} interactive/>
     <div className="cm-background-typography" aria-hidden="true">
       <BackgroundWord progress={progress} word="SIGNAL" range={[0, .025, .13, .21]}/>
       <BackgroundWord progress={progress} word="MARKET" range={[.14, .22, .34, .43]} reverse/>
@@ -181,8 +181,10 @@ export function CinematicLanding({ quality = 'high', entry }: { quality?: Partic
   const scrollToSceneProgress = useCallback((targetProgress: number) => {
     const geometry = geometryRef.current ?? measureGeometry();
     if (!geometry) return;
+    const rawTarget = geometry.top + geometry.length * targetProgress;
+    const maxTop = geometry.maxScrollTop ?? rawTarget;
     window.scrollTo({
-      top: Math.round(geometry.top + geometry.length * targetProgress),
+      top: Math.round(Math.min(maxTop, Math.max(0, rawTarget))),
       behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
     });
   }, [measureGeometry]);
@@ -196,14 +198,7 @@ export function CinematicLanding({ quality = 'high', entry }: { quality?: Partic
   useEffect(() => {
     const scene = ref.current;
     if (!scene) return;
-    let frame = 0;
-    let x = 72;
-    let y = 46;
-    let viewportWidth = window.innerWidth || 1;
-    let viewportHeight = window.innerHeight || 1;
     const updateGeometry = () => {
-      viewportWidth = window.innerWidth || 1;
-      viewportHeight = window.innerHeight || 1;
       measureGeometry();
     };
     updateGeometry();
@@ -215,26 +210,12 @@ export function CinematicLanding({ quality = 'high', entry }: { quality?: Partic
       resizeObserver.observe(document.documentElement);
     }
     window.addEventListener('resize', updateGeometry, { passive: true });
-    const flush = () => {
-      frame = 0;
-      scene.style.setProperty('--pointer-x', `${x}%`);
-      scene.style.setProperty('--pointer-y', `${y}%`);
-    };
-    const schedule = () => { if (!frame) frame = window.requestAnimationFrame(flush); };
-    const onPointerMove = (event: PointerEvent) => {
-      x = event.clientX / viewportWidth * 100;
-      y = event.clientY / viewportHeight * 100;
-      schedule();
-    };
-    const onPointerLeave = () => { x = 72; y = 46; schedule(); };
     const sceneStepper = createCinematicSceneStepper({
       // Progress mapping matches useScroll(offset: start start → end end).
       getGeometry: () => geometryRef.current ?? measureGeometry(),
     });
     const onWheel = (event: WheelEvent) => { sceneStepper.handleWheel(event); };
     const onKeyDown = (event: KeyboardEvent) => { sceneStepper.handleKeyDown(event); };
-    scene.addEventListener('pointermove', onPointerMove, { passive: true });
-    scene.addEventListener('pointerleave', onPointerLeave, { passive: true });
     if (!isMac) {
       scene.addEventListener('wheel', onWheel, { passive: false });
     }
@@ -242,14 +223,11 @@ export function CinematicLanding({ quality = 'high', entry }: { quality?: Partic
     return () => {
       resizeObserver?.disconnect();
       window.removeEventListener('resize', updateGeometry);
-      scene.removeEventListener('pointermove', onPointerMove);
-      scene.removeEventListener('pointerleave', onPointerLeave);
       if (!isMac) {
         scene.removeEventListener('wheel', onWheel);
       }
       window.removeEventListener('keydown', onKeyDown);
       sceneStepper.dispose();
-      if (frame) window.cancelAnimationFrame(frame);
     };
   }, [measureGeometry, isMac]);
   return <section ref={ref} id="research" className={`cm-cinematic cm-story cm-story--enhanced${isMac ? ' cm-cinematic--mac' : ''}`} aria-label="A connected copper research journey">

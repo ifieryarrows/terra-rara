@@ -164,7 +164,7 @@ export function CosmicHud({ progress, onStepToProgress }: CosmicHudProps) {
   const rulerUnitRef = useRef<HTMLSpanElement>(null);
   const stopRefs = useRef<(HTMLSpanElement | null)[]>([]);
 
-  const notchTop = useTransform(progress, [0, 1], ['6%', '92%']);
+  const notchY = useTransform(progress, [0, 1], ['0%', '100%']);
   // Hidden at the initial Hero view (p = 0) so the landing hero remains unobstructed,
   // fades in cleanly as the cosmic journey begins, and stays legible through the Milky Way finale.
   const rulerOpacity = useTransform(progress, [0, 0.035, 0.09, 0.94, 1], [0, 0, 1, 1, 0.86]);
@@ -174,10 +174,20 @@ export function CosmicHud({ progress, onStepToProgress }: CosmicHudProps) {
   const reticlePointerEvents = useTransform(reticleOpacity, value => (value >= 0.15 ? 'auto' : 'none'));
 
   useEffect(() => {
+    let lastNum = '';
+    let lastUnit = '';
+    const lastStopOpacities = MAJOR_STOPS.map(() => '');
+
     const updateScale = (p: number) => {
       const { num, unit } = formatCosmicScale(p);
-      if (rulerNumberRef.current) rulerNumberRef.current.textContent = num;
-      if (rulerUnitRef.current) rulerUnitRef.current.textContent = unit;
+      if (num !== lastNum && rulerNumberRef.current) {
+        rulerNumberRef.current.textContent = num;
+        lastNum = num;
+      }
+      if (unit !== lastUnit && rulerUnitRef.current) {
+        rulerUnitRef.current.textContent = unit;
+        lastUnit = unit;
+      }
 
       // Smoothly fade static stop labels to 0 when the moving notch is within ±10%
       // to eliminate any collision or visual crowding with the moving readout.
@@ -186,7 +196,11 @@ export function CosmicHud({ progress, onStepToProgress }: CosmicHudProps) {
         const el = stopRefs.current[i];
         if (el) {
           const factor = Math.min(1, Math.max(0, (Math.abs(notchPct - stop.topPct) - 4) / 6));
-          el.style.opacity = factor.toFixed(3);
+          const nextOpacity = factor.toFixed(2);
+          if (nextOpacity !== lastStopOpacities[i]) {
+            el.style.opacity = nextOpacity;
+            lastStopOpacities[i] = nextOpacity;
+          }
         }
       });
     };
@@ -276,16 +290,20 @@ export function CosmicHud({ progress, onStepToProgress }: CosmicHudProps) {
               );
             })}
 
-            <motion.div
-              className="cm-cosmic-ruler-notch-group"
-              style={{ top: notchTop }}
-            >
-              <div className="cm-cosmic-ruler-readout">
-                <span ref={rulerNumberRef} className="cm-cosmic-ruler-num">26</span>
-                <span ref={rulerUnitRef} className="cm-cosmic-ruler-unit">THOUSAND LY</span>
-              </div>
-              <span className="cm-cosmic-ruler-notch" />
-            </motion.div>
+            <div className="cm-cosmic-ruler-notch-track">
+              <motion.div
+                className="cm-cosmic-ruler-notch-mover"
+                style={{ y: notchY }}
+              >
+                <div className="cm-cosmic-ruler-notch-group">
+                  <div className="cm-cosmic-ruler-readout">
+                    <span ref={rulerNumberRef} className="cm-cosmic-ruler-num">26</span>
+                    <span ref={rulerUnitRef} className="cm-cosmic-ruler-unit">THOUSAND LY</span>
+                  </div>
+                  <span className="cm-cosmic-ruler-notch" />
+                </div>
+              </motion.div>
+            </div>
           </div>
         </div>
       </motion.div>

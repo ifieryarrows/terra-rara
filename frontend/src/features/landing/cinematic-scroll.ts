@@ -12,6 +12,7 @@
 
 export const CINEMATIC_STEP_LOCK_MS = 900;
 const WHEEL_GESTURE_GAP_MS = 260;
+const REST_MATCH_EPSILON_PX = 4;
 
 type NavigatorWithUAData = Pick<Navigator, 'platform' | 'userAgent'> & {
   userAgentData?: { platform?: string };
@@ -104,10 +105,16 @@ export function createCinematicSceneStepper(options: {
     if (!geometry) return null;
     const bound = geometry.maxScrollTop ?? maxScrollTop();
     const current = window.scrollY;
-    const positions = CINEMATIC_RESTS.map(progress => Math.min(bound, Math.max(0, geometry.top + progress * geometry.length)));
-    if (direction > 0) return positions.find(position => position > current + 1) ?? null;
-    for (let index = positions.length - 1; index >= 0; index -= 1) {
-      if (positions[index] < current - 1) return positions[index];
+    const positions = CINEMATIC_RESTS.map(progress =>
+      Math.round(Math.min(bound, Math.max(0, geometry.top + progress * geometry.length))),
+    );
+    if (direction > 0) return positions.find(position => position > current + REST_MATCH_EPSILON_PX) ?? null;
+    const lastIndex = positions.length - 1;
+    if (lastIndex >= 1 && current >= positions[lastIndex] - REST_MATCH_EPSILON_PX) {
+      return positions[lastIndex - 1] < current - REST_MATCH_EPSILON_PX ? positions[lastIndex - 1] : null;
+    }
+    for (let index = lastIndex; index >= 0; index -= 1) {
+      if (positions[index] < current - REST_MATCH_EPSILON_PX) return positions[index];
     }
     return null;
   };
@@ -125,9 +132,13 @@ export function createCinematicSceneStepper(options: {
   const handleWheel = (event: WheelEvent): boolean => {
     if (!event.cancelable || event.defaultPrevented || event.ctrlKey) return false;
     if (event.deltaY === 0 || Math.abs(event.deltaX) > Math.abs(event.deltaY)) return false;
-    if (state.phase === 'gliding') { event.preventDefault(); return true; }
-    const direction: 1 | -1 = event.deltaY > 0 ? 1 : -1;
     const now = Date.now();
+    if (state.phase === 'gliding') {
+      state.lastWheelAt = now;
+      event.preventDefault();
+      return true;
+    }
+    const direction: 1 | -1 = event.deltaY > 0 ? 1 : -1;
     if (state.phase === 'burst_cooldown' && now - state.lastWheelAt < WHEEL_GESTURE_GAP_MS && findTarget(direction) !== null) {
       state.lastWheelAt = now;
       event.preventDefault();

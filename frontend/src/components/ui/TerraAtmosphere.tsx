@@ -195,27 +195,36 @@ export const TerraAtmosphere = memo(function TerraAtmosphere({ progress, interac
     const canRenderPointerGlow = interactive && !!pointerLayer && !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
     let frame = 0;
+    let viewportWidth = Math.max(window.innerWidth, 1);
+    let viewportHeight = Math.max(window.innerHeight, 1);
     let pointerX = latestPointerPosition.x;
     let pointerY = latestPointerPosition.y;
     const applyPointer = () => {
       frame = 0;
       if (!canRenderPointerGlow || !pointerLayer) return;
-      const xPx = pointerX * window.innerWidth;
-      const yPx = pointerY * window.innerHeight;
+      const xPx = pointerX * viewportWidth;
+      const yPx = pointerY * viewportHeight;
       pointerLayer.style.transform = `translate3d(${xPx.toFixed(1)}px, ${yPx.toFixed(1)}px, 0)`;
+    };
+    const onResize = () => {
+      viewportWidth = Math.max(window.innerWidth, 1);
+      viewportHeight = Math.max(window.innerHeight, 1);
+      if (canRenderPointerGlow && !frame) frame = window.requestAnimationFrame(applyPointer);
     };
     const onPointerMove = (event: PointerEvent) => {
       if (event.pointerType === 'touch') return;
-      pointerX = Math.max(0, Math.min(1, event.clientX / Math.max(window.innerWidth, 1)));
-      pointerY = Math.max(0, Math.min(1, event.clientY / Math.max(window.innerHeight, 1)));
+      pointerX = Math.max(0, Math.min(1, event.clientX / viewportWidth));
+      pointerY = Math.max(0, Math.min(1, event.clientY / viewportHeight));
       latestPointerPosition = { x: pointerX, y: pointerY };
       if (!canRenderPointerGlow) return;
       if (!frame) frame = window.requestAnimationFrame(applyPointer);
     };
 
     applyPointer();
+    window.addEventListener('resize', onResize, { passive: true });
     window.addEventListener('pointermove', onPointerMove, { passive: true });
     return () => {
+      window.removeEventListener('resize', onResize);
       window.removeEventListener('pointermove', onPointerMove);
       if (frame) window.cancelAnimationFrame(frame);
     };

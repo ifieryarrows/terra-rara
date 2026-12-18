@@ -191,6 +191,55 @@ describe('cinematic scene stepper', () => {
     scene.dispose();
   });
 
+  it('swallows lingering momentum ticks after a long glide (>260ms) until the user pauses', () => {
+    const scene = stepper();
+    scene.handleWheel(wheel(240)); // t=0: step to rest 1
+    expect(window.scrollTo).toHaveBeenCalledTimes(1);
+
+    // Continuous wheel momentum arrives during a 400ms smooth scroll
+    vi.advanceTimersByTime(150);
+    expect(scene.handleWheel(wheel(240))).toBe(true);
+    vi.advanceTimersByTime(200); // t=350ms
+    expect(scene.handleWheel(wheel(240))).toBe(true);
+
+    // Smooth scroll settles at t=400ms; another momentum tick arrives 30ms later
+    vi.advanceTimersByTime(50);
+    atScrollY(restY(1));
+    window.dispatchEvent(new Event('scrollend'));
+    vi.advanceTimersByTime(30);
+    expect(scene.handleWheel(wheel(240))).toBe(true);
+    expect(window.scrollTo).toHaveBeenCalledTimes(1);
+
+    // After pausing beyond the gesture gap, a deliberate new scroll advances to rest 2
+    vi.advanceTimersByTime(300);
+    expect(scene.handleWheel(wheel(240))).toBe(true);
+    expect(window.scrollTo).toHaveBeenCalledTimes(2);
+    expect(window.scrollTo).toHaveBeenLastCalledWith({ top: restY(2), behavior: 'smooth' });
+    scene.dispose();
+  });
+
+  it('rounds fractional rest targets and ignores sub-pixel DPI landing drift', () => {
+    const fractionalGeometry = { top: 0, length: 3_333, maxScrollTop: 3_333 };
+    const scene = createCinematicSceneStepper({ getGeometry: () => fractionalGeometry });
+    const rest1 = Math.round(CINEMATIC_RESTS[1] * fractionalGeometry.length);
+    const rest2 = Math.round(CINEMATIC_RESTS[2] * fractionalGeometry.length);
+
+    // Browser settled 2.5px short of rest1 on a 150% DPI display
+    atScrollY(rest1 - 2.5);
+    expect(scene.handleWheel(wheel(240))).toBe(true);
+    expect(window.scrollTo).toHaveBeenLastCalledWith({ top: rest2, behavior: 'smooth' });
+    scene.dispose();
+  });
+
+  it('steps upward cleanly from the very bottom (1.00 tail) directly back to Milky Way (0.86) without twitching to 0.97', () => {
+    atScrollY(GEOMETRY.length); // p = 1.00 (below the 0.97 rest)
+    const scene = stepper();
+
+    expect(scene.handleWheel(wheel(-240))).toBe(true);
+    expect(window.scrollTo).toHaveBeenLastCalledWith({ top: restY(CINEMATIC_RESTS.indexOf(.86)), behavior: 'smooth' });
+    scene.dispose();
+  });
+
   it('detects macOS platforms accurately without matching Windows, Linux, or iOS', () => {
     expect(isMacPlatform({ platform: 'MacIntel', userAgent: '', userAgentData: { platform: 'macOS' } })).toBe(true);
     expect(isMacPlatform({ platform: 'MacIntel', userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)' })).toBe(true);

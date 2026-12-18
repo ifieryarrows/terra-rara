@@ -177,6 +177,62 @@ describe('ParticleWorld Milky Way 3D perspective mouse tilt & landing reverse sc
     expect(hiddenFloor).toBe(0);
   });
 
+  it('paces high-refresh (400Hz) rAF ticks so redundant sub-interval draws are skipped', () => {
+    const clearRect = vi.fn();
+    const mockCtx2D = {
+      clearRect,
+      fillRect: vi.fn(),
+      beginPath: vi.fn(),
+      moveTo: vi.fn(),
+      arc: vi.fn(),
+      fill: vi.fn(),
+      stroke: vi.fn(),
+      save: vi.fn(),
+      restore: vi.fn(),
+      setTransform: vi.fn(),
+      translate: vi.fn(),
+      scale: vi.fn(),
+      rotate: vi.fn(),
+      fillStyle: '',
+      strokeStyle: '',
+      globalCompositeOperation: 'source-over',
+      globalAlpha: 1,
+      createRadialGradient: vi.fn().mockReturnValue({ addColorStop: vi.fn() }),
+    };
+
+    const origGetContext = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = vi.fn(function (
+      this: HTMLCanvasElement,
+      type: string,
+    ) {
+      if (type === 'webgl2' || type === 'webgl') return null;
+      if (type === '2d') return mockCtx2D as unknown as CanvasRenderingContext2D;
+      return origGetContext.call(this, type as '2d');
+    }) as unknown as typeof HTMLCanvasElement.prototype.getContext;
+
+    const rafQueue: FrameRequestCallback[] = [];
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+      rafQueue.push(cb);
+      return rafQueue.length;
+    });
+    vi.stubGlobal('cancelAnimationFrame', vi.fn());
+
+    const progress = motionValue(0.95);
+    render(<ParticleWorld progress={progress} quality="balanced" />);
+
+    // Simulate 40 ticks at 400Hz (2.5ms each = 100ms total)
+    let now = 100;
+    for (let tick = 0; tick < 40; tick += 1) {
+      now += 2.5;
+      const pending = rafQueue.splice(0, rafQueue.length);
+      for (const cb of pending) cb(now);
+    }
+
+    // At 400Hz over 100ms, Canvas2D should draw ~7-8 frames (<=60fps), NOT 40 frames
+    expect(clearRect.mock.calls.length).toBeGreaterThanOrEqual(5);
+    expect(clearRect.mock.calls.length).toBeLessThanOrEqual(10);
+  });
+
   it('renders LandingPage hero Venus copy & Enter CopperMind CTA cleanly under reduced motion', () => {
     installViewportStubs(true);
     HTMLCanvasElement.prototype.getContext = vi.fn().mockReturnValue(null);
