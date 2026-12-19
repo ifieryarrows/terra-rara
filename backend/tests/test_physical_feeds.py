@@ -92,6 +92,13 @@ def test_fetch_fred_macro_frames_prefers_json_api_when_key_set(monkeypatch):
 
     calls.clear()
     monkeypatch.delenv("FRED_API_KEY", raising=False)
+    import app.settings as app_settings
+
+    monkeypatch.setattr(
+        app_settings,
+        "get_settings",
+        lambda: SimpleNamespace(fred_api_key=None),
+    )
     frames_csv = fetch_fred_macro_frames(("DGS10",))
     assert "DGS10" in frames_csv
     assert "fredgraph.csv" in calls[0][0]

@@ -258,15 +258,12 @@ def test_ensemble_outputs_non_crossing_quantiles_and_calibrated_probs():
                 assert fc.invalidation_price is not None
             assert fc.components.tabm_quantile_return is not None
             assert fc.components.mlp_plr_return is not None
+            assert fc.components.catboost_return is None
+            assert fc.components.lgbm_quantile_return is not None
+            assert fc.components.xgboost_return is not None
             if h_key == "20D":
-                assert fc.components.catboost_return is not None
-                assert fc.components.lgbm_quantile_return is None
-                assert fc.components.xgboost_return is None
                 assert fc.components.theta_weight == pytest.approx(0.0, abs=1e-6)
-            else:
-                assert fc.components.catboost_return is None
-                assert fc.components.lgbm_quantile_return is not None
-                assert fc.components.xgboost_return is not None
+                assert fc.components.macro_ridge_weight == pytest.approx(0.30, abs=1e-4)
             assert fc.components.sign_magnitude_return is None
             assert fc.components.sign_magnitude_weight == pytest.approx(0.0, abs=1e-6)
             assert fc.components.tree_weight is not None and fc.components.tree_weight <= 0.65 + 1e-4
@@ -1011,7 +1008,7 @@ def test_driver_items_uses_active_committee_when_ridge_zero_and_true_weight_on_1
 
     # 120D has v5 ridge weight 0.30 (must NOT scale by stale 0.05)
     assert params.effective_ridge_weight(26) == pytest.approx(0.30, abs=1e-9)
-    assert params.effective_ridge_weight(4) == pytest.approx(0.25, abs=1e-9)
+    assert params.effective_ridge_weight(4) == pytest.approx(0.30, abs=1e-9)
     assert params.effective_ridge_weight(12) == pytest.approx(0.0, abs=1e-9)
 
     spec120 = HORIZONS["120D"]
@@ -1180,4 +1177,77 @@ def test_long_term_asymmetry_bounds_committee_drivers_fold_causality_and_overlap
     _, app26, adj26 = apply_gated_split_cqr(q_live, np.array([0.05]), y_past, q_past, s_past, overlap_weeks=26)
     assert app1 is True and app26 is True
     assert adj26 >= adj1 - 1e-9
+
+
+def test_comex_lme_arb_seasonality_zero_leakage_and_scorecard_inversion():
+    """Verify COMEX-LME arb + season_sin causality and extreme backwardation squeeze flip."""
+    from long_term.features import compute_macro_scorecard
+
+    daily = _make_synthetic_daily_panel(n_bdays=900, seed=77)
+    rng = np.random.default_rng(77)
+    lme_3m = daily["HG=F"].to_numpy(dtype=np.float64) * 2204.62262 * (
+        1.0 + rng.normal(0.0, 0.008, size=len(daily))
+    )
+    spread = rng.normal(0.001, 0.003, size=len(daily))
+    # Force acute backwardation (>= +0.8%) on the final bar to test squeeze-exhaustion inversion.
+    spread[-5:] = 0.014
+    lme_frame = pd.DataFrame(
+        {
+            "lme_stock_tonnes": 150000.0 + np.cumsum(rng.normal(0.0, 1200.0, size=len(daily))),
+            "lme_cash_3m_spread_pct": spread,
+            "lme_3m_usd_t": lme_3m,
+        },
+        index=daily.index,
+    )
+
+    bundle_orig = build_long_term_feature_panel(daily, target_symbol="HG=F", lme_frame=lme_frame)
+    assert bundle_orig.physical_data_enabled is True
+    for col in ("comex_lme_arb", "comex_lme_arb_chg4w", "comex_lme_arb_z52", "season_sin"):
+        assert col in bundle_orig.feature_columns
+
+    cutoff_pos = 120
+    cutoff_friday = bundle_orig.panel.index[cutoff_pos]
+    mut_daily = daily.copy()
+    mut_daily.loc[mut_daily.index > cutoff_friday, "HG=F"] *= 2.5
+    mut_lme = lme_frame.copy()
+    mut_lme.loc[mut_lme.index >= cutoff_friday, "lme_3m_usd_t"] *= 0.4
+    bundle_mut = build_long_term_feature_panel(mut_daily, target_symbol="HG=F", lme_frame=mut_lme)
+    cols = ["comex_lme_arb", "comex_lme_arb_chg4w", "comex_lme_arb_z52", "season_sin"]
+    pd.testing.assert_frame_equal(
+        bundle_orig.panel.iloc[: cutoff_pos + 1][cols],
+        bundle_mut.panel.iloc[: cutoff_pos + 1][cols],
+        check_exact=False,
+        rtol=1e-12,
+        atol=1e-12,
+    )
+
+    card = compute_macro_scorecard(bundle_orig.panel)
+    phys = card.pillars["physical_positioning"]
+    metrics_by_name = {m.name: m for m in phys.metrics}
+    assert metrics_by_name["LME Cash–3M Spread"].signal == "BEARISH"
+    assert "COMEX–LME Arb (4W Chg)" in metrics_by_name
+
+
+def test_fred_api_key_resolves_from_settings_and_lt_params_defaults(monkeypatch):
+    """Ensure FRED_API_KEY falls back to app.settings and 20D/60D defaults match v5+ upgrade."""
+    import types
+    import app.settings as app_settings
+    from long_term.features import _resolve_fred_api_key
+    from long_term.model import LongTermModelParams
+
+    monkeypatch.delenv("FRED_API_KEY", raising=False)
+    monkeypatch.setattr(
+        app_settings,
+        "get_settings",
+        lambda: types.SimpleNamespace(fred_api_key="settings-fred-key"),
+    )
+    assert _resolve_fred_api_key() == "settings-fred-key"
+
+    params = LongTermModelParams()
+    assert params.consensus_dispersion_gamma_60d == 0.0
+    assert params.effective_ridge_weight(4) == 0.30
+    assert params.normalized_v3_weights(4) == (0.50, 0.00, 0.20, 0.00, 0.30, 0.00)
+    assert params.normalized_v3_weights(12) == (0.30, 0.00, 0.55, 0.00, 0.00, 0.15)
+    assert params.normalized_v3_weights(26) == (0.35, 0.00, 0.35, 0.00, 0.30, 0.00)
+
 

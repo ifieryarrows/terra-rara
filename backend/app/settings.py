@@ -34,6 +34,7 @@ class Settings(BaseSettings):
     
     # News sources
     newsapi_key: Optional[str] = None
+    fred_api_key: Optional[str] = None
     news_query: str = "copper OR copper price OR copper futures OR copper mining"
     news_language: str = "en"
     

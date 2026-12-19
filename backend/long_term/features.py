@@ -111,6 +111,10 @@ FEATURE_CATALOG: dict[str, dict[str, str]] = {
     "lme_roll_yield_ann": {"label": "LME Annualized Roll Yield", "pillar": "physical_positioning"},
     "lme_tightness_convex": {"label": "LME Convex Scarcity × Backwardation", "pillar": "physical_positioning"},
     "lme_stock_accel": {"label": "LME Stock Drawdown Acceleration", "pillar": "physical_positioning"},
+    "comex_lme_arb": {"label": "COMEX–LME Physical Arbitrage (%)", "pillar": "physical_positioning"},
+    "comex_lme_arb_chg4w": {"label": "COMEX–LME Arbitrage 4W Change", "pillar": "physical_positioning"},
+    "comex_lme_arb_z52": {"label": "COMEX–LME Arbitrage 52W Z-Score", "pillar": "physical_positioning"},
+    "season_sin": {"label": "Copper Annual Restocking Cycle (Sin)", "pillar": "china_industrial_demand"},
     "cot_mm_net_pct_oi": {"label": "CFTC Managed Money Net (% OI)", "pillar": "physical_positioning"},
     "cot_prod_net_pct_oi": {"label": "CFTC Producer/Hedger Net (% OI)", "pillar": "physical_positioning"},
     "cot_mm_net_chg4w": {"label": "CFTC Managed Money 4W Flow (% OI)", "pillar": "physical_positioning"},
@@ -393,15 +397,64 @@ def load_db_daily_panel(
     return pd.DataFrame(series_map).sort_index()
 
 
+def _resolve_fred_api_key() -> str:
+    env_key = os.environ.get("FRED_API_KEY", "").strip()
+    if env_key:
+        return env_key
+    try:
+        from app.settings import get_settings
+
+        return str(getattr(get_settings(), "fred_api_key", "") or "").strip()
+    except Exception:
+        return ""
+
+
+def _fred_cache_path(series_id: str) -> Optional[Path]:
+    try:
+        from deep_learning.data.physical_feeds import _default_physical_cache_dir
+
+        return _default_physical_cache_dir() / f"fred_{series_id}.json"
+    except Exception:
+        return None
+
+
+def _save_fred_cache(series_id: str, df: pd.DataFrame) -> None:
+    cache_file = _fred_cache_path(series_id)
+    if cache_file is None or df is None or len(df) < 20:
+        return
+    try:
+        serial = df[["date", "value"]].copy()
+        serial["date"] = pd.to_datetime(serial["date"]).dt.strftime("%Y-%m-%d")
+        cache_file.write_text(serial.to_json(orient="records"), encoding="utf-8")
+    except Exception:
+        pass
+
+
+def _load_fred_cache(series_id: str) -> pd.DataFrame:
+    cache_file = _fred_cache_path(series_id)
+    if cache_file is None or not cache_file.exists():
+        return pd.DataFrame()
+    try:
+        cand = pd.read_json(io.StringIO(cache_file.read_text(encoding="utf-8")))
+        if cand.empty or not {"date", "value"}.issubset(cand.columns):
+            return pd.DataFrame()
+        cand["date"] = pd.to_datetime(cand["date"], errors="coerce")
+        cand["value"] = pd.to_numeric(cand["value"], errors="coerce")
+        return cand.dropna(subset=["date", "value"]).sort_values("date")
+    except Exception:
+        return pd.DataFrame()
+
+
 def fetch_fred_macro_frames(
     series_ids: Iterable[str] = tuple(FRED_SERIES_LAG_DAYS.keys()),
     *,
-    timeout_seconds: float = 10.0,
+    timeout_seconds: float = 15.0,
 ) -> dict[str, pd.DataFrame]:
-    """Fetch optional FRED macro series via official JSON API (with CSV fallback), fail-open."""
+    """Fetch optional FRED macro series via official JSON API (with CSV + disk fallback), fail-open."""
     import requests
 
-    api_key = os.environ.get("FRED_API_KEY", "").strip()
+    api_key = _resolve_fred_api_key()
+    headers = {"User-Agent": "CopperMind/1.0 (Commodity Research)"}
     frames: dict[str, pd.DataFrame] = {}
 
     for series_id in series_ids:
@@ -415,6 +468,7 @@ def fetch_fred_macro_frames(
                         "api_key": api_key,
                         "file_type": "json",
                     },
+                    headers=headers,
                     timeout=timeout_seconds,
                 )
                 if resp.status_code == 200:
@@ -433,7 +487,7 @@ def fetch_fred_macro_frames(
         if df.empty:
             try:
                 url = f"https://fred.stlouisfed.org/graph/fredgraph.csv?id={series_id}"
-                resp = requests.get(url, timeout=timeout_seconds)
+                resp = requests.get(url, headers=headers, timeout=timeout_seconds)
                 if resp.status_code == 200 and resp.text:
                     cand = pd.read_csv(io.StringIO(resp.text))
                     if cand.shape[1] >= 2:
@@ -448,7 +502,13 @@ def fetch_fred_macro_frames(
                 logger.debug("Optional FRED CSV fallback failed for %s: %s", series_id, exc)
 
         if not df.empty:
+            _save_fred_cache(series_id, df)
             frames[series_id] = df
+        else:
+            cached = _load_fred_cache(series_id)
+            if not cached.empty:
+                logger.debug("Using cached FRED fallback for %s (%d rows)", series_id, len(cached))
+                frames[series_id] = cached
     return frames
 
 
@@ -766,7 +826,7 @@ def build_long_term_feature_panel(
     lme_weekly = _align_dated_frame_to_weekly(
         lme_frame,
         weekly.index,
-        columns=("lme_stock_tonnes", "lme_cash_3m_spread_pct"),
+        columns=("lme_stock_tonnes", "lme_cash_3m_spread_pct", "lme_3m_usd_t"),
         lag_days=1,
         ffill_limit=2,
     )
@@ -793,6 +853,17 @@ def build_long_term_feature_panel(
                     features["lme_tightness_convex"] = np.maximum(
                         0.0, features["lme_scarcity"]
                     ) * np.maximum(0.0, spread * 100.0)
+                physical_enabled = True
+        if "lme_3m_usd_t" in lme_weekly.columns:
+            lme_3m = lme_weekly["lme_3m_usd_t"].where(lambda s: s > 0.0)
+            if lme_3m.notna().sum() >= 52:
+                comex_usd_t = hg * 2204.62262
+                arb = (comex_usd_t - lme_3m) / lme_3m
+                features["comex_lme_arb"] = arb
+                features["comex_lme_arb_chg4w"] = arb - arb.shift(4)
+                features["comex_lme_arb_z52"] = _rolling_z(
+                    arb, window=52, min_periods=20, min_std=0.002
+                )
                 physical_enabled = True
 
     cot_enabled = False
@@ -880,6 +951,12 @@ def build_long_term_feature_panel(
         if hyg.notna().sum() >= 52:
             features["hyg_ret12"] = _safe_log_ret(hyg, 12)
             features["hyg_ret26"] = _safe_log_ret(hyg, 26)
+
+    # Strictly causal annual copper restocking seasonality (China Q1/Q4 cycle)
+    woy = weekly.index.isocalendar().week.astype("float64").to_numpy()
+    features["season_sin"] = pd.Series(
+        np.sin(2.0 * np.pi * woy / 52.0), index=weekly.index, dtype="float64"
+    )
 
     panel = pd.DataFrame(features, index=weekly.index)
     feature_columns = list(panel.columns)
@@ -1258,19 +1335,30 @@ def compute_macro_scorecard(panel: pd.DataFrame) -> LongTermMacroScorecard:
 
     has_phys_cols = any(
         c in panel.columns
-        for c in ("lme_stock_chg12w", "lme_cash_3m_spread_pct", "cot_mm_net_pct_oi")
+        for c in ("lme_stock_chg12w", "lme_cash_3m_spread_pct", "comex_lme_arb_chg4w", "cot_mm_net_pct_oi")
     )
     if has_phys_cols:
         lme_chg12 = _val("lme_stock_chg12w")
         lme_z52 = _val("lme_stock_z52")
         lme_spr = _val("lme_cash_3m_spread_pct")
+        arb_chg4w = _val("comex_lme_arb_chg4w")
         cot_net = _val("cot_mm_net_pct_oi")
         cot_z = _val("cot_mm_crowding_z156")
+
+        if lme_spr is not None and lme_spr >= 0.008:
+            # Extreme backwardation (>= +0.8%) historically precedes peak-squeeze mean reversion
+            # (15Y 60D IC = -0.21, 120D IC = -0.22).
+            lme_spr_part: Optional[float] = float(-min(0.75, 0.35 + (lme_spr - 0.008) * 25.0))
+        elif "lme_cash_3m_spread_pct" in panel.columns:
+            lme_spr_part = _z_tanh("lme_cash_3m_spread_pct", 1.0, 0.01)
+        else:
+            lme_spr_part = None
 
         p_parts = [
             _z_tanh("lme_stock_chg12w", -1.0, 0.20) if "lme_stock_chg12w" in panel.columns else None,
             _z_tanh("lme_stock_z52", -1.0, 1.50) if "lme_stock_z52" in panel.columns else None,
-            _z_tanh("lme_cash_3m_spread_pct", 1.0, 0.01) if "lme_cash_3m_spread_pct" in panel.columns else None,
+            lme_spr_part,
+            _z_tanh("comex_lme_arb_chg4w", -1.0, 0.015) if "comex_lme_arb_chg4w" in panel.columns else None,
         ]
         # Moderate net long reflects constructive speculative demand, but extreme >2 sigma crowding warns of reversal
         if cot_net is not None:
@@ -1294,12 +1382,29 @@ def compute_macro_scorecard(panel: pd.DataFrame) -> LongTermMacroScorecard:
                 )
             )
         if "lme_cash_3m_spread_pct" in panel.columns:
+            spr_sig: StanceType = "NEUTRAL"
+            if lme_spr is not None:
+                if lme_spr >= 0.008:
+                    spr_sig = "BEARISH"
+                elif lme_spr > 0.002:
+                    spr_sig = "BULLISH"
+                elif lme_spr < -0.012:
+                    spr_sig = "BEARISH"
             phys_metrics.append(
                 LongTermPillarMetric(
                     name="LME Cash–3M Spread",
                     value=lme_spr,
                     formatted_value=_fmt_pct(lme_spr, signed=True),
-                    signal="BULLISH" if (lme_spr is not None and lme_spr > 0.002) else ("BEARISH" if (lme_spr is not None and lme_spr < -0.012) else "NEUTRAL"),
+                    signal=spr_sig,
+                )
+            )
+        if "comex_lme_arb_chg4w" in panel.columns:
+            phys_metrics.append(
+                LongTermPillarMetric(
+                    name="COMEX–LME Arb (4W Chg)",
+                    value=arb_chg4w,
+                    formatted_value=_fmt_pct(arb_chg4w),
+                    signal=_stance_from_score(-(arb_chg4w or 0.0) / 0.015) if arb_chg4w is not None else "NEUTRAL",
                 )
             )
         if "lme_stock_z52" in panel.columns:

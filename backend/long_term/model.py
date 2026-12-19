@@ -113,9 +113,10 @@ MODEL_FEATURES: tuple[str, ...] = (
     "t10y2y",
     "indpro_yoy",
     "vix_z52",
+    "season_sin",
 )
 
-# Compact F0 structural core (11 macro, USD/CNH, physical LME & CFTC COT signals).
+# Compact F0 structural core (11 macro, USD/CNH, physical LME & CFTC COT signals + restocking seasonality).
 STRUCTURAL_CORE_FEATURES: tuple[str, ...] = (
     "real_yield_10y",
     "real_yield_chg26",
@@ -128,6 +129,7 @@ STRUCTURAL_CORE_FEATURES: tuple[str, ...] = (
     "lme_roll_yield_ann",
     "cot_mm_net_pct_oi",
     "cot_mm_crowding_z156",
+    "season_sin",
 )
 
 # Tactical 20D structural set adding medium-horizon copper trend & China equity impulse.
@@ -140,14 +142,15 @@ TACTICAL_STRUCTURAL_FEATURES: tuple[str, ...] = (
 # Horizon-specific sign-stable leading cores (10-fold purged OOS validated across 2012-19 & 2020-26)
 LEADING_20D_CORE: tuple[str, ...] = (
     "ewy_vs_hg_12w",
+    "ewy_vs_hg_z52",
     "si_vs_hg_z52",
     "audusd_vs_hg_z52",
     "hg_clp_div_z52",
     "hg_gc_z104",
     "hg_sma40w_ratio",
     "dxy_ret26",
-    "lme_scarcity",
-    "cot_mm_crowding_z156",
+    "lme_roll_yield_ann",
+    "comex_lme_arb_chg4w",
 )
 LEADING_20D_NEW_MARKERS: tuple[str, ...] = (
     "ewy_vs_hg_12w",
@@ -159,7 +162,9 @@ LEADING_20D_POOL_EXTRA: tuple[str, ...] = (
     "ewy_vs_hg_26w",
     "smh_vs_hg_12w",
     "hyg_ret26",
-    "lme_roll_yield_ann",
+    "comex_lme_arb",
+    "lme_stock_pctl_3y",
+    "season_sin",
     "real_yield_chg26",
     "hg_dd52",
     "vix_z52",
@@ -254,7 +259,7 @@ class LongTermModelParams:
     target_magnitude_ratio: float = 0.55
     enable_shrinkage: bool = False
     consensus_dispersion_gamma_20d: float = 0.0
-    consensus_dispersion_gamma_60d: float = 0.40
+    consensus_dispersion_gamma_60d: float = 0.0
     consensus_dispersion_gamma_120d: float = 0.0
     consensus_gate_20d_min_agreement: float = 0.70
     consensus_gate_60d_min_agreement: float = 0.65
@@ -279,7 +284,7 @@ class LongTermModelParams:
 
     def effective_ridge_weight(self, horizon_weeks: int) -> float:
         if horizon_weeks <= 4:
-            return 0.25
+            return 0.30
         if horizon_weeks <= 12:
             return 0.0
         return 0.30
@@ -325,7 +330,7 @@ class LongTermModelParams:
         )
         if is_default_equal:
             if horizon_weeks is not None and horizon_weeks <= 4:
-                return (0.45, 0.30, 0.00, 0.00, 0.25, 0.00)
+                return (0.50, 0.00, 0.20, 0.00, 0.30, 0.00)
             if horizon_weeks is not None and horizon_weeks <= 12:
                 return (0.30, 0.00, 0.55, 0.00, 0.00, 0.15)
             return (0.35, 0.00, 0.35, 0.00, 0.30, 0.00)
@@ -411,11 +416,11 @@ def select_model_features(
             if len(lead120) >= 6 and lead120_markers >= 3:
                 return lead120
             structural = _filter_available(STRUCTURAL_CORE_FEATURES)
-            if len(structural) >= 5:
+            if sum(1 for c in structural if c != "season_sin") >= 5:
                 return structural
         elif horizon_weeks >= 12:
             structural = _filter_available(STRUCTURAL_CORE_FEATURES)
-            if len(structural) >= 5:
+            if sum(1 for c in structural if c != "season_sin") >= 5:
                 return structural
         else:
             lead20 = _filter_available(LEADING_20D_CORE)
