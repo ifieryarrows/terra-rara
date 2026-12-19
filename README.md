@@ -359,7 +359,7 @@ flowchart LR
 Rather than choosing model families or hyperparameters from single runs, we audited **70+ models and 98+ strategy variants** across both our **5-day core** (8 contiguous purged expanding-window folds × 250 test days = **2,000 OOS trading days**, plus 17.5-year two-half consistency and Dec 2026 `Chronos-3` / `Tactical 5D v8` evaluations) and our **Long-Term `20D / 60D / 120D` structural engine** (15-year purged walk-forward + strictly causal real-time zero-leakage slice replay, `mut_diff = 0.0`), scored with paired circular block-bootstrap tests, `CSCV PBO`, `DSR`, `90% MCS`, and unrelaxed `app/quality_gate.py` checks.
 
 <p align="center">
-  <img src="docs/assets/benchmark-frontier.png" alt="70+ Model Multi-Horizon Audit & CPU Production Reality" width="100%" />
+  <img src="docs/assets/benchmark-frontier.png" alt="70+ Model 5D Audit & Statistical Uncertainty Reality" width="100%" />
 </p>
 
 <p align="center">

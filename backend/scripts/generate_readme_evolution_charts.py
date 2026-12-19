@@ -598,7 +598,7 @@ def build_benchmark_frontier_chart(out_path: Path) -> None:
         2,
         figsize=(16.5, 8.0),
         dpi=200,
-        gridspec_kw={"width_ratios": [1.18, 1.0], "wspace": 0.24},
+        gridspec_kw={"width_ratios": [1.0, 1.15]},
     )
     fig.patch.set_facecolor(BG_FIG)
     _style_axes(ax_l)
@@ -672,53 +672,76 @@ def build_benchmark_frontier_chart(out_path: Path) -> None:
     )
 
     # -----------------------------------------------------------------------
-    # RIGHT PANEL: CPU Production Reality (Peak RAM GB vs 5-Off Net Sharpe)
+    # RIGHT PANEL: Honest 5-Offset Net Sharpe Uncertainty Range [Min -> Med -> Max]
     # -----------------------------------------------------------------------
-    ax_r.set_xlim(0.4, 8.6)
-    ax_r.set_ylim(0.0, 0.72)
-
-    safe_zone = Rectangle((0.4, 0.0), 2.1, 0.72, facecolor=MINT, alpha=0.07, edgecolor=MINT, lw=0.9, ls="--", zorder=1)
-    ax_r.add_patch(safe_zone)
-    ax_r.axvline(2.5, color=MINT, lw=1.0, ls="--", alpha=0.65, zorder=2)
-    ax_r.text(1.45, 0.695, "HF SPACE\nCPU SAFE ZONE\n(≤ 2.5 GB)", color=MINT, fontsize=7.6, fontweight="bold", ha="center", va="top", alpha=0.9, zorder=2)
-
-    # Active non-foundation reference lines
-    ax_r.axhline(0.629, color=MINT, lw=1.1, ls=":", alpha=0.75, zorder=2)
-    ax_r.text(8.42, 0.637, "Tactical 5D v8 Active (+0.629)", color="#86EFAC", fontsize=7.8, fontweight="bold", ha="right", va="bottom", zorder=4)
-    ax_r.axhline(0.337, color=COPPER, lw=1.0, ls=":", alpha=0.65, zorder=2)
-    ax_r.text(8.42, 0.345, "TFT-ASRO Only (+0.337)", color="#F6C497", fontsize=7.6, ha="right", va="bottom", zorder=4)
-
-    # Chronos-2 Active Star
-    ax_r.scatter([1.33], [0.318], s=420, color=COPPER, alpha=0.20, edgecolors="none", zorder=4)
-    ax_r.scatter([1.33], [0.318], s=210, marker="*", color=COPPER, edgecolors="#FFFFFF", linewidths=0.9, zorder=6)
-    _annotate(
-        ax_r,
-        "Chronos-2 (120M) ★\n1.33 GB · GHA 0.13 min\n90% MCS ✓ · ACTIVE",
-        (1.33, 0.318),
-        (18, -32),
-        "#F6C497",
-        fontsize=8.0,
-        weight="bold",
-        ha="left",
-        arrow=True,
-    )
-
-    # Chronos-3 Audited NO-GO points
-    c3_pts = [
-        ("Chronos-3 Small (156M)\n1.77 GB · def 6.13 min\nPBO 0.74 · NO-GO", 1.77, 0.198, SAPPHIRE, (18, -32), "left"),
-        ("Chronos-3 Base (473M)\n3.63 GB · def 17.6 min\nOOM Risk · PBO 0.74", 3.63, 0.374, CORAL, (0, 34), "center"),
-        ("Chronos-3 Large (1.5B)\n7.82 GB · 3.0 GB Disk\nSevere OOM · NO-GO", 7.82, 0.272, CORAL, (-18, -28), "right"),
+    whiskers = [
+        # (label, min_sh, med_sh, max_sh, color, note, is_star)
+        ("Chronos-2 + Phys Cov (NO-GO)", -0.23, 0.039, 0.21, CORAL, "+0.04 [-0.23, +0.21]", False),
+        ("Chronos-3 Base + Phys (NO-GO)", -0.12, 0.096, 0.27, CORAL, "+0.10 [-0.12, +0.27]", False),
+        ("Chronos-3 Small 156M (NO-GO)", -0.11, 0.198, 0.49, SAPPHIRE, "+0.20 [-0.11, +0.49]", False),
+        ("Chronos-3 Large 1.5B (NO-GO)", -0.17, 0.272, 0.64, SAPPHIRE, "+0.27 [-0.17, +0.64]", False),
+        ("TFT-ASRO + Chronos-2 ★", 0.00, 0.318, 0.62, COPPER, "+0.32 [0.00, +0.62] · MCS ✓", True),
+        ("TFT-ASRO Only (5D Core)", -0.13, 0.337, 0.61, "#D4956A", "+0.34 [-0.13, +0.61] · MCS ✓", False),
+        ("Chronos-3 Base 473M (NO-GO)", 0.08, 0.374, 0.80, SAPPHIRE, "+0.37 [+0.08, +0.80] · DSR 0.07", False),
+        ("Chronos-3 Base + Raw4 (NO-GO)", -0.09, 0.447, 0.75, SAPPHIRE, "+0.45 [-0.09, +0.75] · DSR 0.10", False),
+        ("Tactical 5D v8 (Active) ★", None, 0.629, None, MINT, "+0.63 (Active-only · PF 1.54)", True),
     ]
-    for lbl, rx, sy, col, off, ha in c3_pts:
-        ax_r.scatter([rx], [sy], s=140, marker="x", color=col, linewidths=2.6, zorder=5)
-        _annotate(ax_r, lbl, (rx, sy), off, col, fontsize=7.8, ha=ha, arrow=True)
 
-    # Why Chronos-3 rejected summary box (bottom-right open region)
+    ax_r.set_xlim(-0.32, 1.34)
+    ax_r.set_ylim(-0.7, len(whiskers) - 0.1)
+
+    # Noise overlap band showing +0.18..+0.45 spans the same statistical uncertainty
+    overlap = Rectangle((0.18, -0.7), 0.27, len(whiskers) + 0.6, facecolor=SAPPHIRE, alpha=0.07, edgecolor=SAPPHIRE, lw=0.9, ls="--", zorder=1)
+    ax_r.add_patch(overlap)
+    ax_r.text(
+        0.315,
+        len(whiskers) - 0.22,
+        "Noise Overlap\n(PBO 0.74 · DSR ≤ 0.10)",
+        color="#93C5FD",
+        fontsize=7.3,
+        fontweight="bold",
+        ha="center",
+        va="top",
+        alpha=0.88,
+        zorder=2,
+    )
+    ax_r.axvline(0.0, color=TEXT_MUTED, lw=1.0, ls="--", alpha=0.60, zorder=2)
+
+    ry = np.arange(len(whiskers))
+    for i, (lbl, mn, md, mx, col, note, is_star) in enumerate(whiskers):
+        if mn is not None and mx is not None:
+            ax_r.plot([mn, mx], [i, i], color=col, lw=2.6, alpha=0.78, solid_capstyle="round", zorder=3)
+            ax_r.plot([mn, mn], [i - 0.16, i + 0.16], color=col, lw=1.9, alpha=0.90, zorder=3)
+            ax_r.plot([mx, mx], [i - 0.16, i + 0.16], color=col, lw=1.9, alpha=0.90, zorder=3)
+            text_x = mx + 0.025
+        else:
+            text_x = md + 0.045
+
+        if is_star:
+            ax_r.scatter([md], [i], s=260, color=col, alpha=0.22, edgecolors="none", zorder=4)
+            ax_r.scatter([md], [i], s=140, marker="*", color=col, edgecolors="#FFFFFF", linewidths=0.8, zorder=6)
+        else:
+            ax_r.scatter([md], [i], s=78, marker="o", color=col, edgecolors="#0B0F17", linewidths=1.0, zorder=5)
+
+        ax_r.text(text_x, i, note, color=TEXT_PRIMARY if is_star else TEXT_MUTED, fontsize=7.2, va="center", ha="left", fontweight="bold" if is_star else "normal", zorder=5)
+
+    ax_r.set_yticks(ry)
+    ax_r.set_yticklabels([w[0] for w in whiskers], color=TEXT_PRIMARY, fontsize=7.9)
+    for tick_lbl in ax_r.get_yticklabels():
+        txt = tick_lbl.get_text()
+        if "Tactical 5D v8" in txt:
+            tick_lbl.set_color("#86EFAC")
+            tick_lbl.set_fontweight("bold")
+        elif "TFT-ASRO + Chronos-2" in txt:
+            tick_lbl.set_color("#F6C497")
+            tick_lbl.set_fontweight("bold")
+
+    # Plain-language honesty takeaway box in empty bottom-right space
     info = FancyBboxPatch(
-        (4.25, 0.048),
-        4.15,
-        0.130,
-        boxstyle="round,pad=0.012,rounding_size=0.018",
+        (0.64, -0.52),
+        0.66,
+        1.78,
+        boxstyle="round,pad=0.02,rounding_size=0.04",
         facecolor="#131C2E",
         edgecolor=SAPPHIRE,
         linewidth=0.95,
@@ -726,27 +749,28 @@ def build_benchmark_frontier_chart(out_path: Path) -> None:
         zorder=5,
     )
     ax_r.add_patch(info)
-    ax_r.text(6.325, 0.165, "WHY CHRONOS-3 STAYED NO-GO", color="#93C5FD", fontsize=7.9, fontweight="bold", ha="center", va="top", zorder=6)
+    ax_r.text(0.97, 1.12, "WHY +0.32 vs +0.37 IS NOT A LEAP", color="#93C5FD", fontsize=7.2, fontweight="bold", ha="center", va="top", zorder=6)
     ax_r.text(
-        6.325,
-        0.132,
-        "98 trials: CSCV PBO = 0.7448 (overfit risk > 0.50)\n"
-        "Max DSR = 0.1835 · Raw cov eroded TFT orthogonality\n"
-        "No gain over Chronos-2 + Asymmetric Split CQR (MCS)",
+        0.97,
+        0.74,
+        "Across 5 weekday entry offsets, every raw\n"
+        "5D blend swings ±0.30 Sharpe (PBO 0.74).\n"
+        "Active choice favors 90% MCS tail parity,\n"
+        "min offset ≥ 0.00 & lean production cost.",
         color=TEXT_MUTED,
-        fontsize=7.3,
+        fontsize=6.8,
         ha="center",
         va="top",
-        linespacing=1.40,
+        linespacing=1.42,
         zorder=6,
     )
 
-    ax_r.set_title("CPU Production Reality: Peak RAM vs. 5-Offset Sharpe", color=TEXT_PRIMARY, fontsize=10.8, fontweight="bold", pad=12)
-    ax_r.set_xlabel("Peak CPU RAM — VmHWM (GB, Lower = Safer  ←)", color=TEXT_PRIMARY, fontsize=9.8, labelpad=9)
-    ax_r.set_ylabel("5-Offset Net Sharpe Ratio (4bp, Higher = Better  ↑)", color=TEXT_PRIMARY, fontsize=9.8, labelpad=9)
+    ax_r.set_xticks([-0.2, 0.0, 0.2, 0.4, 0.6, 0.8])
+    ax_r.set_title("5-Offset Net Sharpe Spread [Min → Med → Max, 4bp]", color=TEXT_PRIMARY, fontsize=10.5, fontweight="bold", pad=12)
+    ax_r.set_xlabel("Annualized 5-Offset Net Sharpe (4bp · Identical 2,000 OOS Days)", color=TEXT_PRIMARY, fontsize=9.1, labelpad=9)
 
     fig.suptitle(
-        "Terra Rara  |  70+ Model Multi-Horizon Audit & CPU Production Reality (2010–2026)",
+        "Terra Rara  |  70+ Model 5D Audit & Statistical Uncertainty Reality (2010–2026)",
         color=TEXT_PRIMARY,
         fontsize=14.0,
         fontweight="bold",
@@ -755,13 +779,13 @@ def build_benchmark_frontier_chart(out_path: Path) -> None:
     fig.text(
         0.5,
         0.92,
-        "8 purged expanding-window folds (2,000 OOS days) + Dec 2026 Chronos-3 (156M–1.5B) & Tactical 5D v8 decision-utility audit",
+        "8 purged folds (2,000 OOS days) · Right panel exposes full 5-weekday-offset spread [Min → Median → Max] to separate real signal from noise",
         color=TEXT_MUTED,
-        fontsize=9.3,
+        fontsize=9.2,
         ha="center",
     )
 
-    fig.subplots_adjust(left=0.195, right=0.975, top=0.85, bottom=0.11, wspace=0.20)
+    fig.subplots_adjust(left=0.175, right=0.975, top=0.84, bottom=0.11, wspace=0.42)
     fig.savefig(out_path, dpi=200, facecolor=BG_FIG)
     plt.close(fig)
 
