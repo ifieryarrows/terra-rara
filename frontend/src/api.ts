@@ -296,10 +296,26 @@ export interface CatalystRadar {
   cone_warning_message?: string | null;
   dominant_cluster?: CatalystCluster | null;
   active_clusters: CatalystCluster[];
+  net_shock_balance?: number;
   window_hours: number;
   active_window_hours: number;
   total_high_impact_articles: number;
   generated_at: string;
+  narrative_shock_score?: number | null;
+  publisher_burst_z?: number | null;
+  sentiment_dispersion?: number | null;
+  sentiment_dispersion_z?: number | null;
+  supply_share_z?: number | null;
+  volatility_risk_tier?: 'NORMAL' | 'ELEVATED' | 'HIGH' | string;
+  headline_regime?:
+    | 'QUIET'
+    | 'NARRATIVE_SHIFT'
+    | 'CORROBORATED_CATALYST'
+    | 'EXOGENOUS_BEAR_SHOCK'
+    | 'CROWDED_BULL_EXHAUSTION'
+    | string;
+  exhaustion_warning?: boolean;
+  exhaustion_message?: string | null;
 }
 
 export interface SentimentSummary {

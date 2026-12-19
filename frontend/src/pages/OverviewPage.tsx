@@ -1075,24 +1075,46 @@ export const OverviewPage = () => {
                             </div>
                           </div>
                         )}
-                        {catalystRadar && catalystRadar.status !== 'QUIET' && catalystRadar.dominant_cluster && (
+                        {catalystRadar && catalystRadar.status !== 'QUIET' && (catalystRadar.dominant_cluster || catalystRadar.cone_override_warning) && (
                           <div
                             data-testid="catalyst-radar-callout"
                             className={clsx(
                               'mt-2.5 flex items-start gap-2 border-t border-white/10 pt-2 text-xs',
-                              catalystRadar.cone_override_warning ? 'text-[#dda174]' : 'text-slate-300',
+                              catalystRadar.cone_override_warning || catalystRadar.exhaustion_warning
+                                ? 'text-[#dda174]'
+                                : 'text-slate-300',
                             )}
                           >
-                            {catalystRadar.cone_override_warning && <AlertTriangle size={14} className="mt-0.5 shrink-0" aria-hidden="true" />}
+                            {(catalystRadar.cone_override_warning || catalystRadar.exhaustion_warning) && (
+                              <AlertTriangle size={14} className="mt-0.5 shrink-0" aria-hidden="true" />
+                            )}
                             <span>
-                              <strong>
-                                {catalystRadar.cone_override_warning ? 'Active Catalyst' : 'News Catalyst'} · {catalystRadar.dominant_cluster.label}
-                              </strong>
-                              {' '}
-                              ({catalystRadar.cone_override_warning
-                                ? `${catalystRadar.dominant_cluster.distinct_sources} sources / 24h`
-                                : `${catalystRadar.dominant_cluster.article_count_72h} reports / 72h`})
-                              {catalystRadar.cone_warning_message ? ` — ${catalystRadar.cone_warning_message}` : ''}
+                              {catalystRadar.dominant_cluster ? (
+                                <>
+                                  <strong>
+                                    {catalystRadar.cone_override_warning ? 'Active Catalyst' : 'News Catalyst'} · {catalystRadar.dominant_cluster.label}
+                                  </strong>
+                                  {' '}
+                                  ({catalystRadar.cone_override_warning
+                                    ? `${catalystRadar.dominant_cluster.distinct_sources} sources / 24h`
+                                    : `${catalystRadar.dominant_cluster.article_count_72h} reports / 72h`})
+                                  {catalystRadar.cone_warning_message ? ` — ${catalystRadar.cone_warning_message}` : ''}
+                                  {catalystRadar.exhaustion_warning && (
+                                    <>
+                                      {' · '}
+                                      <strong>Crowded Headline Risk</strong>
+                                      {catalystRadar.exhaustion_message && !catalystRadar.cone_warning_message?.includes('exhaustion')
+                                        ? ` — ${catalystRadar.exhaustion_message}`
+                                        : ''}
+                                    </>
+                                  )}
+                                </>
+                              ) : (
+                                <>
+                                  <strong>Narrative Volatility Alert</strong>
+                                  {catalystRadar.cone_warning_message ? ` — ${catalystRadar.cone_warning_message}` : ''}
+                                </>
+                              )}
                             </span>
                           </div>
                         )}

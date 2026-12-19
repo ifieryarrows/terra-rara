@@ -86,6 +86,13 @@ def test_cross_workflow_contracts_and_retired_legacy_inputs() -> None:
     daily_script = daily_wf["jobs"]["trigger-pipeline"]["steps"][0]["run"]
     assert "train_model=false" in daily_script
 
+    # Weekly scheduled TFT training skips 108-min Optuna and uses fixed known_good defaults.
+    tft_triggers = _workflow_on(tft_wf)
+    tft_inputs = (tft_triggers.get("workflow_dispatch") or {}).get("inputs") or {}
+    assert tft_inputs["run_hyperopt"]["default"] == "false"
+    hyperopt_if = str(tft_wf["jobs"]["hyperopt"].get("if") or "")
+    assert "workflow_dispatch" in hyperopt_if and "run_hyperopt == 'true'" in hyperopt_if
+
     # Chained backtest contracts remain intact.
     assert tft_wf["jobs"]["backtest"]["uses"] == "./.github/workflows/backtest.yml"
     screener_steps = "\n".join(str(s.get("run") or "") for s in screener_wf["jobs"]["screener-pipeline"]["steps"])

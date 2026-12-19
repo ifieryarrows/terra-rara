@@ -16,9 +16,9 @@ on:
                     - "true"
                     - "false"
             run_hyperopt:
-                description: "Run Optuna hyperparameter optimization"
+                description: "Run 30-trial Optuna hyperparameter optimization (~108 min). Weekly scheduled runs skip Optuna and train directly with fixed known_good defaults; set to true for manual/monthly re-search."
                 required: false
-                default: "true"
+                default: "false"
                 type: choice
                 options:
                     - "true"
@@ -68,12 +68,14 @@ concurrency:
 jobs:
     # ─────────────────────────────────────────────────────────────────────────
     # JOB 1 — Hyperparameter search (~108 min, up to 355 min timeout budget)
-    # Skipped when run_hyperopt is explicitly set to "false".
+    # Skipped on weekly scheduled cron (which uses fixed known_good defaults,
+    # ~4 min training). Run manually via workflow_dispatch with run_hyperopt=true
+    # for monthly/ad-hoc re-search.
     # ─────────────────────────────────────────────────────────────────────────
     hyperopt:
         runs-on: ubuntu-latest
         timeout-minutes: 355
-        if: ${{ github.event.inputs.run_hyperopt != 'false' }}
+        if: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.run_hyperopt == 'true' }}
 
         steps:
             - name: Checkout repository
@@ -171,8 +173,8 @@ jobs:
             contents: read
             actions: write
         # Run when:
-        #   a) hyperopt succeeded, OR
-        #   b) hyperopt was skipped (run_hyperopt == 'false')
+        #   a) manual hyperopt succeeded, OR
+        #   b) hyperopt was skipped (weekly scheduled known_good run or run_hyperopt == 'false')
         if: |
             always() &&
             (needs.hyperopt.result == 'success' || needs.hyperopt.result == 'skipped')

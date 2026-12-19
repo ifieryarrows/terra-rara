@@ -1930,11 +1930,6 @@ def train_tft_model(
             }
         )
 
-    direction_sign_multiplier = 1
-    daily_sign_multiplier = 1
-    weekly_sign_threshold = 0.0
-    weekly_magnitude_scale = 1.0
-    weekly_interval_scale = 1.0
     logger.info("Validation-only Hybrid Theta blend: %s", hybrid_blend)
     logger.info("Validation-only Foundation Prior: %s", foundation_prior)
     logger.info("Validation-only Split CQR calibration: %s", weekly_cqr_params or interval_calibration)
@@ -2138,14 +2133,9 @@ def train_tft_model(
         model=evaluation_model,
         val_dl=val_dl,
         feature_frame=master_df,
-        direction_sign_multiplier=direction_sign_multiplier,
-        daily_sign_multiplier=daily_sign_multiplier,
-        weekly_sign_threshold=weekly_sign_threshold,
-        weekly_magnitude_scale=weekly_magnitude_scale,
-        weekly_direction_model=weekly_direction_model,
+        weekly_direction_model=None,
         validation_start_time=train_cutoff - 1,
         validation_end_time=val_cutoff - cfg.forecast.primary_horizon_days,
-        weekly_interval_scale=weekly_interval_scale,
         weekly_interval_calibration=interval_calibration,
         weekly_cqr_params=weekly_cqr_params,
         har_gjr_params=har_gjr_params,

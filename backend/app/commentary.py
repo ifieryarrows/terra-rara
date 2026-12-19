@@ -590,6 +590,17 @@ def _build_catalyst_prompt_block(
         status = str(catalyst_summary.get("status") or "QUIET").upper()
         net_bal = catalyst_summary.get("net_shock_balance")
         bal_str = f", net shock balance {float(net_bal):+.2f}" if isinstance(net_bal, (int, float)) and math.isfinite(float(net_bal)) else ""
+        vol_tier = str(catalyst_summary.get("volatility_risk_tier") or "").upper()
+        regime = str(catalyst_summary.get("headline_regime") or "").upper()
+        shock_score = catalyst_summary.get("narrative_shock_score")
+        meta_parts: list[str] = []
+        if vol_tier and vol_tier != "NORMAL":
+            meta_parts.append(f"vol risk {vol_tier}")
+        if isinstance(shock_score, (int, float)) and math.isfinite(float(shock_score)):
+            meta_parts.append(f"narrative shock score {float(shock_score):.2f}")
+        if regime and regime != "QUIET":
+            meta_parts.append(f"regime {regime}")
+        meta_str = f" [{', '.join(meta_parts)}]" if meta_parts else ""
         dom = catalyst_summary.get("dominant_cluster")
         if isinstance(dom, dict):
             lbl = dom.get("label") or dom.get("event_type") or "Supply/Demand cluster"
@@ -598,13 +609,22 @@ def _build_catalyst_prompt_block(
             sev = dom.get("severity_score")
             src_str = f", {int(n_src)} sources" if isinstance(n_src, (int, float)) else ""
             sev_str = f", severity {float(sev):.2f}" if isinstance(sev, (int, float)) else ""
-            lines.append(f"- Catalyst Radar status {status}{bal_str}: dominant {lbl} ({direction}{src_str}{sev_str}).")
+            lines.append(f"- Catalyst Radar status {status}{bal_str}{meta_str}: dominant {lbl} ({direction}{src_str}{sev_str}).")
             headlines = dom.get("top_headlines") or []
             if headlines and isinstance(headlines[0], dict) and headlines[0].get("title"):
                 title = str(headlines[0]["title"]).strip()[:140]
                 lines.append(f"  Lead physical/macro wire headline: \"{title}\"")
-        elif status != "QUIET" or bal_str:
-            lines.append(f"- Catalyst Radar status {status}{bal_str}.")
+        elif status != "QUIET" or bal_str or meta_str:
+            lines.append(f"- Catalyst Radar status {status}{bal_str}{meta_str}.")
+        if catalyst_summary.get("exhaustion_warning"):
+            exh_msg = str(catalyst_summary.get("exhaustion_message") or "").strip()
+            caution_body = (
+                exh_msg
+                or "Crowded supply-disruption headlines carry elevated two-way whipsaw and sell-the-headline risk."
+            )
+            lines.append(
+                f"  CAUTION (do NOT treat as naive linear bullish continuation): {caution_body}"
+            )
 
     if isinstance(sentiment_context, dict):
         crowd = sentiment_context.get("crowding_regime")

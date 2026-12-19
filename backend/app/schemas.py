@@ -482,4 +482,22 @@ class CatalystRadarResponse(BaseModel):
     active_window_hours: int = 24
     total_high_impact_articles: int = 0
     generated_at: str
+    narrative_shock_score: Optional[float] = Field(default=None, ge=0.0, le=1.0)
+    publisher_burst_z: Optional[float] = None
+    sentiment_dispersion: Optional[float] = None
+    sentiment_dispersion_z: Optional[float] = None
+    supply_share_z: Optional[float] = None
+    volatility_risk_tier: str = Field(
+        default="NORMAL",
+        description="NORMAL | ELEVATED | HIGH",
+    )
+    headline_regime: str = Field(
+        default="QUIET",
+        description=(
+            "QUIET | NARRATIVE_SHIFT | CORROBORATED_CATALYST | "
+            "EXOGENOUS_BEAR_SHOCK | CROWDED_BULL_EXHAUSTION"
+        ),
+    )
+    exhaustion_warning: bool = False
+    exhaustion_message: Optional[str] = None
 

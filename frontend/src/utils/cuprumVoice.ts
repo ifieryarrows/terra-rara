@@ -85,6 +85,9 @@ export interface CuprumBriefing {
     clusterDirection: string | null;
     crowdingRegime: string | null;
     contrarianCaution: boolean;
+    exhaustionWarning?: boolean;
+    volatilityRiskTier?: string | null;
+    headlineRegime?: string | null;
   } | null;
 }
 
@@ -402,6 +405,9 @@ export function buildCuprumBriefing(
       clusterDirection: radar?.dominant_cluster?.direction ?? null,
       crowdingRegime: sigCtx?.crowding_regime ?? null,
       contrarianCaution: Boolean(sigCtx?.contrarian_caution),
+      exhaustionWarning: Boolean(radar?.exhaustion_warning),
+      volatilityRiskTier: radar?.volatility_risk_tier ?? null,
+      headlineRegime: radar?.headline_regime ?? null,
     };
   }
 
@@ -739,7 +745,11 @@ export function composeCuprumReply(
         return 'The catalyst wires are still quiet on my end. No physical mine or inventory shocks flagged yet.';
       }
       const parts: string[] = [];
-      if (cat.clusterLabel) {
+      if (cat.exhaustionWarning) {
+        parts.push(
+          'Supply-disruption headlines look crowded, and late news often whipsaws instead of running clean.',
+        );
+      } else if (cat.clusterLabel) {
         const lean =
           cat.clusterDirection === 'BULLISH'
             ? 'supporting the metal'
@@ -747,12 +757,14 @@ export function composeCuprumReply(
               ? 'weighing on demand'
               : 'tugging both ways';
         parts.push(`The radar is picking up ${cat.clusterLabel.toLowerCase()}, ${lean}.`);
+      } else if (cat.headlineRegime === 'NARRATIVE_SHIFT') {
+        parts.push('Wire chatter shifted sharply across publishers, lifting near-term swing risk.');
       } else {
         parts.push('The physical wire is mostly quiet, with scattered chatter rather than one shock.');
       }
-      if (cat.contrarianCaution) {
-        parts.push('Sentiment looks crowded, so sharp whipsaws can catch late hands.');
-      } else if (briefing.volStress?.regime === 'HIGH_STRESS') {
+      if (cat.contrarianCaution || cat.exhaustionWarning) {
+        parts.push('Positioning looks crowded, which can invite a sell-the-news snapback.');
+      } else if (briefing.volStress?.regime === 'HIGH_STRESS' || cat.volatilityRiskTier === 'HIGH') {
         parts.push('Short-term storm pressure is running hot, so keep sizing modest.');
       }
       return joinWithin(parts);
