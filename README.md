@@ -30,7 +30,7 @@
 <p>
   <a href="#overview">Overview</a> ·
   <a href="#architecture">Architecture</a> ·
-  <a href="#architecture-evolution--benchmark-rationale">29-Model Benchmark</a> ·
+  <a href="#architecture-evolution--benchmark-rationale">70+ Model Benchmark</a> ·
   <a href="#cuprum-companion">Cuprum Companion</a> ·
   <a href="#getting-started">Quickstart</a> ·
   <a href="#api-reference">API Reference</a>
@@ -356,19 +356,19 @@ flowchart LR
 
 #### Architecture Evolution & Benchmark Rationale
 
-Rather than choosing model families or hyperparameters from single runs, we evaluated **29 models and variants** across **8 contiguous purged expanding-window folds × 250 test days = 2,000 OOS trading days (~400 non-overlapping 5D weeks, `2018-12-10` to `2026-11-18`)** plus a **750-day Modern Regime slice (`2023-11-27` to `2026-11-18`, Folds 5–7)** on deduplicated, weekend-free futures bars, scored with paired circular block-bootstrap tests and unrelaxed `app/quality_gate.py` checks.
+Rather than choosing model families or hyperparameters from single runs, we audited **70+ models and 98+ strategy variants** across both our **5-day core** (8 contiguous purged expanding-window folds × 250 test days = **2,000 OOS trading days**, plus 17.5-year two-half consistency and Dec 2026 `Chronos-3` / `Tactical 5D v8` evaluations) and our **Long-Term `20D / 60D / 120D` structural engine** (15-year purged walk-forward + strictly causal real-time zero-leakage slice replay, `mut_diff = 0.0`), scored with paired circular block-bootstrap tests, `CSCV PBO`, `DSR`, `90% MCS`, and unrelaxed `app/quality_gate.py` checks.
 
 <p align="center">
-  <img src="docs/assets/benchmark-frontier.png" alt="29-Model Multi-Regime Benchmark Frontier" width="100%" />
+  <img src="docs/assets/benchmark-frontier.png" alt="70+ Model Multi-Horizon Audit & CPU Production Reality" width="100%" />
 </p>
 
 <p align="center">
-  <img src="docs/assets/amplitude-polarity-audit.png" alt="Modern Regime Polarity Balance & Amplitude Recovery Audit" width="100%" />
+  <img src="docs/assets/amplitude-polarity-audit.png" alt="Polarity Balance & Anti-TinyBenchmaxxing Audit (2024–2026)" width="100%" />
 </p>
 
 #### Model Family Evolution Trajectories (5D & Long-Term 20D / 60D / 120D)
 
-Inspired by generation-by-generation frontier plots, each **model family** is traced along its own tapered comet-tail trajectory (distinct families are never connected across arcs), generated reproducibly by `backend/scripts/generate_readme_evolution_charts.py`:
+Each **model family** is traced along its own tapered comet-tail trajectory (distinct families are never connected across arcs), plotting **Out-of-Sample Directional Accuracy (%)** against **Risk-Adjusted Return (Sharpe)** so higher is strictly better on both axes:
 
 <p align="center">
   <img src="docs/assets/model-family-evolution-5d.png" alt="5D Model Family Evolution Frontier (Comet-Tail Trajectories)" width="100%" />
@@ -383,26 +383,34 @@ Inspired by generation-by-generation frontier plots, each **model family** is tr
 - **Live Physical & Macro Data Resilience:** `lme_warehouse_data` is persisted in PostgreSQL (`2011–2026`, `4,036` weekday rows with `IS DISTINCT FROM` delta-only upserts & savepoint isolation), and `120D` replaces discontinued FRED `OECD CLI` series (frozen at `2024-01`) with the free official **OECD SDMX API** (`2010-01` → `2026-11`), lifting `120D` apples-to-apples `DA 57.3% → 59.8%`, `NOSh +0.09 → +0.49`, `PF 3.07 → 3.18`, and `Gate 100.0`.
 
 <details>
-<summary><strong>Full 29-Model Benchmark Leaderboard &amp; What Failed vs. What Worked (Expand)</strong></summary>
+<summary><strong>Full Multi-Horizon &amp; 70+ Model Audit Leaderboard (Expand)</strong></summary>
 
-| Model / Variant | Fold Gate (8F) | Pooled DA (NoOv) | Pooled HAC Sharpe (NoOv) | Modern HAC Sharpe | Pooled `MAE/0` | Modern `MAE/0` | Med \|Pred\| | Verdict |
-| --- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | --- |
-| **`80% Modern TFT + 20% Chronos-2` (Selected)** | **6/8** | **54.2%** *(—)* | **+0.351** | **+0.347** | **0.9944** (#1) | **0.9877** (#1) | **0.15–0.20%** | **Selected: best overall accuracy/MAE/regime balance** |
-| `dual_tft_5y_15y_core5` (Unweighted 5y+15y) | 3/8 | 56.0% (57.8%) | **+0.509** (+0.941) | **+0.625** | 0.9961 | 0.9942 | 0.09% | Highest Sharpe, but 74% modern bull skew & 3/8 gate |
-| `tft_modern_5y_amp` (Standalone Modern TFT) | 4/8 | 52.6% (55.0%) | +0.280 (+0.693) | +0.375 | 0.9955 | 0.9921 | 0.12% | #1 standalone MAE/0, 49.9% neutral polarity in modern slice |
-| `tft_modern_15y_expdecay` (3y half-life) | 4/8 | 52.1% (56.0%) | +0.176 (+0.658) | +0.544 | 1.0062 | 1.0064 | 0.14% | Strong modern Sharpe & 50.1% balance; slight MAE cost |
-| `chronos_2_univariate_zs` (Zero-shot 252d) | **7/8** | 52.7% (54.7%) | +0.199 (+0.582) | +0.127 | 1.0315 | 1.0267 | **0.39%** | Best gate stability & Fold 7 (`DA 58.4%`, `SR +0.70`), weak long-run MAE |
-| `chronos_2_cov_core5_zs` (Multivariate ZS) | 5/8 | 50.7% (51.2%) | +0.039 (+0.168) | +0.045 | 1.0355 | 1.0231 | 0.48% | Raw zero-shot covariates hurt vs univariate price series |
-| `chronos_bolt_small_zs` | 7/8 | 52.3% (57.3%) | +0.120 (+0.548) | -0.095 | 1.0272 | 1.0335 | 0.55% | Negative modern-regime Sharpe; inferior to Chronos-2 |
-| `timesfm_2p5_200m_zs` (Google TimesFM 2.5) | 6/8 | 50.9% (51.7%) | +0.024 (+0.355) | -0.175 | 1.0035 | 1.0104 | 0.24% | Negative modern-regime Sharpe (-0.175); outperformed by Chronos-2 |
-| `ridge_volnorm_expanded` | 2/8 | 49.7% (51.5%) | +0.112 (+0.420) | +0.299 | 1.0136 | 1.0167 | 0.17% | Weak Pinball skill (-0.1405) & high MAE/0 |
-| `catboost_quantile_expanded` | 2/8 | 51.2% (52.5%) | +0.068 (+0.184) | +0.486 | 1.0035 | 0.9994 | 0.09% | 2/8 gate passes & weak pooled Sharpe |
-| `lgbm_quantile_expanded` | 2/8 | 50.0% (52.0%) | -0.023 (+0.151) | -0.026 | 1.0045 | 1.0011 | 0.12% | Negative pooled & modern Sharpe |
-| `dlinear_quantile_expanded` | 4/8 | 48.6% (49.2%) | -0.028 (-0.081) | +0.194 | 1.0796 | 1.0606 | 0.71% | Severe MAE degradation under noisy 5D returns |
-| `patchtst_micro_expanded` | 4/8 | 48.2% (49.5%) | -0.072 (-0.161) | +0.097 | 1.0451 | 1.0358 | 0.53% | Negative pooled Sharpe & high MAE/0 |
-| `theta_126d` (Statistical baseline) | 4/8 | 50.1% (52.5%) | -0.109 (+0.031) | -0.163 | 1.0036 | 0.9974 | 0.22% | Beaten by TFT-ASRO ($p = 0.001$ on Sharpe & Pinball) |
-| `panel_tft_15y` (Multi-asset shared TFT) | 2/8 | 48.2% (48.2%) | -0.241 (-0.438) | -0.088 | 1.0008 | 0.9992 | 0.17% | Cross-asset weight sharing hurt copper specificity |
-| `tft_asro_15y_macro_cot` (30 FRED/COT feats) | 1/8 | 45.6% (46.8%) | -0.252 (-0.484) | -0.358 | 1.0116 | 1.0237 | 0.11% | Worst model: 30 macro/COT columns caused severe 5D overfitting |
+| Model / Variant | Horizon | Gate / Stability | DA | Sharpe (HAC / NO / 5-Off 4bp) | Key Diagnostic | Verdict |
+| --- | :---: | :---: | :---: | :---: | :---: | --- |
+| **`Tactical 5D v8` (Two-Pillar Active) ★** | `5D` | `90% MCS` | `57.7%` (act) | **`+0.629`** (`PF 1.54`) | `RH40 58.3%`, `Tiny 1.3%`, `LogLoss 1.078` | **Active: best decision-utility & anti-Tiny** |
+| **`TFT-ASRO + Chronos-2` (Active Hybrid) ★** | `5D` | **6/8** (`90% MCS`) | **54.2%** | **`+0.351`** (`HAC`) | `MAE/0 0.9944` (#1), `50.9%` polarity | **Active: best 5D trajectory & calibration** |
+| `chronos_3_base_473m_clean` (Dec 2026) | `5D` | `PBO 0.74` | `52.5%` | `+0.374` (`5-Off 4bp`) | `3.63 GB` CPU RAM, `17.6 min` GHA (`def`) | **`NO-GO`**: OOM risk & overfit (`DSR 0.09`) |
+| `chronos_3_large_1p5b_clean` (Dec 2026) | `5D` | `PBO 0.74` | `51.7%` | `+0.272` (`5-Off 4bp`) | `7.82 GB` CPU RAM, `3.0 GB` disk | **`NO-GO`**: severe OOM, weaker than base |
+| `chronos_3_small_156m_clean` (Dec 2026) | `5D` | `PBO 0.74` | `50.9%` | `+0.198` (`5-Off 4bp`) | `1.77 GB` CPU RAM, `6.13 min` GHA (`def`) | **`NO-GO`**: no gain over `Chronos-2` |
+| `chronos_3_base_cov_phys` (Dec 2026) | `5D` | `PBO 0.74` | `51.7%` | `+0.096` (`5-Off 4bp`) | Eroded orthogonality vs `TFT-ASRO` | **`NO-GO`**: covariates hurt blend |
+| **`Long-Term 20D v5` (`TabM/LGBM/Ridge`) ★** | `20D` | **`Gate 85.6`** (`0` warn) | **58.6%** | **`+0.907`** (`NOSh`, `PF 1.53`) | `17/25` slices, `RH40 40.0%`, `NetSh8 +1.13` | **Active: COMEX–LME arb + LGBM** |
+| **`Long-Term 60D v5` (`TabM/LGBM/Theta`) ★** | `60D` | `Gate 72.9` (live `78.3`) | `58.5%` | **`+0.495`** (`NOSh`, `PF 1.74`) | All 12 offsets `+` (`2Y R² +0.152`) | **Active: `season_sin`, `γ=0`** |
+| **`Long-Term 120D v5` (Live OECD SDMX) ★** | `120D` | **`Gate 100.0`** | **59.8%** | **`+0.493`** (`NOSh`, `PF 3.18`) | Live `2026-11` OECD CLI (`3/6` slices) | **Active: replaced dead FRED `2024-01`** |
+| `dual_tft_5y_15y_core5` (Unweighted) | `5D` | `3/8` | `56.0%` | `+0.509` (`HAC`) | `73.5%` modern bull skew | Superseded by Modern TFT-ASRO |
+| `tft_modern_5y_amp` (Standalone) | `5D` | `4/8` | `52.6%` | `+0.280` (`HAC`) | `MAE/0 0.9955`, `49.9%` polarity | Active stabilizer leg inside hybrid |
+| `tft_modern_15y_expdecay` (3y half-life) | `5D` | `4/8` | `52.1%` | `+0.176` (`HAC`) | `50.1%` polarity, slight MAE cost | Evaluated alternative |
+| `chronos_2_univariate_zs` (120M ZS) | `5D` | **7/8** (`90% MCS`) | `52.7%` | `+0.199` (`HAC`) | **`1.33 GB` CPU RAM, `0.13 min` GHA** | Active foundation leg inside hybrid |
+| `chronos_2_cov_core5_zs` (Multivariate) | `5D` | `5/8` | `50.7%` | `+0.039` (`HAC`) | `MAE/0 1.0355` | Raw covariates hurt vs univariate |
+| `chronos_bolt_small_zs` | `5D` | `7/8` | `52.3%` | `+0.120` (`HAC`) | Modern SR `-0.095`, `64.8%` bull skew | Inferior to `Chronos-2` |
+| `timesfm_2p5_200m_zs` (Google TimesFM 2.5) | `5D` | `6/8` | `50.9%` | `+0.024` (`HAC`) | Modern SR `-0.175` | Outperformed by `Chronos-2` |
+| `ridge_volnorm_expanded` | `5D` | `2/8` | `49.7%` | `+0.112` (`HAC`) | Weak Pinball skill (`-0.1405`) | Rejected on 5D |
+| `catboost_quantile_expanded` | `5D` | `2/8` | `51.2%` | `+0.068` (`HAC`) | `2/8` gate passes | Rejected on 5D |
+| `lgbm_quantile_expanded` | `5D` | `2/8` | `50.0%` | `-0.023` (`HAC`) | Negative pooled & modern Sharpe | Rejected on 5D |
+| `dlinear_quantile_expanded` | `5D` | `4/8` | `48.6%` | `-0.028` (`HAC`) | `MAE/0 1.0796` | Severe noise amplification |
+| `patchtst_micro_expanded` | `5D` | `4/8` | `48.2%` | `-0.072` (`HAC`) | `MAE/0 1.0451` | Rejected on 5D |
+| `theta_126d` (Statistical baseline) | `5D` | `4/8` | `50.1%` | `-0.109` (`HAC`) | Beaten by TFT-ASRO (`p = 0.001`) | Benchmark baseline |
+| `panel_tft_15y` (Multi-asset shared) | `5D` | `2/8` | `48.2%` | `-0.241` (`HAC`) | Hurt copper specificity | Rejected |
+| `tft_asro_15y_macro_cot` (30 feats) | `5D` | `1/8` | `45.6%` | `-0.252` (`HAC`) | Severe 5D overfitting | Moved macro/COT to `long_term/` |
 
 **Key Architectural Takeaways (What Failed vs. What Worked):**
 

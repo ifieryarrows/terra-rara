@@ -592,14 +592,329 @@ def build_long_term_evolution_chart(out_path: Path) -> None:
     plt.close(fig)
 
 
+def build_benchmark_frontier_chart(out_path: Path) -> None:
+    fig, (ax_l, ax_r) = plt.subplots(
+        1,
+        2,
+        figsize=(16.5, 8.0),
+        dpi=200,
+        gridspec_kw={"width_ratios": [1.18, 1.0], "wspace": 0.24},
+    )
+    fig.patch.set_facecolor(BG_FIG)
+    _style_axes(ax_l)
+    _style_axes(ax_r)
+
+    # -----------------------------------------------------------------------
+    # LEFT PANEL: 5D Risk-Adjusted Return Leaderboard (Active vs NO-GO vs Base)
+    # -----------------------------------------------------------------------
+    rows = [
+        ("TFT + 30 Macro/COT (Overfit)", -0.252, CORAL),
+        ("Theta 126d (Statistical)", -0.109, CORAL),
+        ("PatchTST Micro (Expanded)", -0.072, CORAL),
+        ("LightGBM Quantile (Expanded)", -0.023, CORAL),
+        ("Google TimesFM 2.5 (200M ZS)", 0.024, "#64748B"),
+        ("Chronos-2 + Core5 Cov (ZS)", 0.039, "#64748B"),
+        ("CatBoost Quantile (Expanded)", 0.068, "#64748B"),
+        ("Chronos-3 Base + Phys Cov (NO-GO)", 0.096, "#3B82F6"),
+        ("Ridge VolNorm (Expanded)", 0.112, "#64748B"),
+        ("Chronos-Bolt Small (ZS)", 0.120, "#64748B"),
+        ("Modern TFT (15y ExpDecay)", 0.176, "#94A3B8"),
+        ("Chronos-3 Small (156M · NO-GO)", 0.198, SAPPHIRE),
+        ("Chronos-2 Univariate (120M ZS)", 0.199, "#93C5FD"),
+        ("Chronos-3 Large (1.5B · NO-GO)", 0.272, SAPPHIRE),
+        ("Modern TFT-ASRO (5y Core5)", 0.280, "#D4956A"),
+        ("TFT-ASRO + Chronos-2 (Active) ★", 0.351, COPPER),
+        ("Chronos-3 Base (473M · NO-GO)", 0.374, SAPPHIRE),
+        ("Tactical 5D v8 (Two-Pillar) ★", 0.629, MINT),
+    ]
+    labels = [r[0] for r in rows]
+    vals = [r[1] for r in rows]
+    cols = [r[2] for r in rows]
+    y_pos = np.arange(len(rows))
+
+    bars = ax_l.barh(y_pos, vals, height=0.68, color=cols, alpha=0.90, edgecolor="#0B0F17", linewidth=0.5, zorder=3)
+    ax_l.axvline(0.0, color=TEXT_MUTED, lw=1.0, ls="--", alpha=0.6, zorder=2)
+
+    for bar, v in zip(bars, vals):
+        if v >= 0:
+            ax_l.text(v + 0.012, bar.get_y() + bar.get_height() / 2.0, f"{v:+.3f}", color=TEXT_PRIMARY, fontsize=7.5, va="center", ha="left", zorder=5)
+        else:
+            ax_l.text(v - 0.012, bar.get_y() + bar.get_height() / 2.0, f"{v:+.3f}", color=CORAL, fontsize=7.5, va="center", ha="right", zorder=5)
+
+    ax_l.set_yticks(y_pos)
+    ax_l.set_yticklabels(labels, color=TEXT_PRIMARY, fontsize=8.0)
+    # Highlight active production row labels
+    for tick_lbl in ax_l.get_yticklabels():
+        txt = tick_lbl.get_text()
+        if "Tactical 5D v8" in txt:
+            tick_lbl.set_color("#86EFAC")
+            tick_lbl.set_fontweight("bold")
+        elif "TFT-ASRO + Chronos-2" in txt:
+            tick_lbl.set_color("#F6C497")
+            tick_lbl.set_fontweight("bold")
+
+    ax_l.set_xlim(-0.36, 0.75)
+    ax_l.set_title("5D Risk-Adjusted Return Leaderboard (Active vs. NO-GO)", color=TEXT_PRIMARY, fontsize=10.8, fontweight="bold", pad=12)
+    ax_l.set_xlabel("Annualized Sharpe (HAC √52 classic · 5-Off 4bp for Tactical v8 & Chronos-3)", color=TEXT_PRIMARY, fontsize=8.9, labelpad=9)
+    ax_l.legend(
+        handles=[
+            Rectangle((0, 0), 1, 1, facecolor=MINT, label="Tactical 5D v8 (Active)"),
+            Rectangle((0, 0), 1, 1, facecolor=COPPER, label="TFT-ASRO + Chronos-2 (Active)"),
+            Rectangle((0, 0), 1, 1, facecolor=SAPPHIRE, label="Chronos-3 Audit (NO-GO)"),
+            Rectangle((0, 0), 1, 1, facecolor=CORAL, label="Negative Sharpe Baselines"),
+        ],
+        loc="lower right",
+        frameon=True,
+        facecolor="#0F172A",
+        edgecolor=SPINE_COLOR,
+        fontsize=7.6,
+        labelcolor=TEXT_PRIMARY,
+    )
+
+    # -----------------------------------------------------------------------
+    # RIGHT PANEL: CPU Production Reality (Peak RAM GB vs 5-Off Net Sharpe)
+    # -----------------------------------------------------------------------
+    ax_r.set_xlim(0.4, 8.6)
+    ax_r.set_ylim(0.0, 0.72)
+
+    safe_zone = Rectangle((0.4, 0.0), 2.1, 0.72, facecolor=MINT, alpha=0.07, edgecolor=MINT, lw=0.9, ls="--", zorder=1)
+    ax_r.add_patch(safe_zone)
+    ax_r.axvline(2.5, color=MINT, lw=1.0, ls="--", alpha=0.65, zorder=2)
+    ax_r.text(1.45, 0.695, "HF SPACE\nCPU SAFE ZONE\n(≤ 2.5 GB)", color=MINT, fontsize=7.6, fontweight="bold", ha="center", va="top", alpha=0.9, zorder=2)
+
+    # Active non-foundation reference lines
+    ax_r.axhline(0.629, color=MINT, lw=1.1, ls=":", alpha=0.75, zorder=2)
+    ax_r.text(8.42, 0.637, "Tactical 5D v8 Active (+0.629)", color="#86EFAC", fontsize=7.8, fontweight="bold", ha="right", va="bottom", zorder=4)
+    ax_r.axhline(0.337, color=COPPER, lw=1.0, ls=":", alpha=0.65, zorder=2)
+    ax_r.text(8.42, 0.345, "TFT-ASRO Only (+0.337)", color="#F6C497", fontsize=7.6, ha="right", va="bottom", zorder=4)
+
+    # Chronos-2 Active Star
+    ax_r.scatter([1.33], [0.318], s=420, color=COPPER, alpha=0.20, edgecolors="none", zorder=4)
+    ax_r.scatter([1.33], [0.318], s=210, marker="*", color=COPPER, edgecolors="#FFFFFF", linewidths=0.9, zorder=6)
+    _annotate(
+        ax_r,
+        "Chronos-2 (120M) ★\n1.33 GB · GHA 0.13 min\n90% MCS ✓ · ACTIVE",
+        (1.33, 0.318),
+        (18, -32),
+        "#F6C497",
+        fontsize=8.0,
+        weight="bold",
+        ha="left",
+        arrow=True,
+    )
+
+    # Chronos-3 Audited NO-GO points
+    c3_pts = [
+        ("Chronos-3 Small (156M)\n1.77 GB · def 6.13 min\nPBO 0.74 · NO-GO", 1.77, 0.198, SAPPHIRE, (18, -32), "left"),
+        ("Chronos-3 Base (473M)\n3.63 GB · def 17.6 min\nOOM Risk · PBO 0.74", 3.63, 0.374, CORAL, (0, 34), "center"),
+        ("Chronos-3 Large (1.5B)\n7.82 GB · 3.0 GB Disk\nSevere OOM · NO-GO", 7.82, 0.272, CORAL, (-18, -28), "right"),
+    ]
+    for lbl, rx, sy, col, off, ha in c3_pts:
+        ax_r.scatter([rx], [sy], s=140, marker="x", color=col, linewidths=2.6, zorder=5)
+        _annotate(ax_r, lbl, (rx, sy), off, col, fontsize=7.8, ha=ha, arrow=True)
+
+    # Why Chronos-3 rejected summary box (bottom-right open region)
+    info = FancyBboxPatch(
+        (4.25, 0.048),
+        4.15,
+        0.130,
+        boxstyle="round,pad=0.012,rounding_size=0.018",
+        facecolor="#131C2E",
+        edgecolor=SAPPHIRE,
+        linewidth=0.95,
+        alpha=0.94,
+        zorder=5,
+    )
+    ax_r.add_patch(info)
+    ax_r.text(6.325, 0.165, "WHY CHRONOS-3 STAYED NO-GO", color="#93C5FD", fontsize=7.9, fontweight="bold", ha="center", va="top", zorder=6)
+    ax_r.text(
+        6.325,
+        0.132,
+        "98 trials: CSCV PBO = 0.7448 (overfit risk > 0.50)\n"
+        "Max DSR = 0.1835 · Raw cov eroded TFT orthogonality\n"
+        "No gain over Chronos-2 + Asymmetric Split CQR (MCS)",
+        color=TEXT_MUTED,
+        fontsize=7.3,
+        ha="center",
+        va="top",
+        linespacing=1.40,
+        zorder=6,
+    )
+
+    ax_r.set_title("CPU Production Reality: Peak RAM vs. 5-Offset Sharpe", color=TEXT_PRIMARY, fontsize=10.8, fontweight="bold", pad=12)
+    ax_r.set_xlabel("Peak CPU RAM — VmHWM (GB, Lower = Safer  ←)", color=TEXT_PRIMARY, fontsize=9.8, labelpad=9)
+    ax_r.set_ylabel("5-Offset Net Sharpe Ratio (4bp, Higher = Better  ↑)", color=TEXT_PRIMARY, fontsize=9.8, labelpad=9)
+
+    fig.suptitle(
+        "Terra Rara  |  70+ Model Multi-Horizon Audit & CPU Production Reality (2010–2026)",
+        color=TEXT_PRIMARY,
+        fontsize=14.0,
+        fontweight="bold",
+        y=0.96,
+    )
+    fig.text(
+        0.5,
+        0.92,
+        "8 purged expanding-window folds (2,000 OOS days) + Dec 2026 Chronos-3 (156M–1.5B) & Tactical 5D v8 decision-utility audit",
+        color=TEXT_MUTED,
+        fontsize=9.3,
+        ha="center",
+    )
+
+    fig.subplots_adjust(left=0.195, right=0.975, top=0.85, bottom=0.11, wspace=0.20)
+    fig.savefig(out_path, dpi=200, facecolor=BG_FIG)
+    plt.close(fig)
+
+
+def build_amplitude_polarity_chart(out_path: Path) -> None:
+    fig, (ax_l, ax_r) = plt.subplots(
+        1,
+        2,
+        figsize=(16.5, 7.5),
+        dpi=200,
+        gridspec_kw={"width_ratios": [1.0, 1.08], "wspace": 0.30},
+    )
+    fig.patch.set_facecolor(BG_FIG)
+    _style_axes(ax_l)
+    _style_axes(ax_r)
+
+    # -----------------------------------------------------------------------
+    # LEFT PANEL: Breaking Historical Bull Bias (2024-26 Pos Forecast Share)
+    # -----------------------------------------------------------------------
+    pol_rows = [
+        ("Old Production TFT (5y)", 74.1, CORAL),
+        ("Old Dual TFT (5y + 15y)", 73.5, CORAL),
+        ("Chronos-Bolt (ZS)", 64.8, CORAL),
+        ("TFT-ASRO + Chronos-2 ★", 50.9, COPPER),
+        ("Modern TFT (15y ExpDecay)", 50.1, MINT),
+        ("Modern TFT-ASRO (5y)", 49.9, MINT),
+    ]
+    p_labels = [r[0] for r in pol_rows]
+    p_vals = [r[1] for r in pol_rows]
+    p_cols = [r[2] for r in pol_rows]
+    py = np.arange(len(pol_rows))
+
+    corridor = Rectangle((50.0, -0.65), 12.0, len(pol_rows) + 0.3, facecolor=MINT, alpha=0.07, edgecolor=MINT, lw=0.9, ls="--", zorder=1)
+    ax_l.add_patch(corridor)
+    ax_l.axvline(55.7, color="#F8FAFC", lw=1.3, ls="--", alpha=0.85, zorder=2, label="Actual Market Pos Rate (55.7%)")
+
+    bars = ax_l.barh(py, p_vals, height=0.58, color=p_cols, alpha=0.92, edgecolor="#0B0F17", linewidth=0.5, zorder=3)
+    for bar, v in zip(bars, p_vals):
+        ax_l.text(
+            v + 1.2,
+            bar.get_y() + bar.get_height() / 2.0,
+            f"{v:.1f}%",
+            color=TEXT_PRIMARY,
+            fontsize=8.4,
+            fontweight="bold",
+            va="center",
+            ha="left",
+            bbox=dict(facecolor=BG_AX, edgecolor="none", pad=1.3, alpha=0.82),
+            zorder=5,
+        )
+
+    ax_l.set_yticks(py)
+    ax_l.set_yticklabels(p_labels, color=TEXT_PRIMARY, fontsize=8.7)
+    for t in ax_l.get_yticklabels():
+        if "★" in t.get_text():
+            t.set_color("#F6C497")
+            t.set_fontweight("bold")
+
+    ax_l.set_xlim(0, 88)
+    ax_l.set_ylim(-0.65, len(pol_rows) - 0.35)
+    ax_l.set_title("Breaking Historical Bull Bias (2024–2026 Polarity)", color=TEXT_PRIMARY, fontsize=10.8, fontweight="bold", pad=12)
+    ax_l.set_xlabel("Share of Positive 5D Forecasts (%)", color=TEXT_PRIMARY, fontsize=9.8, labelpad=9)
+    ax_l.legend(
+        loc="upper center",
+        bbox_to_anchor=(0.48, -0.145),
+        frameon=True,
+        facecolor="#0F172A",
+        edgecolor=SPINE_COLOR,
+        fontsize=8.0,
+        labelcolor=TEXT_PRIMARY,
+    )
+
+    # -----------------------------------------------------------------------
+    # RIGHT PANEL: Anti-TinyBenchmaxxing (RealHit40 % vs TinyFalseHit %)
+    # -----------------------------------------------------------------------
+    stacks = [
+        "5D Chronos-2 / 3\n(Raw Point Blends)",
+        "60D v5 + Seasonality\n(12 NoOv Slices ★)",
+        "120D v5 + Live OECD\n(15Y Purged WF ★)",
+        "20D v5 + Arb / LGBM\n(25 NoOv Slices ★)",
+        "Tactical 5D v8\n(Two-Pillar Active ★)",
+    ]
+    rh40 = [5.0, 25.0, 25.3, 40.0, 58.3]
+    tiny = [52.3, 33.3, 39.8, 38.5, 1.3]
+    rh_lbls = ["1.3–5.0%", "25.0%", "25.3%", "40.0%", "58.3%"]
+    tn_lbls = ["47.0–57.5%", "33.3%", "39.8%", "38.5%", "1.3%"]
+
+    sy = np.arange(len(stacks))
+    bh = 0.34
+    b_rh = ax_r.barh(sy + bh / 2.0, rh40, height=bh, color=MINT, alpha=0.92, label="RealHit40 %  (Higher = Better)", zorder=3)
+    b_tn = ax_r.barh(sy - bh / 2.0, tiny, height=bh, color=CORAL, alpha=0.86, label="TinyFalseHit %  (Lower = Better)", zorder=3)
+
+    for bar, lbl in zip(b_rh, rh_lbls):
+        ax_r.text(bar.get_width() + 1.3, bar.get_y() + bar.get_height() / 2.0, lbl, color="#86EFAC", fontsize=8.0, fontweight="bold", va="center", ha="left", zorder=5)
+    for bar, lbl in zip(b_tn, tn_lbls):
+        ax_r.text(bar.get_width() + 1.3, bar.get_y() + bar.get_height() / 2.0, lbl, color="#FCA5A5", fontsize=8.0, fontweight="bold", va="center", ha="left", zorder=5)
+
+    ax_r.set_yticks(sy)
+    ax_r.set_yticklabels(stacks, color=TEXT_PRIMARY, fontsize=8.5)
+    for t in ax_r.get_yticklabels():
+        if "Tactical 5D v8" in t.get_text():
+            t.set_color("#86EFAC")
+            t.set_fontweight("bold")
+
+    ax_r.set_xlim(0, 74)
+    ax_r.set_xticks([0, 15, 30, 45, 60])
+    ax_r.set_xticklabels(["0%", "15%", "30%", "45%", "60%"])
+    ax_r.set_title("Anti-TinyBenchmaxxing: Real Move Capture vs. Timid Hits", color=TEXT_PRIMARY, fontsize=10.8, fontweight="bold", pad=12)
+    ax_r.set_xlabel("Verified Share of Realized Moves (%)  ·  Real LightGBM 4.7.0", color=TEXT_PRIMARY, fontsize=9.8, labelpad=9)
+    ax_r.legend(
+        loc="upper center",
+        bbox_to_anchor=(0.48, -0.145),
+        ncol=2,
+        frameon=True,
+        facecolor="#0F172A",
+        edgecolor=SPINE_COLOR,
+        fontsize=8.0,
+        labelcolor=TEXT_PRIMARY,
+    )
+
+    fig.suptitle(
+        "Terra Rara  |  Polarity Balance & Anti-TinyBenchmaxxing Audit (2024–2026)",
+        color=TEXT_PRIMARY,
+        fontsize=14.0,
+        fontweight="bold",
+        y=0.96,
+    )
+    fig.text(
+        0.5,
+        0.918,
+        "Eliminating historical bull bias (left) & distinguishing real directional capture from attenuated near-zero predictions (right)",
+        color=TEXT_MUTED,
+        fontsize=9.3,
+        ha="center",
+    )
+
+    fig.subplots_adjust(left=0.145, right=0.975, top=0.84, bottom=0.19, wspace=0.33)
+    fig.savefig(out_path, dpi=200, facecolor=BG_FIG)
+    plt.close(fig)
+
+
 def main() -> None:
     ASSETS_DIR.mkdir(parents=True, exist_ok=True)
     out_5d = ASSETS_DIR / "model-family-evolution-5d.png"
     out_lt = ASSETS_DIR / "long-term-evolution-frontier.png"
+    out_bf = ASSETS_DIR / "benchmark-frontier.png"
+    out_ap = ASSETS_DIR / "amplitude-polarity-audit.png"
     build_5d_evolution_chart(out_5d)
     build_long_term_evolution_chart(out_lt)
-    print(f"Wrote {out_5d} ({out_5d.stat().st_size // 1024} KB)")
-    print(f"Wrote {out_lt} ({out_lt.stat().st_size // 1024} KB)")
+    build_benchmark_frontier_chart(out_bf)
+    build_amplitude_polarity_chart(out_ap)
+    for p in (out_5d, out_lt, out_bf, out_ap):
+        print(f"Wrote {p} ({p.stat().st_size // 1024} KB)")
 
 
 if __name__ == "__main__":
