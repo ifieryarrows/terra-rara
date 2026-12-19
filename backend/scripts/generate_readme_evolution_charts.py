@@ -198,82 +198,82 @@ def build_5d_evolution_chart(out_path: Path) -> None:
     fig.patch.set_facecolor(BG_FIG)
     _style_axes(ax)
 
-    # Inverted X-axis: left = worse MAE/0, right = better MAE/0
-    ax.set_xlim(1.088, 0.985)
+    # Higher = Better on BOTH axes!
+    ax.set_xlim(44.2, 56.2)
     ax.set_ylim(-0.34, 0.44)
 
-    # Sweet spot shaded region: MAE/0 < 1.000 & HAC Sharpe > +0.20
-    sweet = Rectangle((0.985, 0.20), 0.015, 0.24, facecolor=MINT, alpha=0.07, edgecolor=MINT, lw=1.0, ls="--", zorder=1)
+    # Sweet spot shaded region: DA >= 52.0% & HAC Sharpe >= +0.20
+    sweet = Rectangle((52.0, 0.20), 4.2, 0.24, facecolor=MINT, alpha=0.07, edgecolor=MINT, lw=1.0, ls="--", zorder=1)
     ax.add_patch(sweet)
     ax.text(
-        0.9925,
-        0.415,
-        "PRODUCTION\nFRONTIER",
+        56.02,
+        0.214,
+        "PRODUCTION FRONTIER\n(DA ≥ 52% · HAC SR ≥ +0.20)",
         color=MINT,
-        fontsize=8.3,
+        fontsize=7.9,
         fontweight="bold",
-        ha="center",
-        va="top",
+        ha="right",
+        va="bottom",
         alpha=0.88,
         zorder=2,
     )
 
     # Reference axes
-    ax.axvline(1.000, color=TEXT_MUTED, lw=1.0, ls="--", alpha=0.55, zorder=1)
+    ax.axvline(50.0, color=TEXT_MUTED, lw=1.0, ls="--", alpha=0.55, zorder=1)
     ax.axhline(0.000, color=TEXT_MUTED, lw=1.0, ls="--", alpha=0.45, zorder=1)
-    ax.text(1.001, -0.325, "Naive-Zero\n(MAE/0 = 1.000)", color=TEXT_MUTED, fontsize=8.0, ha="right", va="bottom", alpha=0.8)
+    ax.text(49.88, -0.324, "Coin Flip\n(DA = 50.0%)", color=TEXT_MUTED, fontsize=8.0, ha="right", va="bottom", alpha=0.8)
 
     # 1. TFT-ASRO Family (Copper comet tail)
-    tft_x = [1.0116, 1.0008, 1.0062, 0.9955, 0.9944]
+    tft_x = [45.6, 48.2, 52.1, 52.6, 54.2]
     tft_y = [-0.252, -0.241, 0.176, 0.280, 0.351]
     tft_g = [1, 2, 4, 4, 6]
     tft_sz = [55 + 24 * g for g in tft_g]
     draw_comet_trajectory(ax, tft_x, tft_y, COPPER, sizes=tft_sz, highlight_last=True, zorder=4)
 
-    _annotate(ax, "TFT + 30 Macro/COT\n(1/8 gate, DA 45.6%)", (tft_x[0], tft_y[0]), (-14, -22), COPPER, fontsize=7.9, ha="right", arrow=True)
-    _annotate(ax, "Panel-TFT 15y\n(2/8 gate)", (tft_x[1], tft_y[1]), (14, -10), COPPER, fontsize=7.9, ha="left", arrow=True)
-    _annotate(ax, "Modern TFT 15y Exp\n(4/8 gate)", (tft_x[2], tft_y[2]), (-16, 16), COPPER, fontsize=8.0, ha="right", arrow=True)
-    _annotate(ax, "Modern TFT-ASRO 5y\n(4/8 gate, MAE 0.9955)", (tft_x[3], tft_y[3]), (16, -22), COPPER, fontsize=8.0, ha="left", arrow=True)
+    _annotate(ax, "TFT + 30 Macro/COT\n(1/8 gate · MAE/0 1.012)", (tft_x[0], tft_y[0]), (12, 18), COPPER, fontsize=7.8, ha="left", arrow=True)
+    _annotate(ax, "Panel-TFT 15y\n(2/8 gate)", (tft_x[1], tft_y[1]), (14, -10), COPPER, fontsize=7.8, ha="left", arrow=True)
+    _annotate(ax, "Modern TFT 15y Exp\n(4/8 gate)", (tft_x[2], tft_y[2]), (-18, 18), COPPER, fontsize=7.9, ha="right", arrow=True)
+    _annotate(ax, "Modern TFT-ASRO 5y\n(4/8 gate · MAE/0 0.996)", (tft_x[3], tft_y[3]), (-18, 14), COPPER, fontsize=7.9, ha="right", arrow=True)
     _annotate(
         ax,
-        "TFT-ASRO + Chronos-2\n★ 6/8 gate · SR +0.351 · MAE 0.9944",
+        "TFT-ASRO + Chronos-2 ★\n6/8 gate · SR +0.351 · MAE/0 0.994 (#1)",
         (tft_x[4], tft_y[4]),
-        (-18, 14),
+        (-6, 18),
         "#F6C497",
-        fontsize=8.6,
+        fontsize=8.5,
         weight="bold",
         ha="right",
         arrow=True,
     )
 
     # 2. Foundation Model Family (Sapphire comet tail)
-    fnd_x = [1.0035, 1.0355, 1.0272, 1.0315]
-    fnd_y = [0.024, 0.039, 0.120, 0.199]
-    fnd_g = [6, 5, 7, 7]
+    fnd_x = [50.7, 50.9, 52.3, 52.7]
+    fnd_y = [0.039, 0.024, 0.120, 0.199]
+    fnd_g = [5, 6, 7, 7]
     fnd_sz = [55 + 24 * g for g in fnd_g]
     draw_comet_trajectory(ax, fnd_x, fnd_y, SAPPHIRE, sizes=fnd_sz, highlight_last=False, zorder=3)
 
-    _annotate(ax, "TimesFM 2.5\n(200M ZS, 6/8)", (fnd_x[0], fnd_y[0]), (-20, -24), SAPPHIRE, fontsize=7.9, ha="right", arrow=True)
-    _annotate(ax, "Chronos-2 + Core5 Cov\n(5/8 gate)", (fnd_x[1], fnd_y[1]), (0, -28), SAPPHIRE, fontsize=7.9, ha="center", arrow=True)
-    _annotate(ax, "Chronos-Bolt Small\n(7/8 gate)", (fnd_x[2], fnd_y[2]), (14, -6), SAPPHIRE, fontsize=7.9, ha="left", arrow=True)
-    _annotate(ax, "Chronos-2 Univariate\n(120M ZS · 7/8 gate)", (fnd_x[3], fnd_y[3]), (0, 18), "#93C5FD", fontsize=8.2, weight="bold", ha="center", arrow=True)
+    _annotate(ax, "Chronos-2 + Core5 Cov\n(5/8 gate)", (fnd_x[0], fnd_y[0]), (-6, 44), SAPPHIRE, fontsize=7.7, ha="right", arrow=True)
+    _annotate(ax, "TimesFM 2.5\n(200M ZS, 6/8)", (fnd_x[1], fnd_y[1]), (14, -26), SAPPHIRE, fontsize=7.7, ha="left", arrow=True)
+    _annotate(ax, "Chronos-Bolt Small\n(7/8 gate)", (fnd_x[2], fnd_y[2]), (16, -10), SAPPHIRE, fontsize=7.8, ha="left", arrow=True)
+    _annotate(ax, "Chronos-2 Univariate\n(120M ZS · 7/8 gate)", (fnd_x[3], fnd_y[3]), (16, 2), "#93C5FD", fontsize=8.1, weight="bold", ha="left", arrow=True)
 
     # 3. Tabular GBDT / Linear Family (Mint comet tail)
-    tab_x = [1.0045, 1.0035, 1.0136]
-    tab_y = [-0.023, 0.068, 0.112]
+    tab_x = [49.7, 50.0, 51.2]
+    tab_y = [0.112, -0.023, 0.068]
     tab_g = [2, 2, 2]
     tab_sz = [55 + 24 * g for g in tab_g]
     draw_comet_trajectory(ax, tab_x, tab_y, MINT, sizes=tab_sz, highlight_last=False, zorder=2)
 
-    _annotate(ax, "LightGBM Q\n(2/8)", (tab_x[0], tab_y[0]), (14, -14), MINT, fontsize=7.8, ha="left", arrow=True)
-    _annotate(ax, "CatBoost Q\n(2/8)", (tab_x[1], tab_y[1]), (14, 14), MINT, fontsize=7.8, ha="left", arrow=True)
-    _annotate(ax, "Ridge VolNorm\n(2/8)", (tab_x[2], tab_y[2]), (-14, 16), MINT, fontsize=7.9, ha="right", arrow=True)
+    _annotate(ax, "Ridge VolNorm\n(2/8)", (tab_x[0], tab_y[0]), (-16, 16), MINT, fontsize=7.8, ha="right", arrow=True)
+    _annotate(ax, "LightGBM Q\n(2/8)", (tab_x[1], tab_y[1]), (-16, -12), MINT, fontsize=7.8, ha="right", arrow=True)
+    _annotate(ax, "CatBoost Q\n(2/8)", (tab_x[2], tab_y[2]), (14, 14), MINT, fontsize=7.8, ha="left", arrow=True)
 
     # 4. Standalone Baselines (Coral, intentionally unconnected)
     base_pts = [
-        ("Theta 126d\n(Statistical, 4/8)", 1.0036, -0.109, 4, (14, -10), "left"),
-        ("PatchTST Micro\n(4/8 gate)", 1.0451, -0.072, 4, (0, -24), "center"),
-        ("DLinear Quantile\n(4/8 gate, 1.080)", 1.0796, -0.028, 4, (14, 16), "left"),
+        ("PatchTST Micro\n(4/8 gate)", 48.2, -0.072, 4, (-14, -18), "right"),
+        ("DLinear Quantile\n(4/8 gate · MAE/0 1.080)", 48.6, -0.028, 4, (-14, 16), "right"),
+        ("Theta 126d\n(Statistical, 4/8)", 50.1, -0.109, 4, (14, -10), "left"),
     ]
     for lbl, bx, by, bg, offset, ha in base_pts:
         ax.scatter(
@@ -287,14 +287,14 @@ def build_5d_evolution_chart(out_path: Path) -> None:
             linewidths=1.1,
             zorder=5,
         )
-        _annotate(ax, lbl, (bx, by), offset, CORAL, fontsize=7.9, ha=ha, arrow=True)
+        _annotate(ax, lbl, (bx, by), offset, CORAL, fontsize=7.8, ha=ha, arrow=True)
 
-    # Dec 2026 Chronos-3 NO-GO Callout Box (bottom-left empty area)
+    # Dec 2026 Chronos-3 NO-GO Callout Box (bottom-right open area)
     box = FancyBboxPatch(
-        (1.031, -0.308),
-        0.050,
-        0.132,
-        boxstyle="round,pad=0.002,rounding_size=0.004",
+        (51.65, -0.308),
+        4.15,
+        0.135,
+        boxstyle="round,pad=0.015,rounding_size=0.025",
         facecolor="#131C2E",
         edgecolor=SAPPHIRE,
         linewidth=1.0,
@@ -303,25 +303,25 @@ def build_5d_evolution_chart(out_path: Path) -> None:
     )
     ax.add_patch(box)
     ax.text(
-        1.056,
-        -0.194,
+        53.725,
+        -0.193,
         "DEC 2026 AUDIT  ·  CHRONOS-3 → NO-GO",
         color="#93C5FD",
-        fontsize=8.3,
+        fontsize=8.2,
         fontweight="bold",
         ha="center",
         va="top",
         zorder=7,
     )
     ax.text(
-        1.056,
+        53.725,
         -0.226,
         "Tested small (156M), base (473M), large (1.5B)\n"
         "+ macro/phys covariates & max/min aggregation.\n"
         "Rejected: CSCV PBO 0.74 · CPU 3.6–7.8 GB RAM\n"
         "· cov eroded TFT orthogonality · MCS parity.",
         color=TEXT_MUTED,
-        fontsize=7.7,
+        fontsize=7.6,
         ha="center",
         va="top",
         linespacing=1.42,
@@ -348,7 +348,7 @@ def build_5d_evolution_chart(out_path: Path) -> None:
     )
     leg.set_zorder(9)
 
-    ax.set_xlabel("Pooled MAE / Naive Zero Ratio   (Lower = Better  →)", color=TEXT_PRIMARY, fontsize=10.5, labelpad=10, fontweight="medium")
+    ax.set_xlabel("Pooled Directional Accuracy (%)   (Higher = Better  →)", color=TEXT_PRIMARY, fontsize=10.5, labelpad=10, fontweight="medium")
     ax.set_ylabel("Annualized 5D HAC Sharpe Ratio  (√52 Newey-West)", color=TEXT_PRIMARY, fontsize=10.5, labelpad=10, fontweight="medium")
     fig.suptitle(
         "Terra Rara  |  5D Model Family Evolution Frontier (2,000 OOS Days, 8 Purged Folds)",
@@ -360,9 +360,9 @@ def build_5d_evolution_chart(out_path: Path) -> None:
     fig.text(
         0.5,
         0.918,
-        "Same-family generations connected by comet-tail trajectories; distinct families plotted separately · Marker size = strict Quality Gate passes (/8)",
+        "Higher = better on both axes (DA % × Risk-Adjusted Return) · Distinct families separated · Marker size = strict Quality Gate passes (/8)",
         color=TEXT_MUTED,
-        fontsize=9.4,
+        fontsize=9.3,
         ha="center",
     )
 
@@ -384,76 +384,91 @@ def build_long_term_evolution_chart(out_path: Path) -> None:
     _style_axes(ax_r)
 
     # -----------------------------------------------------------------------
-    # LEFT PANEL: Structural Horizon Comet-Tail Evolution (PF vs Gate Score)
+    # LEFT PANEL: Pure Economic Comet-Tail Evolution (DA % vs Non-Overlapping Sharpe)
     # -----------------------------------------------------------------------
-    ax_l.set_xlim(0.92, 3.88)
-    ax_l.set_ylim(59, 108)
-    ax_l.axhline(70.0, color=TEXT_MUTED, lw=0.9, ls="--", alpha=0.45, zorder=1)
-    ax_l.text(3.84, 68.7, "Gate Score Reference (70)", color=TEXT_MUTED, fontsize=7.6, ha="right", va="top", alpha=0.8)
+    ax_l.set_xlim(51.8, 61.8)
+    ax_l.set_ylim(-0.36, 1.08)
+    sweet_l = Rectangle((58.0, 0.40), 3.8, 0.68, facecolor=MINT, alpha=0.06, edgecolor=MINT, lw=0.9, ls="--", zorder=1)
+    ax_l.add_patch(sweet_l)
+    ax_l.text(
+        59.9,
+        1.045,
+        "ECONOMIC FRONTIER\n(DA ≥ 58% · NOSh ≥ +0.40)",
+        color=MINT,
+        fontsize=7.7,
+        fontweight="bold",
+        ha="center",
+        va="top",
+        alpha=0.86,
+        zorder=2,
+    )
+    ax_l.axhline(0.0, color=TEXT_MUTED, lw=0.9, ls="--", alpha=0.50, zorder=1)
+    ax_l.axvline(50.0, color=TEXT_MUTED, lw=0.9, ls="--", alpha=0.35, zorder=1)
+    ax_l.text(52.0, 0.022, "Breakeven (NOSh = 0.00)", color=TEXT_MUTED, fontsize=7.5, ha="left", va="bottom", alpha=0.78)
 
-    # 20D Horizon Family (Copper comet tail)
-    x20, y20 = [1.44, 1.53], [80.0, 85.6]
-    draw_comet_trajectory(ax_l, x20, y20, COPPER, sizes=[105, 150], highlight_last=True, zorder=4)
-    _annotate(ax_l, "20D Old v5\n(CatBoost 0.30, Gate 80.0)", (x20[0], y20[0]), (14, -12), COPPER, fontsize=7.8, ha="left", arrow=True)
+    # 20D Horizon Family (Copper comet tail, size ~ PF)
+    x20, y20 = [57.92, 58.60], [0.718, 0.907]
+    draw_comet_trajectory(ax_l, x20, y20, COPPER, sizes=[95, 130], highlight_last=True, zorder=4)
+    _annotate(ax_l, "20D Old v5\n(CB 0.30 · PF 1.44)", (x20[0], y20[0]), (-14, -12), COPPER, fontsize=7.7, ha="right", arrow=True)
     _annotate(
         ax_l,
-        "20D v5 + Arb / LGBM ★\nGate 85.6 · 0 warns · NOSh +0.91",
+        "20D v5 + Arb / LGBM ★\nNOSh +0.91 · PF 1.53 · Gate 85.6",
         (x20[1], y20[1]),
-        (12, 16),
+        (-16, 16),
         "#F6C497",
-        fontsize=8.3,
+        fontsize=8.0,
         weight="bold",
-        ha="left",
+        ha="right",
         arrow=True,
     )
 
-    # 60D Horizon Family (Mint comet + dashed NO-GO branches)
-    x60_base, y60_base = 1.74, 72.9
+    # 60D Horizon Family (Mint comet tail + dashed NO-GO branches)
+    x60, y60 = [59.68, 58.53], [0.433, 0.495]
     nogo_60 = [
-        ("60D Lead60+Ridge\n(NO-GO, Gate 65.2)", 1.17, 65.2, (0, -24), "center"),
-        ("60D HybPool\n(NO-GO, Gate 72.9)", 1.49, 72.9, (-10, 18), "center"),
+        ("60D Lead60+Ridge\n(NO-GO · PF 1.06)", 53.46, -0.059, (0, -24), "center"),
+        ("60D T50/L35\n(NO-GO · PF 1.83)", 57.83, -0.239, (-12, -16), "right"),
     ]
     for lbl, nx, ny, off, ha in nogo_60:
-        ax_l.plot([x60_base, nx], [y60_base, ny], color=CORAL, ls="--", lw=1.2, alpha=0.65, zorder=2)
+        ax_l.plot([x60[1], nx], [y60[1], ny], color=CORAL, ls="--", lw=1.2, alpha=0.65, zorder=2)
         ax_l.scatter([nx], [ny], s=75, marker="x", color=CORAL, linewidths=2.0, zorder=4)
         _annotate(ax_l, lbl, (nx, ny), off, CORAL, fontsize=7.6, ha=ha, arrow=False)
 
-    ax_l.scatter([x60_base], [y60_base], s=150 * 2.9, color=MINT, alpha=0.18, edgecolors="none", zorder=3)
-    ax_l.scatter([x60_base], [y60_base], s=150 * 1.45, marker="*", color=MINT, edgecolors="#FFFFFF", linewidths=0.9, zorder=5)
+    draw_comet_trajectory(ax_l, x60, y60, MINT, sizes=[105, 130], highlight_last=True, zorder=4)
+    _annotate(ax_l, "60D Old v5 (γ=0.40)\n(DA 59.7% · PF 1.77)", (x60[0], y60[0]), (14, -30), MINT, fontsize=7.5, ha="left", arrow=True)
     _annotate(
         ax_l,
-        "60D v5 + Seasonality ★\nPF 1.74 · Gate 72.9 · NOSh +0.49\n(Live DB Gate 78.3, Tiny 40.2%)",
-        (x60_base, y60_base),
-        (16, -8),
+        "60D v5 + Seasonality ★\nNOSh +0.49 · PF 1.74\nHAC +0.235",
+        (x60[1], y60[1]),
+        (-20, 8),
         "#86EFAC",
-        fontsize=8.1,
+        fontsize=7.9,
         weight="bold",
-        ha="left",
+        ha="right",
         arrow=True,
     )
 
-    # 120D Horizon Family (Violet comet tail)
-    x120, y120 = [3.50, 3.02], [100.0, 99.2]
-    draw_comet_trajectory(ax_l, x120, y120, VIOLET, sizes=[105, 150], highlight_last=True, zorder=4)
+    # 120D Horizon Family (Violet comet tail, larger markers reflect PF ~3.1)
+    x120, y120 = [57.34, 59.82], [0.085, 0.493]
+    draw_comet_trajectory(ax_l, x120, y120, VIOLET, sizes=[135, 175], highlight_last=True, zorder=4)
     _annotate(
         ax_l,
-        "120D Dead FRED OECD\n(NaN '24–'26 · NOSh +0.39 · 2/6 sl)",
+        "120D Dead FRED OECD\n(NaN '24–'26 · NOSh +0.09 · PF 3.07)",
         (x120[0], y120[0]),
-        (-18, 22),
+        (-16, -24),
         VIOLET,
-        fontsize=7.7,
-        ha="center",
+        fontsize=7.6,
+        ha="right",
         arrow=True,
     )
     _annotate(
         ax_l,
-        "120D Live OECD SDMX ★\nNOSh +0.39 → +0.60 · DA 59.8%\nGate 99.2 · Live 2026-11 data (3/6 sl)",
+        "120D Live OECD SDMX ★\nDA 59.8% · NOSh +0.49\nPF 3.18 · Gate 100.0",
         (x120[1], y120[1]),
-        (-18, -26),
+        (0, 34),
         "#DDD6FE",
-        fontsize=8.2,
+        fontsize=8.0,
         weight="bold",
-        ha="right",
+        ha="center",
         arrow=True,
     )
 
@@ -468,15 +483,15 @@ def build_long_term_evolution_chart(out_path: Path) -> None:
         frameon=True,
         facecolor="#0F172A",
         edgecolor=SPINE_COLOR,
-        fontsize=8.1,
+        fontsize=8.0,
         labelcolor=TEXT_PRIMARY,
         borderpad=0.65,
     )
     leg_l.set_zorder(9)
 
     ax_l.set_title("15Y Purged Walk-Forward Evolution (Real LightGBM 4.7.0)", color=TEXT_PRIMARY, fontsize=11.0, fontweight="bold", pad=12)
-    ax_l.set_xlabel("Scenario Profit Factor  (Higher = Better  →)", color=TEXT_PRIMARY, fontsize=10.0, labelpad=9)
-    ax_l.set_ylabel("Strict Quality Gate Score  (/100)", color=TEXT_PRIMARY, fontsize=10.0, labelpad=9)
+    ax_l.set_xlabel("Out-of-Sample Directional Accuracy (%)   (Higher = Better  →)", color=TEXT_PRIMARY, fontsize=10.0, labelpad=9)
+    ax_l.set_ylabel("Non-Overlapping Sharpe Ratio  (15Y Purged WF)", color=TEXT_PRIMARY, fontsize=10.0, labelpad=9)
 
     # -----------------------------------------------------------------------
     # RIGHT PANEL: Strictly Causal Real-Time Zero-Leakage Replay (mut_diff=0)
@@ -490,9 +505,9 @@ def build_long_term_evolution_chart(out_path: Path) -> None:
     ]
     dir_vals = [59.8, 58.3, 67.3, 62.5, 68.0]
     pi80_vals = [79.2, 66.7, 86.5, 84.6, 80.0]
-    rh40_vals = [22.1, 25.0, 26.9, 24.0, 40.0]
+    rh40_vals = [25.3, 25.0, 26.9, 24.0, 40.0]
     callouts = [
-        "NOSh +0.60\nPF 3.02 · Gate 99.2",
+        "NOSh +0.49\nPF 3.18 · Gate 100.0",
         "NetSh8 +0.17\nPF8 1.23 · +11.1%",
         "NetSh8 +0.66 (min +0.03)\nPF8 2.21 · +12.9%",
         "NetSh8 +0.73 (min +0.01)\nPF8 2.37 · +33.0%",
