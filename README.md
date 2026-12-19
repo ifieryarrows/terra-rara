@@ -366,6 +366,22 @@ Rather than choosing model families or hyperparameters from single runs, we eval
   <img src="docs/assets/amplitude-polarity-audit.png" alt="Modern Regime Polarity Balance & Amplitude Recovery Audit" width="100%" />
 </p>
 
+#### Model Family Evolution Trajectories (5D & Long-Term 20D / 60D / 120D)
+
+Inspired by generation-by-generation frontier plots, each **model family** is traced along its own tapered comet-tail trajectory (distinct families are never connected across arcs), generated reproducibly by `backend/scripts/generate_readme_evolution_charts.py`:
+
+<p align="center">
+  <img src="docs/assets/model-family-evolution-5d.png" alt="5D Model Family Evolution Frontier (Comet-Tail Trajectories)" width="100%" />
+</p>
+
+<p align="center">
+  <img src="docs/assets/long-term-evolution-frontier.png" alt="Long-Term Structural Engine (20D / 60D / 120D) Family Evolution & Zero-Leakage Audit" width="100%" />
+</p>
+
+- **Separated 5D Family Trajectories & Dec 2026 `Chronos-3` Audit (`NO-GO`):** The `TFT-ASRO` trajectory (`+30 Macro/COT` → `Panel-TFT` → `Modern TFT 15y Exp` → `Modern TFT-ASRO 5y` → `TFT-ASRO + Chronos-2 ★`) sweeps cleanly into the production frontier (`MAE/0 = 0.9944`, `HAC SR = +0.351`, `6/8` gates), separate from zero-shot foundation (`TimesFM 2.5` → `Chronos-2 + Cov` → `Chronos-Bolt` → `Chronos-2 Univariate`), tabular GBDT/linear, and standalone baselines. A separate Dec 2026 evaluation of `Chronos-3` (`156M–1.5B`, covariates, `max`/`min` aggregation) returned **`NO-GO`** (`CSCV PBO = 0.74`, `3.6–7.8 GB` CPU RAM, covariate orthogonality erosion, and `MCS` parity with `Chronos-2` + Asymmetric CQR).
+- **Long-Term `20D / 60D / 120D` Parity Verification (Real `LightGBM 4.7.0` + Zero-Leakage Replay):** Evaluated under strictly causal expanding-origin chronological slice replay (`<= t` truncation, unsettled target masking `> t - H`, mutant check `mut_diff = 0.0`, `8bp` net costs): `20D` (`TabM 0.50 / LGBM 0.20 / Ridge 0.30` + COMEX–LME arb) reaches `Gate 85.6` (`0` warnings) and `17/25 (68.0%)` non-overlapping slices (`NetSh8 +1.13`, `PF8 2.38`, `RH40 40.0%`); `60D` (`TabM 0.30 / LGBM 0.55 / Theta 0.15` + `season_sin`) achieves positive Sharpe on all 12 weekly offsets (`2Y min +0.01`, `1Y min +0.03`, `R² +0.152/+0.186`); rejected `NO-GO` branches (`Lead60+Ridge`, `HybPool`) are dashed away explicitly.
+- **Live Physical & Macro Data Resilience:** `lme_warehouse_data` is persisted in PostgreSQL (`2011–2026`, `4,036` weekday rows with `IS DISTINCT FROM` delta-only upserts & savepoint isolation), and `120D` replaces discontinued FRED `OECD CLI` series (frozen at `2024-01`) with the free official **OECD SDMX API** (`2010-01` → `2026-11`), lifting `120D` non-overlapping Sharpe from `+0.39` to `+0.60` (`Gate 99.2`, `PF 3.02`).
+
 <details>
 <summary><strong>Full 29-Model Benchmark Leaderboard &amp; What Failed vs. What Worked (Expand)</strong></summary>
 
