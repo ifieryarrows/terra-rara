@@ -445,21 +445,88 @@ def _load_fred_cache(series_id: str) -> pd.DataFrame:
         return pd.DataFrame()
 
 
+OECD_SDMX_CLI_URL = (
+    "https://sdmx.oecd.org/public/rest/data/"
+    "OECD.SDD.STES,DSD_STES@DF_CLI,/USA+CHN.M.LI...AA...H"
+)
+OECD_CLI_SERIES_MAP: dict[str, str] = {
+    "USA": "USALOLITONOSTSAM",
+    "CHN": "CHNLOLITONOSTSAM",
+}
+
+
+def fetch_oecd_cli_frames(
+    *,
+    start_period: str = "2010-01",
+    timeout_seconds: float = 15.0,
+) -> dict[str, pd.DataFrame]:
+    """Fetch live USA and China CLI series from OECD SDMX API (free, zero-key, fail-open).
+
+    Returns ``{fred_series_id: DataFrame[date, value]}`` so downstream lag alignment
+    (``FRED_SERIES_LAG_DAYS`` +45d) applies identically to the historical FRED series
+    that stopped updating after January 2024.
+    """
+    import requests
+
+    out: dict[str, pd.DataFrame] = {}
+    headers = {"User-Agent": "CopperMind/1.0 (Commodity Research)"}
+    try:
+        resp = requests.get(
+            OECD_SDMX_CLI_URL,
+            params={"startPeriod": start_period, "format": "csvfilewithlabels"},
+            headers=headers,
+            timeout=timeout_seconds,
+        )
+        if resp.status_code != 200 or not resp.text:
+            return out
+        raw = pd.read_csv(io.StringIO(resp.text))
+        if not {"REF_AREA", "TIME_PERIOD", "OBS_VALUE"}.issubset(raw.columns):
+            return out
+        for area, series_id in OECD_CLI_SERIES_MAP.items():
+            sub = raw.loc[raw["REF_AREA"] == area, ["TIME_PERIOD", "OBS_VALUE"]]
+            if sub.empty:
+                continue
+            cand = pd.DataFrame(
+                {
+                    "date": pd.to_datetime(sub["TIME_PERIOD"].astype(str) + "-01", errors="coerce"),
+                    "value": pd.to_numeric(sub["OBS_VALUE"], errors="coerce"),
+                }
+            )
+            cand = (
+                cand.dropna(subset=["date", "value"])
+                .drop_duplicates(subset=["date"], keep="last")
+                .sort_values("date")
+                .reset_index(drop=True)
+            )
+            if not cand.empty:
+                out[series_id] = cand
+    except Exception as exc:
+        logger.debug("Optional OECD SDMX CLI fetch skipped (fail-open): %s", exc)
+    return out
+
+
 def fetch_fred_macro_frames(
     series_ids: Iterable[str] = tuple(FRED_SERIES_LAG_DAYS.keys()),
     *,
     timeout_seconds: float = 15.0,
 ) -> dict[str, pd.DataFrame]:
-    """Fetch optional FRED macro series via official JSON API (with CSV + disk fallback), fail-open."""
+    """Fetch optional FRED macro series via official JSON API (with OECD SDMX CLI, CSV & disk fallback), fail-open."""
     import requests
 
     api_key = _resolve_fred_api_key()
     headers = {"User-Agent": "CopperMind/1.0 (Commodity Research)"}
+    series_list = list(series_ids)
+    oecd_frames: dict[str, pd.DataFrame] = {}
+    if any(sid in OECD_CLI_SERIES_MAP.values() for sid in series_list):
+        oecd_frames = fetch_oecd_cli_frames(timeout_seconds=timeout_seconds)
     frames: dict[str, pd.DataFrame] = {}
 
-    for series_id in series_ids:
+    for series_id in series_list:
         df = pd.DataFrame()
-        if api_key:
+        oecd_cand = oecd_frames.get(series_id)
+        if oecd_cand is not None and not oecd_cand.empty:
+            df = oecd_cand
+        elif api_key:
             try:
                 resp = requests.get(
                     "https://api.stlouisfed.org/fred/series/observations",
@@ -998,6 +1065,7 @@ def load_long_term_weekly_panel(
     *,
     allow_network: bool = True,
     lookback_years: int = 15,
+    persist_physical_to_db: bool = False,
 ) -> LongTermPanelBundle:
     """Load 10-15Y copper/macro/physical weekly feature panel from yfinance + DB + FRED + Westmetall + CFTC."""
     canonical_target = canonicalize_instrument_symbol(target_symbol)
@@ -1038,6 +1106,7 @@ def load_long_term_weekly_panel(
     fred_frames = fetch_fred_macro_frames() if allow_network else None
     lme_frame = None
     cot_frame = None
+    start_yr = max(2008, datetime.now(timezone.utc).year - int(lookback_years))
     if allow_network:
         try:
             from deep_learning.data.physical_feeds import (
@@ -1045,11 +1114,23 @@ def load_long_term_weekly_panel(
                 fetch_westmetall_lme_copper,
             )
 
-            start_yr = max(2008, datetime.now(timezone.utc).year - int(lookback_years))
-            lme_frame = fetch_westmetall_lme_copper(start_year=start_yr)
+            lme_frame = fetch_westmetall_lme_copper(
+                start_year=start_yr,
+                session=session,
+                persist_to_db=bool(persist_physical_to_db),
+            )
             cot_frame = fetch_cftc_copper_cot()
         except Exception as exc:
             logger.debug("Optional physical/COT fetch skipped (fail-open): %s", exc)
+    elif session is not None:
+        try:
+            from deep_learning.data.physical_feeds import load_lme_warehouse_from_db
+
+            db_lme = load_lme_warehouse_from_db(session, start_year=start_yr)
+            if not db_lme.empty:
+                lme_frame = db_lme
+        except Exception as exc:
+            logger.debug("Offline LME DB load skipped (fail-open): %s", exc)
 
     return build_long_term_feature_panel(
         combined,

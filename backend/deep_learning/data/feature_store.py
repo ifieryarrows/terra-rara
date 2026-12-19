@@ -893,6 +893,8 @@ def build_tft_dataframe(
             phys_lme_raw = fetch_westmetall_lme_copper(
                 start_year=max(2008, int(start_date.year) - 1),
                 end_year=int(end_date.year),
+                session=session,
+                persist_to_db=False,
             )
         except Exception as exc:
             logger.debug("Public Westmetall LME fetch skipped (fail-open): %s", exc)

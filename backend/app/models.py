@@ -637,6 +637,9 @@ class LMEWarehouseData(Base):
     cancelled_warrants_tonnes = Column(Float, nullable=True)
     on_warrant_tonnes = Column(Float, nullable=True)
     cancelled_ratio = Column(Float, nullable=True)
+    cash_usd_t = Column(Float, nullable=True)
+    three_month_usd_t = Column(Float, nullable=True)
+    cash_3m_spread_pct = Column(Float, nullable=True)
 
     fetched_at = Column(DateTime(timezone=True), nullable=False, default=_utcnow)
 

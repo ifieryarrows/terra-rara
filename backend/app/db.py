@@ -5,6 +5,7 @@ SQLite with WAL mode for concurrent read/write support.
 
 import importlib.util
 import logging
+import re
 from contextlib import contextmanager
 from typing import Any, Generator, Optional
 
@@ -280,31 +281,67 @@ def get_db() -> Generator[Session, None, None]:
         session.close()
 
 
+_SQL_IDENTIFIER_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+_SQL_COLUMN_TYPE_RE = re.compile(
+    r"^[A-Za-z][A-Za-z0-9_ ]*(?:\(\d+(?:,\s*\d+)?\))?"
+    r"(?:\s+DEFAULT\s+(?:TRUE|FALSE|-?\d+(?:\.\d+)?|'[A-Za-z0-9_.-]+'))?$",
+    re.IGNORECASE,
+)
+
+
+def _validate_sql_identifier(name: str, kind: str = "identifier") -> str:
+    if not isinstance(name, str) or not _SQL_IDENTIFIER_RE.fullmatch(name):
+        raise ValueError(f"Invalid SQL {kind}: {name!r}")
+    return name
+
+
+def _validate_sql_column_type(col_type: str) -> str:
+    if not isinstance(col_type, str):
+        raise ValueError(f"Invalid SQL column type: {col_type!r}")
+    cleaned = col_type.strip()
+    if (
+        not cleaned
+        or ";" in cleaned
+        or "--" in cleaned
+        or "/*" in cleaned
+        or "*/" in cleaned
+        or not _SQL_COLUMN_TYPE_RE.fullmatch(cleaned)
+    ):
+        raise ValueError(f"Invalid SQL column type: {col_type!r}")
+    return cleaned
+
+
 def _sqlite_columns(conn, table_name: str) -> set[str]:
-    result = conn.execute(text(f"PRAGMA table_info({table_name})"))
+    safe_table = _validate_sql_identifier(table_name, "table name")
+    result = conn.execute(text(f'PRAGMA table_info("{safe_table}")'))
     return {row[1] for row in result.fetchall()}
 
 
 def _ensure_columns(conn, table_name: str, columns, is_sqlite: bool) -> None:
+    safe_table = _validate_sql_identifier(table_name, "table name")
     if is_sqlite:
-        existing = _sqlite_columns(conn, table_name)
+        existing = _sqlite_columns(conn, safe_table)
         if not existing:
-            raise RuntimeError(f"Expected table {table_name} to exist before migration")
+            raise RuntimeError(f"Expected table {safe_table} to exist before migration")
         for column_name, _pg_type, sqlite_type in columns:
-            if column_name not in existing:
+            safe_col = _validate_sql_identifier(column_name, "column name")
+            safe_type = _validate_sql_column_type(sqlite_type)
+            if safe_col not in existing:
                 conn.execute(
                     text(
-                        f"ALTER TABLE {table_name} "
-                        f"ADD COLUMN {column_name} {sqlite_type}"
+                        f'ALTER TABLE "{safe_table}" '
+                        f'ADD COLUMN "{safe_col}" {safe_type}'
                     )
                 )
         return
 
     for column_name, pg_type, _sqlite_type in columns:
+        safe_col = _validate_sql_identifier(column_name, "column name")
+        safe_type = _validate_sql_column_type(pg_type)
         conn.execute(
             text(
-                f"ALTER TABLE {table_name} "
-                f"ADD COLUMN IF NOT EXISTS {column_name} {pg_type}"
+                f'ALTER TABLE "{safe_table}" '
+                f'ADD COLUMN IF NOT EXISTS "{safe_col}" {safe_type}'
             )
         )
 
@@ -408,6 +445,22 @@ def _ensure_postgres_rls(conn, is_sqlite: bool) -> None:
             logger.info("Security guard: Enabled RLS on public.%s", table_name)
 
 
+def _ensure_lme_warehouse_schema(conn, is_sqlite: bool) -> None:
+    """Add Westmetall cash/3M/spread columns to legacy lme_warehouse_data tables."""
+    if not inspect(conn).has_table("lme_warehouse_data"):
+        return
+    _ensure_columns(
+        conn,
+        "lme_warehouse_data",
+        [
+            ("cash_usd_t", "DOUBLE PRECISION", "FLOAT"),
+            ("three_month_usd_t", "DOUBLE PRECISION", "FLOAT"),
+            ("cash_3m_spread_pct", "DOUBLE PRECISION", "FLOAT"),
+        ],
+        is_sqlite,
+    )
+
+
 def _run_migrations(engine):
     """
     Run necessary database migrations for schema changes.
@@ -488,6 +541,17 @@ def _run_migrations(engine):
             conn.rollback()
             logger.exception("Migration failed for TFT model promotion schema")
             raise
+
+        try:
+            _ensure_lme_warehouse_schema(conn, is_sqlite)
+            conn.commit()
+            logger.info("Migration: Ensured LME warehouse cash/3M/spread schema exists")
+        except Exception as e:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+            logger.debug(f"Migration check for lme_warehouse_data columns: {e}")
 
         # Only a missing snapshot table is tolerated (init_db creates it before
         # migrations run, but ad-hoc migration passes must not fail on it);

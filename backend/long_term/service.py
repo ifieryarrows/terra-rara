@@ -23,6 +23,7 @@ def generate_long_term_outlook_report(
     *,
     allow_network: bool = True,
     lookback_years: int = 15,
+    persist_physical_to_db: bool = False,
 ) -> LongTermOutlookResponse:
     """Compute a complete 20D/60D outlook snapshot and purged walk-forward validation."""
     from long_term.backtest import run_purged_walk_forward_suite
@@ -35,6 +36,7 @@ def generate_long_term_outlook_report(
         target_symbol=canonical_symbol,
         allow_network=allow_network,
         lookback_years=lookback_years,
+        persist_physical_to_db=persist_physical_to_db,
     )
     validation = run_purged_walk_forward_suite(panel_bundle.panel)
     return fit_and_predict_long_term_outlook(
@@ -60,6 +62,7 @@ def run_long_term_outlook_stage(
             session=session,
             symbol=canonical_symbol,
             allow_network=allow_network,
+            persist_physical_to_db=bool(commit),
         )
         if response.status != "ok" or not response.as_of_date:
             return {

@@ -161,14 +161,286 @@ def _year_frame_from_cache(cache_file: Path) -> pd.DataFrame:
         return pd.DataFrame()
 
 
+def load_lme_warehouse_from_db(
+    session: Any,
+    *,
+    start_year: int = 2008,
+    end_year: Optional[int] = None,
+) -> pd.DataFrame:
+    """Load persisted LME Copper daily rows from ``lme_warehouse_data`` (fail-open)."""
+    if session is None:
+        return pd.DataFrame()
+    try:
+        from app.models import LMEWarehouseData
+
+        cutoff = datetime(max(2000, int(start_year)), 1, 1, tzinfo=timezone.utc)
+        query = session.query(
+            LMEWarehouseData.date,
+            LMEWarehouseData.total_stock_tonnes,
+            LMEWarehouseData.cash_usd_t,
+            LMEWarehouseData.three_month_usd_t,
+            LMEWarehouseData.cash_3m_spread_pct,
+        ).filter(LMEWarehouseData.date >= cutoff)
+        if end_year is not None:
+            upper = datetime(int(end_year) + 1, 1, 1, tzinfo=timezone.utc)
+            query = query.filter(LMEWarehouseData.date < upper)
+        rows = query.order_by(LMEWarehouseData.date.asc()).all()
+        if not rows:
+            return pd.DataFrame()
+
+        records: list[dict[str, Any]] = []
+        for dt_raw, stock, cash, m3, spr in rows:
+            if dt_raw is None:
+                continue
+            ts = pd.Timestamp(dt_raw)
+            if ts.tzinfo is not None:
+                ts = ts.tz_convert(timezone.utc).tz_localize(None)
+            ts = ts.normalize()
+            cash_f = float(cash) if cash is not None and np.isfinite(float(cash)) else float("nan")
+            m3_f = float(m3) if m3 is not None and np.isfinite(float(m3)) else float("nan")
+            stock_f = float(stock) if stock is not None and np.isfinite(float(stock)) else float("nan")
+            if spr is not None and np.isfinite(float(spr)):
+                spr_f = float(spr)
+            elif np.isfinite(cash_f) and np.isfinite(m3_f) and m3_f > 0.0:
+                spr_f = (cash_f - m3_f) / m3_f
+            else:
+                spr_f = float("nan")
+            records.append(
+                {
+                    "date": ts,
+                    "lme_cash_usd_t": cash_f,
+                    "lme_3m_usd_t": m3_f,
+                    "lme_stock_tonnes": stock_f,
+                    "lme_cash_3m_spread_pct": spr_f,
+                }
+            )
+        if not records:
+            return pd.DataFrame()
+        df = pd.DataFrame(records).dropna(subset=["date"]).drop_duplicates(subset=["date"], keep="last")
+        df = df.set_index("date").sort_index()
+        df = df.loc[df.index.dayofweek < 5]
+        return df.astype("float64")
+    except Exception as exc:
+        logger.debug("LME DB load skipped (fail-open): %s", exc)
+        return pd.DataFrame()
+
+
+_LME_VALUE_COLS: tuple[str, ...] = (
+    "lme_stock_tonnes",
+    "lme_cash_usd_t",
+    "lme_3m_usd_t",
+    "lme_cash_3m_spread_pct",
+)
+
+
+def _filter_changed_lme_rows(
+    incoming_df: pd.DataFrame,
+    existing_df: Optional[pd.DataFrame],
+    *,
+    tol: float = 1e-9,
+) -> pd.DataFrame:
+    """Return only valid weekday LME rows that are new or materially changed vs DB."""
+    if incoming_df is None or incoming_df.empty:
+        return pd.DataFrame()
+
+    clean_in = incoming_df.copy()
+    clean_in.index = _normalize_date_index(clean_in.index)
+    clean_in = clean_in.loc[clean_in.index.notna()]
+    clean_in = clean_in.loc[clean_in.index.dayofweek < 5]
+    clean_in = clean_in[~clean_in.index.duplicated(keep="last")].sort_index()
+    if clean_in.empty or "lme_stock_tonnes" not in clean_in.columns:
+        return pd.DataFrame()
+
+    stock_s = pd.to_numeric(clean_in["lme_stock_tonnes"], errors="coerce")
+    valid_stock = np.isfinite(stock_s.to_numpy(dtype=np.float64)) & (
+        stock_s.to_numpy(dtype=np.float64) > 0.0
+    )
+    clean_in = clean_in.loc[valid_stock]
+    if clean_in.empty:
+        return pd.DataFrame()
+
+    cash_s = (
+        pd.to_numeric(clean_in["lme_cash_usd_t"], errors="coerce")
+        if "lme_cash_usd_t" in clean_in.columns
+        else pd.Series(np.nan, index=clean_in.index, dtype="float64")
+    )
+    m3_s = (
+        pd.to_numeric(clean_in["lme_3m_usd_t"], errors="coerce")
+        if "lme_3m_usd_t" in clean_in.columns
+        else pd.Series(np.nan, index=clean_in.index, dtype="float64")
+    )
+    spr_s = (
+        pd.to_numeric(clean_in["lme_cash_3m_spread_pct"], errors="coerce")
+        if "lme_cash_3m_spread_pct" in clean_in.columns
+        else pd.Series(np.nan, index=clean_in.index, dtype="float64")
+    )
+    computed_spr = (cash_s - m3_s) / m3_s.where(lambda s: s > 0.0)
+    clean_in["lme_stock_tonnes"] = pd.to_numeric(clean_in["lme_stock_tonnes"], errors="coerce").astype("float64")
+    clean_in["lme_cash_usd_t"] = cash_s.astype("float64")
+    clean_in["lme_3m_usd_t"] = m3_s.astype("float64")
+    clean_in["lme_cash_3m_spread_pct"] = spr_s.where(spr_s.notna(), computed_spr).astype("float64")
+
+    if existing_df is None or existing_df.empty:
+        return clean_in
+
+    clean_ex = existing_df.copy()
+    clean_ex.index = _normalize_date_index(clean_ex.index)
+    clean_ex = clean_ex.loc[clean_ex.index.notna()]
+    clean_ex = clean_ex[~clean_ex.index.duplicated(keep="last")].sort_index()
+    ex_aligned = clean_ex.reindex(clean_in.index)
+
+    changed = ~clean_in.index.isin(clean_ex.index)
+    for col in _LME_VALUE_COLS:
+        in_vals = clean_in[col].to_numpy(dtype=np.float64)
+        ex_vals = (
+            pd.to_numeric(ex_aligned[col], errors="coerce").to_numpy(dtype=np.float64)
+            if col in ex_aligned.columns
+            else np.full(len(clean_in), np.nan, dtype=np.float64)
+        )
+        in_fin = np.isfinite(in_vals)
+        ex_fin = np.isfinite(ex_vals)
+        col_diff = (in_fin != ex_fin) | (in_fin & ex_fin & (np.abs(in_vals - ex_vals) > tol))
+        changed = changed | col_diff
+
+    return clean_in.loc[changed]
+
+
+def upsert_lme_warehouse_to_db(
+    session: Any,
+    lme_df: pd.DataFrame,
+    *,
+    commit: bool = False,
+) -> int:
+    """Idempotently upsert Westmetall LME daily rows into ``lme_warehouse_data`` (fail-open).
+
+    Uses ``ON CONFLICT ... DO UPDATE ... WHERE IS DISTINCT FROM`` so identical
+    rows never rewrite tuples or churn ``fetched_at``. When ``commit=False``,
+    writes run inside a savepoint so a fail-open error cannot poison an active
+    outer transaction.
+    """
+    if session is None or lme_df is None or lme_df.empty:
+        return 0
+    try:
+        from sqlalchemy import or_
+
+        from app.models import LMEWarehouseData
+
+        bind = session.get_bind()
+        dialect_name = str(getattr(getattr(bind, "dialect", None), "name", "") or "").lower()
+        if dialect_name.startswith("postgres"):
+            from sqlalchemy.dialects.postgresql import insert as dialect_insert
+
+            batch_size = 500
+        elif dialect_name.startswith("sqlite"):
+            from sqlalchemy.dialects.sqlite import insert as dialect_insert
+
+            # 150 rows * 6 params = 900 < legacy SQLite 999 parameter limit
+            batch_size = 150
+        else:
+            return 0
+
+        now_utc = datetime.now(timezone.utc)
+        norm_idx = _normalize_date_index(lme_df.index)
+        records_by_date: dict[datetime, dict[str, Any]] = {}
+        for pos, dt_val in enumerate(norm_idx):
+            if pd.isna(dt_val) or int(dt_val.dayofweek) >= 5:
+                continue
+            row = lme_df.iloc[pos]
+            stock = pd.to_numeric(row.get("lme_stock_tonnes"), errors="coerce")
+            if not np.isfinite(stock) or float(stock) <= 0.0:
+                continue
+            cash = pd.to_numeric(row.get("lme_cash_usd_t"), errors="coerce")
+            m3 = pd.to_numeric(row.get("lme_3m_usd_t"), errors="coerce")
+            spr = pd.to_numeric(row.get("lme_cash_3m_spread_pct"), errors="coerce")
+            cash_val = float(cash) if np.isfinite(cash) else None
+            m3_val = float(m3) if np.isfinite(m3) else None
+            if np.isfinite(spr):
+                spr_val: Optional[float] = float(spr)
+            elif cash_val is not None and m3_val is not None and m3_val > 0.0:
+                spr_val = (cash_val - m3_val) / m3_val
+            else:
+                spr_val = None
+            dt_utc = datetime(dt_val.year, dt_val.month, dt_val.day, tzinfo=timezone.utc)
+            records_by_date[dt_utc] = {
+                "date": dt_utc,
+                "total_stock_tonnes": float(stock),
+                "cash_usd_t": cash_val,
+                "three_month_usd_t": m3_val,
+                "cash_3m_spread_pct": spr_val,
+                "fetched_at": now_utc,
+            }
+
+        payload = list(records_by_date.values())
+        if not payload:
+            return 0
+
+        def _execute_batches() -> int:
+            affected = 0
+            for start in range(0, len(payload), batch_size):
+                batch = payload[start : start + batch_size]
+                stmt = dialect_insert(LMEWarehouseData).values(batch)
+                stmt = stmt.on_conflict_do_update(
+                    index_elements=["date"],
+                    set_={
+                        "total_stock_tonnes": stmt.excluded.total_stock_tonnes,
+                        "cash_usd_t": stmt.excluded.cash_usd_t,
+                        "three_month_usd_t": stmt.excluded.three_month_usd_t,
+                        "cash_3m_spread_pct": stmt.excluded.cash_3m_spread_pct,
+                        "fetched_at": stmt.excluded.fetched_at,
+                    },
+                    where=or_(
+                        LMEWarehouseData.total_stock_tonnes.is_distinct_from(
+                            stmt.excluded.total_stock_tonnes
+                        ),
+                        LMEWarehouseData.cash_usd_t.is_distinct_from(
+                            stmt.excluded.cash_usd_t
+                        ),
+                        LMEWarehouseData.three_month_usd_t.is_distinct_from(
+                            stmt.excluded.three_month_usd_t
+                        ),
+                        LMEWarehouseData.cash_3m_spread_pct.is_distinct_from(
+                            stmt.excluded.cash_3m_spread_pct
+                        ),
+                    ),
+                )
+                result = session.execute(stmt)
+                rowcount = getattr(result, "rowcount", None)
+                affected += int(rowcount) if (rowcount is not None and rowcount >= 0) else len(batch)
+            return affected
+
+        if commit:
+            affected_rows = _execute_batches()
+            session.commit()
+            return affected_rows
+
+        with session.begin_nested():
+            return _execute_batches()
+    except Exception as exc:
+        logger.debug("LME DB upsert skipped (fail-open): %s", exc)
+        if commit:
+            try:
+                session.rollback()
+            except Exception:
+                pass
+        return 0
+
+
 def fetch_westmetall_lme_copper(
     start_year: int = 2011,
     end_year: Optional[int] = None,
     *,
     timeout_seconds: float = 12.0,
     cache_dir: Optional[Path] = None,
+    session: Any = None,
+    persist_to_db: bool = False,
 ) -> pd.DataFrame:
-    """Fetch multi-year LME Copper cash, 3M, and warehouse stock series from Westmetall."""
+    """Fetch multi-year LME Copper cash, 3M, and warehouse stock series from Westmetall.
+
+    When ``session`` is provided, loads durable history from ``lme_warehouse_data``
+    first, skips scraping completed historical years (>= 200 valid rows in DB),
+    falls back cleanly to DB rows on network failure, and idempotently persists
+    only new/changed rows when ``persist_to_db=True``.
+    """
     import requests
 
     current_year = datetime.now(timezone.utc).year
@@ -180,15 +452,35 @@ def fetch_westmetall_lme_copper(
     except Exception:
         pass
 
-    frames: list[pd.DataFrame] = []
+    db_df = (
+        load_lme_warehouse_from_db(session, start_year=first_year, end_year=final_year)
+        if session is not None
+        else pd.DataFrame()
+    )
+    db_complete_years: set[int] = set()
+    if not db_df.empty:
+        valid_mask = (
+            pd.to_numeric(db_df["lme_stock_tonnes"], errors="coerce").gt(0.0)
+            & pd.to_numeric(db_df["lme_3m_usd_t"], errors="coerce").gt(0.0)
+        )
+        valid_years = db_df.index[valid_mask.fillna(False)].year
+        if len(valid_years):
+            counts = pd.Series(valid_years).value_counts()
+            for yr in range(first_year, current_year):
+                if int(counts.get(yr, 0)) >= 200:
+                    db_complete_years.add(yr)
+
+    source_frames: list[pd.DataFrame] = []
     headers = {"User-Agent": "CopperMind/1.0 (Commodity Research)"}
 
     for year in range(first_year, final_year + 1):
+        if year < current_year and year in db_complete_years:
+            continue
         cache_file = resolved_cache / f"westmetall_lme_cu_{year}.json"
         if year < current_year:
             cached = _year_frame_from_cache(cache_file)
             if not cached.empty:
-                frames.append(cached)
+                source_frames.append(cached)
                 continue
 
         params: dict[str, Any] = {"action": "table", "field": "LME_Cu_cash", "year": year}
@@ -203,16 +495,28 @@ def fetch_westmetall_lme_copper(
                 continue
             yr_df = parse_westmetall_lme_html(resp.text)
             if not yr_df.empty:
-                frames.append(yr_df)
+                source_frames.append(yr_df)
                 if year < current_year:
                     _year_frame_to_cache(yr_df, cache_file)
         except Exception as exc:
             logger.debug("Westmetall LME fetch skipped for %s: %s", year, exc)
 
-    if not frames:
+    if persist_to_db and session is not None and source_frames:
+        candidate_df = pd.concat(source_frames, axis=0)
+        candidate_df = candidate_df[~candidate_df.index.duplicated(keep="last")].sort_index()
+        candidate_df = candidate_df.loc[candidate_df.index.dayofweek < 5]
+        delta_df = _filter_changed_lme_rows(candidate_df, db_df)
+        if not delta_df.empty:
+            upsert_lme_warehouse_to_db(session, delta_df, commit=True)
+
+    all_frames: list[pd.DataFrame] = []
+    if not db_df.empty:
+        all_frames.append(db_df)
+    all_frames.extend(source_frames)
+    if not all_frames:
         return pd.DataFrame()
 
-    combined = pd.concat(frames, axis=0)
+    combined = pd.concat(all_frames, axis=0)
     combined = combined[~combined.index.duplicated(keep="last")].sort_index()
     combined = combined.loc[combined.index.dayofweek < 5]
     return combined
