@@ -370,3 +370,27 @@ REMX,rare_earth,battery_metals
 # Uranium (Energy Transition)
 CCJ,uranium,nuclear
 URA,uranium,nuclear
+NXE,uranium,nuclear
+UEC,uranium,nuclear
+DNN,uranium,nuclear
+UUUU,uranium,nuclear
+
+# ============= COPPER EXPANSION, GRID & AI POWER =============
+
+# Copper Miners & Smelters (Global Expansion)
+TGB,miner_mid,copper_regional
+IE,miner_junior,copper_junior
+S32.AX,miner_diversified,diversified
+KGH.WA,miner_major,copper_intl
+BOL.ST,miner_mid,copper_intl
+0358.HK,miner_major,copper_asia
+
+# Grid, Electrification & AI Power Copper Demand
+PWR,industrial_electrical,industrial_elec
+VRT,industrial_electrical,industrial_elec
+HUBB,industrial_electrical,industrial_elec
+NVT,industrial_electrical,industrial_elec
+GEV,industrial_electrical,industrial_elec
+CEG,utility_power,utility
+VST,utility_power,utility
+AEP,utility_power,utility
