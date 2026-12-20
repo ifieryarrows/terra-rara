@@ -5,7 +5,7 @@ export function SectionHeader({ title, description, eyebrow }: {
 }) {
   return <header className="cm-section-header">
     {eyebrow && <p className="cm-eyebrow" data-cm-route-reveal="copy">{eyebrow}</p>}
-    <h2 data-cm-route-reveal="copy">{title}</h2>
+    <h2 className="cm-display-serif" data-cm-route-reveal="copy">{title}</h2>
     {description && <p className="cm-section-description" data-cm-route-reveal="copy">{description}</p>}
   </header>;
 }

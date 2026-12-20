@@ -33,18 +33,28 @@ async function cinematicPreload() {
 // Build-time HTML only. Keep Vite, React Router and the existing Vercel deployment.
 // This server has a different optimizer configuration from `npm run dev`.
 // Sharing its cache can invalidate the running dev server's dependency URLs.
-const server = await createServer({ cacheDir: 'node_modules/.vite-prerender', server: { middlewareMode: true }, appType: 'custom', optimizeDeps: { noDiscovery: true, include: [] } });
+const server = await createServer({
+  cacheDir: 'node_modules/.vite-prerender',
+  server: { middlewareMode: true },
+  appType: 'custom',
+  optimizeDeps: { noDiscovery: true, include: [] },
+});
 try {
   const template = await readFile('dist/index.html', 'utf8');
   const preload = await cinematicPreload();
   const { renderLanding } = await server.ssrLoadModule('/src/prerender.tsx');
   const landing = renderLanding();
-  if (!landing.includes('Read the market.')) throw new Error('Landing prerender has no critical content');
+  if (!/<h1\b/i.test(landing) || !landing.includes('href="/dashboard"')) {
+    throw new Error('Landing prerender missing primary <h1> or /dashboard entry link');
+  }
   const landingHtml = template
     .replace('<div id="root"></div>', '<div id="root">' + landing + '</div>')
     .replace('</head>', `${preload}</head>`);
   await writeFile('dist/index.html', landingHtml);
-  const workspace = template.replace('<title>Terra Rara | Copper Market Intelligence</title>', '<title>Research Workspace | CopperMind</title>');
+  const workspace = template.replace(
+    '<title>Terra Rara | Copper Market Intelligence</title>',
+    '<title>Research Workspace | CopperMind</title>',
+  );
   await writeFile('dist/workspace.html', workspace);
   console.log(`Prerendered landing HTML (${preload ? 'cinematic preload on' : 'no cinematic preload'}); separate workspace shell preserves deep links.`);
 } finally {

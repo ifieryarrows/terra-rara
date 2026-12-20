@@ -114,6 +114,11 @@ export interface CuprumFeedActions {
   clearFeed: () => void;
 }
 
+export interface CuprumPendingTopic {
+  nodeId: string;
+  seq: number;
+}
+
 export interface CuprumDockState {
   position: CuprumPosition;
   isDocked: boolean;
@@ -121,15 +126,18 @@ export interface CuprumDockState {
   visible: boolean;
   widgetSize: CuprumSize;
   viewport: CuprumViewport;
+  pendingTopic: CuprumPendingTopic | null;
 }
 
 export interface CuprumDockActions {
   setPosition: (next: CuprumPosition) => void;
   resetPosition: () => void;
-  setMinimized: (next: boolean) => void;
+  setMinimized: (next: boolean, persist?: boolean) => void;
   toggleMinimized: () => void;
   setVisible: (next: boolean) => void;
   setWidgetSize: (size: CuprumSize) => void;
+  openTopic: (nodeId: string) => void;
+  clearPendingTopic: () => void;
 }
 
 export interface CuprumContextValue extends CuprumFeedActions, CuprumDockState, CuprumDockActions {
@@ -399,6 +407,8 @@ function CuprumDockProvider({ children }: { children: ReactNode }) {
   const [widgetSize, setWidgetSizeState] = useState<CuprumSize>(() =>
     minimized ? DEFAULT_PILL_SIZE : DEFAULT_CUPRUM_SIZE,
   );
+  const [pendingTopic, setPendingTopic] = useState<CuprumPendingTopic | null>(null);
+  const topicSeqRef = useRef(0);
 
   const storedRef = useRef<StoredPositionPayload | null>(readStoredPosition());
   const [isDocked, setIsDocked] = useState<boolean>(() => {
@@ -462,9 +472,11 @@ function CuprumDockProvider({ children }: { children: ReactNode }) {
     writeStoredPosition(null);
   }, []);
 
-  const setMinimized = useCallback((next: boolean) => {
+  const setMinimized = useCallback((next: boolean, persist = true) => {
     setMinimizedState(next);
-    writeStoredBoolean(CUPRUM_STORAGE_KEYS.minimized, next);
+    if (persist) {
+      writeStoredBoolean(CUPRUM_STORAGE_KEYS.minimized, next);
+    }
   }, []);
 
   const toggleMinimized = useCallback(() => {
@@ -478,6 +490,19 @@ function CuprumDockProvider({ children }: { children: ReactNode }) {
   const setVisible = useCallback((next: boolean) => {
     setVisibleState(next);
     writeStoredBoolean(CUPRUM_STORAGE_KEYS.visible, next);
+  }, []);
+
+  const openTopic = useCallback((nodeId: string) => {
+    topicSeqRef.current += 1;
+    setVisibleState(true);
+    writeStoredBoolean(CUPRUM_STORAGE_KEYS.visible, true);
+    setMinimizedState(false);
+    writeStoredBoolean(CUPRUM_STORAGE_KEYS.minimized, false);
+    setPendingTopic({ nodeId, seq: topicSeqRef.current });
+  }, []);
+
+  const clearPendingTopic = useCallback(() => {
+    setPendingTopic(null);
   }, []);
 
   const setWidgetSize = useCallback((size: CuprumSize) => {
@@ -497,8 +522,10 @@ function CuprumDockProvider({ children }: { children: ReactNode }) {
       toggleMinimized,
       setVisible,
       setWidgetSize,
+      openTopic,
+      clearPendingTopic,
     }),
-    [setPosition, resetPosition, setMinimized, toggleMinimized, setVisible, setWidgetSize],
+    [setPosition, resetPosition, setMinimized, toggleMinimized, setVisible, setWidgetSize, openTopic, clearPendingTopic],
   );
 
   const dockState = useMemo<CuprumDockState>(
@@ -509,8 +536,9 @@ function CuprumDockProvider({ children }: { children: ReactNode }) {
       visible,
       widgetSize,
       viewport,
+      pendingTopic,
     }),
-    [position, isDocked, minimized, visible, widgetSize, viewport],
+    [position, isDocked, minimized, visible, widgetSize, viewport, pendingTopic],
   );
 
   return (
@@ -546,6 +574,9 @@ function CuprumLegacyBridge({ children }: { children: ReactNode }) {
       widgetSize: dockState.widgetSize,
       setWidgetSize: dockActions.setWidgetSize,
       viewport: dockState.viewport,
+      pendingTopic: dockState.pendingTopic,
+      openTopic: dockActions.openTopic,
+      clearPendingTopic: dockActions.clearPendingTopic,
     };
   }, [feed, feedActions, dockState, dockActions]);
 

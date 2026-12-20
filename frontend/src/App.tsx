@@ -8,6 +8,7 @@ import { BrandMark } from './components/ui/BrandMark';
 import { TerraCursor } from './components/ui/TerraCursor';
 import { LogoTransitionProvider } from './components/ui/LogoTransition';
 import { CuprumProvider } from './contexts/CuprumContext';
+import { PreferencesProvider } from './contexts/PreferencesContext';
 import { useObservatoryInteractionAudio } from './utils/cosmicVision';
 import { motionTokens } from './design/motion';
 import { scrollToElement } from './design/scroll';
@@ -81,7 +82,8 @@ function OverviewAlias() {
 
 export function AppRoutes() {
   const { pathname } = useLocation();
-  return <MotionConfig reducedMotion="user" transition={{ duration: motionTokens.ui, ease: motionTokens.ease }}><RouteLifecycle/><RouteBoundary resetKey={pathname}><Suspense fallback={<RouteLoading/>}><Routes>
+  const isLanding = pathname === '/';
+  return <MotionConfig reducedMotion="user" transition={{ duration: motionTokens.ui, ease: motionTokens.ease }}>{isLanding && <TerraCursor/>}<RouteLifecycle/><RouteBoundary resetKey={pathname}><Suspense fallback={<RouteLoading/>}><Routes>
     <Route path="/" element={<LandingEntry/>}/>
     <Route element={<AppShell/>}>
       <Route path="dashboard" element={<OverviewPage/>}/>
@@ -99,5 +101,5 @@ function ObservatoryAudio() {
 }
 
 export default function App() {
-  return <QueryClientProvider client={queryClient}><BrowserRouter><LogoTransitionProvider><CuprumProvider><TerraCursor/><ObservatoryAudio/><AppRoutes/><SpeedInsights/></CuprumProvider></LogoTransitionProvider></BrowserRouter></QueryClientProvider>;
+  return <PreferencesProvider><QueryClientProvider client={queryClient}><BrowserRouter><LogoTransitionProvider><CuprumProvider><ObservatoryAudio/><AppRoutes/><SpeedInsights/></CuprumProvider></LogoTransitionProvider></BrowserRouter></QueryClientProvider></PreferencesProvider>;
 }

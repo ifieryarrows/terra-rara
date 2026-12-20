@@ -1,31 +1,37 @@
-import { memo, useCallback, useContext, useEffect, useLayoutEffect, useRef, lazy, Suspense } from 'react';
-import { Outlet, NavLink, Link, useLocation } from 'react-router-dom';
-import { QueryClientContext, useIsFetching, useQuery, type QueryClient } from '@tanstack/react-query';
+import { memo, useCallback, useContext, useEffect, useLayoutEffect, useState, lazy, Suspense } from 'react';
+import { Outlet, NavLink, Link, useLocation, useNavigate } from 'react-router-dom';
+import { QueryClientContext } from '@tanstack/react-query';
 import {
-  LayoutDashboard,
   Brain,
   CheckCircle,
+  LayoutDashboard,
+  Search,
   Server,
-  RefreshCw,
+  Sparkles,
   Volume2,
   VolumeX,
 } from 'lucide-react';
 import { clsx } from 'clsx';
-import { fetchLivePrice } from '../api';
-import { Brand } from '../components/ui/Brand';
-import { CuprumProvider, useCuprumFeed } from '../contexts/CuprumContext';
-import { useSystemStatus } from '../hooks/useQueries';
+import { BrandMark } from '../components/ui/BrandMark';
+import {
+  CUPRUM_STORAGE_KEYS,
+  CuprumProvider,
+  useOptionalCuprumDockActions,
+  useOptionalCuprumDockState,
+  useOptionalCuprumFeedState,
+} from '../contexts/CuprumContext';
 import { playObservatoryChime, useObservatorySound } from '../utils/cosmicVision';
+import { dispatchDeskCommand, type DeskCommandDetail, type DeskTabKey } from '../features/dashboard/deskCommands';
 import '../design/workspace.css';
+import '../design/workspace-v2.css';
 
-const LazyTerraAtmosphere = lazy(() =>
-  import('../components/ui/TerraAtmosphere').then((m) => ({ default: m.TerraAtmosphere })),
-);
 const LazyCuprumCompanionPanel = lazy(() =>
   import('../components/CuprumCompanionPanel').then((m) => ({ default: m.CuprumCompanionPanel })),
 );
 
-export const SCROLL_THRESHOLD = 70;
+const LazyDeskCommandPalette = lazy(() =>
+  import('../features/dashboard/DeskCommandPalette').then((m) => ({ default: m.DeskCommandPalette })),
+);
 
 const navigation = [
   { to: '/dashboard', icon: LayoutDashboard, label: 'Desk' },
@@ -34,9 +40,6 @@ const navigation = [
   { to: '/system', icon: Server, label: 'System' },
 ];
 
-// Keep the route chunks warm while the current page is idle. Without this the
-// first switch to each workspace page replaces the shell with the top-level
-// route loader for a frame — the dark "Opening your workspace" flash.
 const routePrefetch: Record<string, () => Promise<unknown>> = {
   '/dashboard': () => import('../pages/OverviewPage'),
   '/models': () => import('../pages/ModelsPage'),
@@ -62,87 +65,31 @@ function WorkspacePageSkeleton() {
   );
 }
 
-function getScrollY(): number {
-  if (typeof window === 'undefined') return 0;
-  if (typeof window.scrollY === 'number') return window.scrollY;
-  return (
-    document.scrollingElement?.scrollTop ??
-    document.documentElement?.scrollTop ??
-    document.body?.scrollTop ??
-    0
-  );
+function isEditableElement(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  const tag = target.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+  if (target.isContentEditable) return true;
+  return Boolean(target.closest('[contenteditable="true"]'));
 }
 
-function getMaxScrollY(): number {
-  if (typeof window === 'undefined' || typeof document === 'undefined') return Infinity;
-  const scrollHeight = Math.max(
-    document.scrollingElement?.scrollHeight ?? 0,
-    document.documentElement?.scrollHeight ?? 0,
-    document.body?.scrollHeight ?? 0
-  );
-  const innerHeight = window.innerHeight || document.documentElement?.clientHeight || 0;
-  return innerHeight > 0 && scrollHeight > innerHeight ? scrollHeight - innerHeight : Infinity;
+function mapLegacyLensToTab(lens: string): DeskTabKey {
+  if (lens === 'long-term' || lens === 'xai') return 'macro';
+  if (lens === 'news') return 'news';
+  if (lens === 'map') return 'map';
+  return 'desk';
 }
 
-export function getBoundedScrollY(): number {
-  const rawScroll = Math.max(0, getScrollY());
-  if (rawScroll <= SCROLL_THRESHOLD) return rawScroll;
-  const maxScrollY = getMaxScrollY();
-  return maxScrollY !== Infinity ? Math.min(rawScroll, maxScrollY) : rawScroll;
+function resolveMoodDotClass(mood: string | null | undefined, regime: string | null | undefined): string {
+  const normMood = (mood ?? '').toLowerCase();
+  const normRegime = (regime ?? '').toUpperCase();
+  if (normMood === 'molten_bull' || normRegime === 'BULLISH') return 'is-bull';
+  if (normMood === 'patina_bear' || normRegime === 'BEARISH') return 'is-bear';
+  if (normRegime === 'DEGRADED') return 'is-warn';
+  return 'is-neutral';
 }
 
-function HeaderQuoteStatus({
-  price,
-  changePct,
-  healthStatus,
-  isLive,
-}: {
-  price: number | null | undefined;
-  changePct: number | null | undefined;
-  healthStatus: 'healthy' | 'degraded' | 'unhealthy' | 'ready';
-  isLive: boolean;
-}) {
-  const tone =
-    changePct == null || changePct === 0 ? 'neutral' : changePct > 0 ? 'good' : 'bad';
-  const healthLabel =
-    healthStatus === 'healthy'
-      ? 'Models healthy'
-      : healthStatus === 'degraded'
-        ? 'Models degraded'
-        : healthStatus === 'unhealthy'
-          ? 'Attention needed'
-          : 'Desk ready';
-
-  return (
-    <div className="cm-header-quote" aria-label="COMEX Copper live telemetry">
-      <span className="cm-header-symbol">HG=F</span>
-      {typeof price === 'number' && Number.isFinite(price) ? (
-        <strong className="cm-header-price cm-tabular">${price.toFixed(4)}</strong>
-      ) : (
-        <span className="cm-header-price cm-header-price--muted">COMEX</span>
-      )}
-      {typeof changePct === 'number' && Number.isFinite(changePct) ? (
-        <span className={clsx('cm-header-delta cm-tabular', `cm-tone-${tone}`)}>
-          {changePct > 0 ? '+' : ''}
-          {changePct.toFixed(2)}%
-        </span>
-      ) : null}
-      <span
-        className={clsx(
-          'cm-header-health',
-          `cm-header-health--${healthStatus}`,
-          isLive && 'cm-header-health--live',
-        )}
-        title={healthLabel}
-      >
-        <span className="cm-header-health-dot" aria-hidden="true" />
-        <span className="cm-header-health-label">{isLive ? 'LIVE' : healthLabel}</span>
-      </span>
-    </div>
-  );
-}
-
-const HeaderSoundButton = memo(function HeaderSoundButton() {
+const RailSoundButton = memo(function RailSoundButton() {
   const [soundOn, toggleSound] = useObservatorySound();
 
   const handleToggleSound = () => {
@@ -154,7 +101,7 @@ const HeaderSoundButton = memo(function HeaderSoundButton() {
   return (
     <button
       type="button"
-      className={clsx('cm-header-action', soundOn && 'cm-header-action--active')}
+      className={clsx('cm-rail-util', soundOn && 'is-active')}
       data-cm-click-sound="off"
       onClick={handleToggleSound}
       aria-pressed={soundOn}
@@ -162,237 +109,56 @@ const HeaderSoundButton = memo(function HeaderSoundButton() {
       title={soundOn ? 'Sound on' : 'Sound muted'}
     >
       {soundOn ? <Volume2 size={15} aria-hidden="true" /> : <VolumeX size={15} aria-hidden="true" />}
-      <span className="cm-header-action-label">{soundOn ? 'Audio' : 'Muted'}</span>
+      <span className="cm-rail-util-label">{soundOn ? 'Sound' : 'Muted'}</span>
     </button>
   );
 });
 
-const HeaderActions = memo(function HeaderActions({
-  refreshing,
-  onRefresh,
-}: {
-  refreshing: boolean;
-  onRefresh: () => void;
-}) {
+const RailNav = memo(function RailNav() {
   return (
-    <div className="cm-header-actions">
-      <HeaderSoundButton />
-
-      <button
-        type="button"
-        className={clsx('cm-header-action cm-header-action--refresh', refreshing && 'cm-header-action--busy')}
-        onClick={onRefresh}
-        disabled={refreshing}
-        aria-label="Refresh workspace telemetry"
-        title="Refresh workspace telemetry"
-      >
-        <RefreshCw
-          size={15}
-          className={refreshing ? 'cm-spin' : undefined}
-          aria-hidden="true"
-        />
-        <span className="cm-header-action-label">{refreshing ? 'Syncing' : 'Refresh'}</span>
-      </button>
-    </div>
-  );
-});
-
-const WorkspaceNav = memo(function WorkspaceNav() {
-  return (
-    <nav className="cm-workspace-nav" aria-label="Workspace">
+    <nav className="cm-rail-nav" aria-label="Workspace">
       {navigation.map(({ to, icon: Icon, label }) => (
         <NavLink
           to={to}
           key={to}
           end
-          className="cm-nav-link"
+          className="cm-rail-link"
           onMouseEnter={() => { prefetchRoute(to); }}
           onFocus={() => { prefetchRoute(to); }}
         >
-          <Icon size={16} aria-hidden="true" />
-          <span>{label}</span>
+          <Icon size={17} strokeWidth={1.7} aria-hidden="true" />
+          <span className="cm-rail-label">{label}</span>
         </NavLink>
       ))}
     </nav>
   );
 });
 
-const HeaderBarWithQuery = memo(function HeaderBarWithQuery({
-  queryClient,
-}: {
-  queryClient: QueryClient;
-}) {
-  const { pathname } = useLocation();
-  const isOverviewRoute = pathname === '/dashboard' || pathname === '/overview';
-  const { feed } = useCuprumFeed();
-  const liveQuery = useQuery({
-    queryKey: ['live-price'],
-    queryFn: fetchLivePrice,
-    staleTime: 120_000,
-    refetchInterval: isOverviewRoute ? false : 120_000,
-    refetchOnWindowFocus: false,
-    refetchOnMount: false,
-  });
-  const statusQuery = useSystemStatus();
-  const isFetching = useIsFetching();
-
-  const price =
-    liveQuery.data?.price ?? (typeof feed.quote?.price === 'number' ? feed.quote.price : null);
-  const changePct =
-    typeof feed.quote?.change_pct === 'number'
-      ? feed.quote.change_pct
-      : typeof feed.trendPct === 'number'
-        ? feed.trendPct
-        : null;
-  const healthStatus = statusQuery.data?.status ?? 'ready';
-  const isLive = Boolean(
-    (liveQuery.data?.price && !liveQuery.data?.error) ||
-      (typeof feed.quote?.price === 'number' && feed.quote?.market_status === 'LIVE'),
-  );
-  const refreshing = isFetching > 0 || liveQuery.isFetching;
-
-  const handleRefresh = useCallback(() => {
-    void playObservatoryChime();
-    void queryClient.invalidateQueries();
-  }, [queryClient]);
-
-  return (
-    <>
-      <div className="cm-header-lead">
-        <Brand />
-        <HeaderQuoteStatus
-          price={price}
-          changePct={changePct}
-          healthStatus={healthStatus}
-          isLive={isLive}
-        />
-      </div>
-      <WorkspaceNav />
-      <HeaderActions
-        refreshing={refreshing}
-        onRefresh={handleRefresh}
-      />
-    </>
-  );
-});
-
-const HeaderBarFallback = memo(function HeaderBarFallback() {
-  const { feed } = useCuprumFeed();
-  const price = typeof feed.quote?.price === 'number' ? feed.quote.price : null;
-  const changePct = typeof feed.quote?.change_pct === 'number' ? feed.quote.change_pct : null;
-  const isLive = Boolean(typeof feed.quote?.price === 'number' && feed.quote?.market_status === 'LIVE');
-
-  const handleRefresh = useCallback(() => {
-    void playObservatoryChime();
-  }, []);
-
-  return (
-    <>
-      <div className="cm-header-lead">
-        <Brand />
-        <HeaderQuoteStatus
-          price={price}
-          changePct={changePct}
-          healthStatus="ready"
-          isLive={isLive}
-        />
-      </div>
-      <WorkspaceNav />
-      <HeaderActions
-        refreshing={false}
-        onRefresh={handleRefresh}
-      />
-    </>
-  );
-});
-
-const HeaderScrollObserver = memo(function HeaderScrollObserver({
-  onVisibilityChange,
-}: {
-  onVisibilityChange: (visible: boolean) => void;
-}) {
-  const location = useLocation();
-  const lastScrollYRef = useRef(getBoundedScrollY());
-  const previousPathnameRef = useRef(location.pathname);
-
-  useLayoutEffect(() => {
-    const initialScrollY = getBoundedScrollY();
-    lastScrollYRef.current = initialScrollY;
-    onVisibilityChange(initialScrollY <= SCROLL_THRESHOLD);
-  }, [onVisibilityChange]);
-
-  // Synchronize scroll baseline and restore visibility upon route change
-  useEffect(() => {
-    if (previousPathnameRef.current !== location.pathname) {
-      previousPathnameRef.current = location.pathname;
-      lastScrollYRef.current = 0;
-      onVisibilityChange(true);
-    }
-  }, [location.pathname, onVisibilityChange]);
-
-  useEffect(() => {
-    let ticking = false;
-    let frameId: number | null = null;
-    lastScrollYRef.current = getBoundedScrollY();
-
-    const updateHeader = () => {
-      const currentScrollY = getBoundedScrollY();
-      const lastScrollY = lastScrollYRef.current;
-
-      if (currentScrollY <= SCROLL_THRESHOLD) {
-        onVisibilityChange(true);
-      } else if (currentScrollY > lastScrollY) {
-        onVisibilityChange(false);
-      } else if (currentScrollY < lastScrollY) {
-        onVisibilityChange(true);
-      }
-
-      lastScrollYRef.current = currentScrollY;
-      ticking = false;
-      frameId = null;
-    };
-
-    const scheduleUpdate = () => {
-      if (!ticking) {
-        ticking = true;
-        frameId = window.requestAnimationFrame(updateHeader);
-      }
-    };
-
-    window.addEventListener('scroll', scheduleUpdate, { passive: true });
-    window.addEventListener('resize', scheduleUpdate, { passive: true });
-
-    return () => {
-      window.removeEventListener('scroll', scheduleUpdate);
-      window.removeEventListener('resize', scheduleUpdate);
-      if (frameId !== null) {
-        window.cancelAnimationFrame(frameId);
-      }
-    };
-  }, [onVisibilityChange]);
-
-  return null;
-});
-
 function AppShellContent() {
-  const headerRef = useRef<HTMLElement>(null);
-  const isVisibleRef = useRef(true);
-  const isFocusedRef = useRef(false);
+  const { pathname } = useLocation();
+  const navigate = useNavigate();
+  const isOverviewRoute = pathname === '/dashboard' || pathname === '/overview';
+  const [paletteOpen, setPaletteOpen] = useState(false);
   const queryClient = useContext(QueryClientContext);
+  const dockActions = useOptionalCuprumDockActions();
+  const dockState = useOptionalCuprumDockState();
+  const feed = useOptionalCuprumFeedState();
 
-  const syncHeaderVisibility = useCallback(() => {
-    const headerEl = headerRef.current;
-    if (!headerEl) return;
-    const isHidden = !isVisibleRef.current && !isFocusedRef.current;
-    headerEl.classList.toggle('cm-workspace-header--hidden', isHidden);
-    headerEl.dataset.state = isHidden ? 'hidden' : 'visible';
-    headerEl.dataset.hidden = isHidden ? 'true' : 'false';
+  // Default Cuprum to closed/minimized in the workspace when no user preference is saved.
+  useLayoutEffect(() => {
+    if (!dockActions || typeof window === 'undefined') return;
+    let stored: string | null;
+    try {
+      stored = window.localStorage.getItem(CUPRUM_STORAGE_KEYS.minimized);
+    } catch {
+      stored = null;
+    }
+    if (stored === null) {
+      dockActions.setMinimized(true, false);
+    }
+    // Run only once on shell mount so subsequent route/state changes keep user choice.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-
-  const setHeaderVisible = useCallback((visible: boolean) => {
-    isVisibleRef.current = visible;
-    syncHeaderVisibility();
-  }, [syncHeaderVisibility]);
 
   useEffect(() => {
     const idle = 'requestIdleCallback' in window
@@ -405,47 +171,143 @@ function AppShellContent() {
     };
   }, []);
 
+  // Global Cmd+K / Ctrl+K / `/` shortcut for DeskCommandPalette
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        setPaletteOpen((prev) => !prev);
+        return;
+      }
+      if (event.key === '/' && !event.metaKey && !event.ctrlKey && !event.altKey && !isEditableElement(event.target)) {
+        event.preventDefault();
+        setPaletteOpen(true);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  const handleOpenPalette = useCallback(() => setPaletteOpen(true), []);
+  const handleClosePalette = useCallback(() => setPaletteOpen(false), []);
+
+  const handleNavigate = useCallback((path: string) => {
+    navigate(path);
+  }, [navigate]);
+
+  const handleDeskCommand = useCallback((command: DeskCommandDetail) => {
+    if (command.type === 'refresh' && queryClient) {
+      void queryClient.invalidateQueries();
+    }
+    if (command.type === 'tab' && !isOverviewRoute) {
+      navigate(`/dashboard?tab=${command.value}`);
+      return;
+    }
+    if (command.type === 'lens' && !isOverviewRoute) {
+      navigate(`/dashboard?tab=${mapLegacyLensToTab(command.value)}`);
+      return;
+    }
+    if ((command.type === 'window' || command.type === 'chart-data') && !isOverviewRoute) {
+      navigate('/dashboard?tab=desk');
+      window.setTimeout(() => {
+        dispatchDeskCommand(command);
+      }, 80);
+      return;
+    }
+    dispatchDeskCommand(command);
+  }, [isOverviewRoute, navigate, queryClient]);
+
+  const handleToggleCuprum = useCallback(() => {
+    if (!dockActions) return;
+    if (dockState && !dockState.visible) {
+      dockActions.setVisible(true);
+      dockActions.setMinimized(false);
+      return;
+    }
+    dockActions.toggleMinimized();
+  }, [dockActions, dockState]);
+
+  const cuprumOpen = Boolean(dockState && dockState.visible && !dockState.minimized);
+  const moodDotClass = resolveMoodDotClass(
+    feed?.commentary?.companion_state?.mood,
+    feed?.regime,
+  );
+
   return (
-    <div className="cm-workspace">
-      <Suspense fallback={null}>
-        <LazyTerraAtmosphere className="cm-terra-atmosphere--workspace" interactive galaxy />
-      </Suspense>
+    <div className="cm-workspace cm-workspace--rail">
       <a className="cm-skip" href="#main-content">Skip to workspace</a>
-      <header
-        ref={headerRef}
-        className="cm-workspace-header"
-        onFocusCapture={() => {
-          isFocusedRef.current = true;
-          syncHeaderVisibility();
-        }}
-        onBlurCapture={(e) => {
-          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
-            isFocusedRef.current = false;
-            syncHeaderVisibility();
-          }
-        }}
-      >
-        <div className="cm-workspace-bar">
-          {queryClient ? (
-            <HeaderBarWithQuery queryClient={queryClient} />
-          ) : (
-            <HeaderBarFallback />
-          )}
+
+      <aside className="cm-rail" aria-label="Primary navigation">
+        <Link
+          to="/"
+          className="cm-rail-brand"
+          aria-label="CopperMind Terra Rara home"
+          title="CopperMind Terra Rara"
+        >
+          <BrandMark size={26} variant="primary" />
+        </Link>
+
+        <RailNav />
+
+        <div className="cm-rail-utils">
+          <button
+            type="button"
+            className={clsx('cm-rail-util cm-rail-util--cuprum', cuprumOpen && 'is-active')}
+            onClick={handleToggleCuprum}
+            aria-pressed={cuprumOpen}
+            aria-label="Toggle Cuprum companion"
+            title={cuprumOpen ? 'Close Cuprum companion' : 'Open Cuprum companion'}
+          >
+            <span className="cm-rail-cuprum-icon" aria-hidden="true">
+              <Sparkles size={15} />
+              <i className={clsx('cm-rail-mood-dot', moodDotClass)} />
+            </span>
+            <span className="cm-rail-util-label">Cuprum</span>
+          </button>
+
+          <button
+            type="button"
+            className="cm-rail-util cm-rail-util--cmdk"
+            onClick={handleOpenPalette}
+            aria-label="Open command palette"
+            title="Command palette (Ctrl+K or /)"
+          >
+            <Search size={15} aria-hidden="true" />
+            <kbd className="cm-rail-kbd">⌘K</kbd>
+          </button>
+
+          <RailSoundButton />
         </div>
-      </header>
-      <HeaderScrollObserver onVisibilityChange={setHeaderVisible} />
-      <main id="main-content" tabIndex={-1} className="cm-workspace-main">
-        <Suspense fallback={<WorkspacePageSkeleton />}>
-          <Outlet />
-        </Suspense>
-      </main>
+      </aside>
+
+      <div className="cm-workspace-stage">
+        <main id="main-content" tabIndex={-1} className="cm-workspace-main">
+          <Suspense fallback={<WorkspacePageSkeleton />}>
+            <Outlet context={{ openPalette: handleOpenPalette }} />
+          </Suspense>
+        </main>
+
+        <footer className="cm-workspace-footer">
+          <span>CopperMind / Terra Rara · COMEX HG=F Research Desk</span>
+          <Link to="/">About the platform</Link>
+        </footer>
+      </div>
+
       <Suspense fallback={null}>
-        <LazyCuprumCompanionPanel />
+        <LazyCuprumCompanionPanel hideMinimizedPill />
       </Suspense>
-      <footer className="cm-workspace-footer">
-        <span>CopperMind / Terra Rara · COMEX HG=F Research Desk</span>
-        <Link to="/">About the platform</Link>
-      </footer>
+
+      {paletteOpen && (
+        <Suspense fallback={null}>
+          <LazyDeskCommandPalette
+            open={paletteOpen}
+            onClose={handleClosePalette}
+            onNavigate={handleNavigate}
+            onDeskCommand={handleDeskCommand}
+            onToggleCuprum={dockActions ? handleToggleCuprum : undefined}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

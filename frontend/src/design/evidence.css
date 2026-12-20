@@ -1,0 +1,1056 @@
+/* ==========================================================================
+   CopperMind Technical Evidence & Observability Layer
+   Scoped under .cm-evidence-page (/models, /validation, /system).
+   Design DNA: Anthropic model cards + Vercel 1px hairline observability.
+   Zero shadows, zero nested card boxes; tokens.css + color-mix() only.
+   ========================================================================== */
+
+.cm-evidence-page {
+  --cm-ev-radius: 0.5rem;
+  min-width: 0;
+}
+
+/* Typography contracts: Source Serif 4 for major editorial headings (>= 20px),
+   Figtree + tabular-nums for UI/metrics/tables, mono for timestamps/paths/JSON. */
+.cm-evidence-page .cm-page-header h1 {
+  font-size: clamp(1.85rem, 3vw, 2.5rem);
+  font-weight: 400;
+  letter-spacing: -0.025em;
+  line-height: 1.14;
+}
+
+.cm-evidence-page .cm-section-header {
+  margin-bottom: 0.9rem;
+}
+
+.cm-evidence-page .cm-section-header h2 {
+  font-size: clamp(1.25rem, 1.8vw, 1.45rem);
+  font-weight: 400;
+  letter-spacing: -0.02em;
+  line-height: 1.28;
+  color: var(--cm-text);
+}
+
+.cm-evidence-page .cm-section-description {
+  margin-top: 0.35rem;
+  font-size: 0.84rem;
+  line-height: 1.6;
+}
+
+.cm-ev-card-heading {
+  font-size: clamp(1.25rem, 1.7vw, 1.4rem);
+  font-weight: 400;
+  letter-spacing: -0.02em;
+  line-height: 1.28;
+  color: var(--cm-text);
+  margin: 0;
+}
+
+.cm-tone-copper,
+.cm-tone-warn {
+  color: var(--cm-copper);
+}
+
+.cm-tone-forecast {
+  color: var(--cm-forecast);
+}
+
+.cm-mono {
+  font-family: var(--cm-font-mono);
+}
+
+/* Header status chip normalization inside evidence pages */
+.cm-evidence-page .cm-page-actions .cm-filter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-height: 2.25rem;
+  padding: 0 0.72rem;
+  border: 1px solid var(--cm-border);
+  border-radius: 0.375rem;
+  background: var(--cm-surface);
+  font-size: 0.72rem;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  cursor: default;
+}
+.cm-evidence-page .cm-page-actions .cm-filter-chip:hover {
+  background: var(--cm-surface);
+}
+.cm-evidence-page .cm-page-actions .cm-filter-chip.cm-tone-good {
+  border-color: color-mix(in oklab, var(--cm-positive) 35%, var(--cm-border));
+  background: color-mix(in oklab, var(--cm-positive) 7%, var(--cm-surface));
+}
+.cm-evidence-page .cm-page-actions .cm-filter-chip.cm-tone-bad {
+  border-color: color-mix(in oklab, var(--cm-negative) 35%, var(--cm-border));
+  background: color-mix(in oklab, var(--cm-negative) 7%, var(--cm-surface));
+}
+.cm-evidence-page .cm-page-actions .cm-filter-chip.cm-tone-copper {
+  border-color: color-mix(in oklab, var(--cm-copper) 35%, var(--cm-border));
+  background: color-mix(in oklab, var(--cm-copper) 7%, var(--cm-surface));
+}
+
+/* Single outer 1px hairline frame (replaces nested rounded boxes & drop shadows) */
+.cm-ev-frame,
+.cm-evidence-page .cm-panel {
+  min-width: 0;
+  background: var(--cm-surface);
+  border: 1px solid var(--cm-border);
+  border-radius: var(--cm-ev-radius);
+  box-shadow: none;
+  overflow: hidden;
+}
+
+.cm-ev-frame--subtle {
+  background: var(--cm-surface-subtle);
+}
+
+.cm-evidence-page .cm-panel {
+  padding: clamp(1.1rem, 1.8vw, 1.45rem);
+}
+
+.cm-ev-pane {
+  min-width: 0;
+  padding: clamp(1.1rem, 1.8vw, 1.5rem);
+}
+.cm-ev-pane > .cm-section-header {
+  margin-bottom: 0.75rem;
+}
+.cm-ev-pane > .cm-section-header:last-child {
+  margin-bottom: 0;
+}
+
+.cm-ev-pane--subtle {
+  background: var(--cm-surface-subtle);
+}
+
+.cm-ev-band {
+  min-width: 0;
+  border-top: 1px solid var(--cm-border);
+}
+
+.cm-ev-band-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem 1.25rem;
+  padding: 0.9rem clamp(1.1rem, 1.8vw, 1.45rem);
+  border-bottom: 1px solid var(--cm-border);
+}
+
+.cm-ev-band-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem 1.25rem;
+  padding: 0.78rem clamp(1.1rem, 1.8vw, 1.45rem);
+  border-top: 1px solid var(--cm-border);
+  background: var(--cm-surface-subtle);
+  font-size: 0.75rem;
+  color: var(--cm-muted);
+}
+
+/* Shared 1px hairline splits (75/25-ish model card + spec, 55/45 comparison, 50/50 system) */
+.cm-ev-split-75 {
+  display: grid;
+  grid-template-columns: minmax(0, 2.25fr) minmax(19.5rem, 1fr);
+}
+.cm-ev-split-75 > :nth-child(2) {
+  border-left: 1px solid var(--cm-border);
+}
+
+.cm-ev-split-compare {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+}
+.cm-ev-split-compare > :nth-child(2) {
+  border-left: 1px solid var(--cm-border);
+}
+
+.cm-ev-split-50 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.cm-ev-split-50 > :nth-child(2) {
+  border-left: 1px solid var(--cm-border);
+}
+
+/* Internal shared-1px hairline grid: outer border comes from .cm-ev-frame;
+   overflow:hidden clips the rightmost/bottommost +1px cell border cleanly. */
+.cm-ev-hairline-grid {
+  display: grid;
+  gap: 0;
+  margin: 0 -1px -1px 0;
+  min-width: 0;
+}
+.cm-ev-hairline-grid--cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.cm-ev-hairline-grid--cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.cm-ev-hairline-grid--cols-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.cm-ev-hairline-grid--auto { grid-template-columns: repeat(auto-fit, minmax(min(100%, 12.5rem), 1fr)); }
+.cm-ev-hairline-grid--diag { grid-template-columns: repeat(auto-fit, minmax(min(100%, 9.5rem), 1fr)); }
+
+.cm-ev-hairline-grid > * {
+  min-width: 0;
+  border: 0;
+  border-right: 1px solid var(--cm-border);
+  border-bottom: 1px solid var(--cm-border);
+  border-radius: 0;
+  box-shadow: none;
+  background: var(--cm-surface);
+}
+
+/* Unboxed flat MetricCard cell inside evidence frames (beats legacy workspace.css .cm-workspace-main .cm-metric-grid > .cm-metric) */
+.cm-evidence-page .cm-metric,
+.cm-workspace-main .cm-evidence-page .cm-metric-grid > .cm-metric {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  min-width: 0;
+  padding: 1.05rem 1.25rem;
+  border-radius: 0;
+  box-shadow: none;
+  background: var(--cm-surface);
+  transition: background-color var(--cm-motion-fast) ease;
+}
+
+.cm-evidence-page .cm-metric:hover {
+  background: color-mix(in oklab, var(--cm-surface-raised) 52%, var(--cm-surface));
+}
+
+.cm-evidence-page .cm-metric-label {
+  margin: 0;
+  font-size: 0.72rem;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--cm-muted);
+}
+
+.cm-evidence-page .cm-metric-value {
+  margin: 0.05rem 0 0;
+  font-size: clamp(1.25rem, 2.1vw, 1.55rem);
+  font-weight: 520;
+  letter-spacing: -0.025em;
+  line-height: 1.15;
+}
+
+.cm-evidence-page .cm-metric-hint {
+  margin: auto 0 0;
+  padding-top: 0.25rem;
+  font-size: 0.72rem;
+  line-height: 1.45;
+  color: var(--cm-muted);
+}
+
+/* Override workspace.css .cm-metric-grid gap when rendered as a hairline matrix */
+.cm-evidence-page .cm-metric-grid.cm-ev-hairline-grid {
+  gap: 0;
+}
+
+/* Architectural semantic badges (crisp 4px radius, zero pill clutter) */
+.cm-ev-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.16rem 0.48rem;
+  border-radius: 0.25rem;
+  border: 1px solid var(--cm-border);
+  background: var(--cm-surface-subtle);
+  color: var(--cm-muted);
+  font-size: 0.625rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  line-height: 1.25;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.cm-ev-pill--good {
+  color: var(--cm-positive);
+  background: color-mix(in oklab, var(--cm-positive) 9%, transparent);
+  border-color: color-mix(in oklab, var(--cm-positive) 30%, transparent);
+}
+.cm-ev-pill--bad {
+  color: var(--cm-negative);
+  background: color-mix(in oklab, var(--cm-negative) 9%, transparent);
+  border-color: color-mix(in oklab, var(--cm-negative) 30%, transparent);
+}
+.cm-ev-pill--warn,
+.cm-ev-pill--copper {
+  color: var(--cm-copper);
+  background: color-mix(in oklab, var(--cm-copper) 9%, transparent);
+  border-color: color-mix(in oklab, var(--cm-copper) 30%, transparent);
+}
+.cm-ev-pill--forecast {
+  color: var(--cm-forecast);
+  background: color-mix(in oklab, var(--cm-forecast) 9%, transparent);
+  border-color: color-mix(in oklab, var(--cm-forecast) 30%, transparent);
+}
+
+.cm-ev-dot {
+  display: inline-block;
+  width: 0.42rem;
+  height: 0.42rem;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--cm-muted);
+}
+.cm-ev-dot--good { background: var(--cm-positive); }
+.cm-ev-dot--bad { background: var(--cm-negative); }
+.cm-ev-dot--warn,
+.cm-ev-dot--copper { background: var(--cm-copper); }
+.cm-ev-dot--forecast { background: var(--cm-forecast); }
+
+/* Flush hairline Verdict strip (zero nested 4-sided box) */
+.cm-ev-banner {
+  display: grid;
+  gap: 0.65rem;
+  padding: 0.95rem 0 0 1rem;
+  border: 0;
+  border-top: 1px solid var(--cm-border);
+  border-left: 2px solid var(--cm-border-strong);
+  border-radius: 0;
+  background: transparent;
+}
+.cm-ev-banner--good { border-left-color: var(--cm-positive); }
+.cm-ev-banner--bad { border-left-color: var(--cm-negative); }
+.cm-ev-banner--warn { border-left-color: var(--cm-copper); }
+.cm-ev-banner--forecast { border-left-color: var(--cm-forecast); }
+
+.cm-ev-banner__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+}
+.cm-ev-banner__title {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.85rem;
+  font-weight: 560;
+  color: var(--cm-text);
+}
+.cm-ev-banner__meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem 0.9rem;
+  font-size: 0.72rem;
+  color: var(--cm-muted);
+}
+.cm-ev-banner__list {
+  margin: 0;
+  padding-inline-start: 1.1rem;
+  display: grid;
+  gap: 0.25rem;
+  font-size: 0.78rem;
+  line-height: 1.5;
+  color: color-mix(in oklab, var(--cm-text) 85%, var(--cm-muted));
+}
+.cm-ev-callout-label {
+  font-size: 0.625rem;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  margin: 0 0 0.28rem;
+}
+
+/* OpenBB-style horizontal bullet ThresholdGauge (scaleX compositor-only) */
+.cm-ev-gauge {
+  display: grid;
+  gap: 0.35rem;
+  margin-top: 0.2rem;
+}
+.cm-ev-gauge__track {
+  position: relative;
+  height: 0.32rem;
+  border-radius: 2px;
+  overflow: hidden;
+  background: color-mix(in oklab, var(--cm-text) 8%, transparent);
+}
+.cm-ev-gauge__band {
+  position: absolute;
+  inset-block: 0;
+  background: color-mix(in oklab, var(--cm-positive) 20%, transparent);
+}
+.cm-ev-gauge__fill {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  transform-origin: left center;
+  transition: transform var(--cm-motion-ui) var(--cm-ease);
+  background: var(--cm-muted);
+}
+.cm-ev-gauge__fill--pass { background: var(--cm-positive); }
+.cm-ev-gauge__fill--fail { background: var(--cm-negative); }
+.cm-ev-gauge__fill--warn { background: var(--cm-copper); }
+.cm-ev-gauge__fill--diag { background: var(--cm-forecast); }
+.cm-ev-gauge__tick {
+  position: absolute;
+  top: -1px;
+  bottom: -1px;
+  width: 2px;
+  margin-left: -1px;
+  background: color-mix(in oklab, var(--cm-text) 78%, transparent);
+}
+.cm-ev-gauge__meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem;
+  font-size: 0.65rem;
+  color: var(--cm-muted);
+}
+
+/* Spec sheet hairline rows */
+.cm-ev-spec-list {
+  display: grid;
+  margin: 0;
+}
+.cm-ev-spec-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.75rem;
+  padding: 0.52rem 0;
+  border-bottom: 1px solid var(--cm-border-subtle);
+  font-size: 0.78rem;
+}
+.cm-ev-spec-row:last-child { border-bottom: 0; }
+.cm-ev-spec-row dt { color: var(--cm-muted); }
+.cm-ev-spec-row dd {
+  margin: 0;
+  color: var(--cm-text);
+  font-weight: 500;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+/* Inline hairline provenance strip (/validation) */
+.cm-ev-provenance {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  width: fit-content;
+  max-width: 100%;
+  border: 1px solid var(--cm-border);
+  border-radius: 0.375rem;
+  background: var(--cm-surface);
+  overflow: hidden;
+  font-size: 0.74rem;
+}
+.cm-ev-provenance__item {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.42rem 0.8rem;
+  color: var(--cm-text);
+  border-right: 1px solid var(--cm-border);
+}
+.cm-ev-provenance__item:last-child { border-right: 0; }
+.cm-ev-provenance__item--accent {
+  background: color-mix(in oklab, var(--cm-forecast) 6%, var(--cm-surface));
+  color: var(--cm-forecast);
+}
+
+/* Feature importance rows & bar */
+.cm-ev-input-row {
+  padding: 0.85rem clamp(1.1rem, 1.8vw, 1.45rem);
+  border-bottom: 1px solid var(--cm-border-subtle);
+}
+.cm-ev-input-row:last-child { border-bottom: 0; }
+
+.cm-ev-bar-track {
+  height: 0.3rem;
+  border-radius: 2px;
+  background: color-mix(in oklab, var(--cm-text) 8%, transparent);
+  overflow: hidden;
+}
+.cm-ev-bar-fill {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: var(--cm-copper);
+  transform-origin: left center;
+  transition: transform var(--cm-motion-ui) var(--cm-ease);
+}
+
+/* Structural Long-Term Committee cells & stacked weight bar */
+.cm-ev-committee-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 0.8rem;
+  padding: 1.15rem 1.25rem;
+}
+.cm-ev-stack-bar {
+  display: flex;
+  gap: 2px;
+  height: 0.44rem;
+  border-radius: 2px;
+  overflow: hidden;
+  background: color-mix(in oklab, var(--cm-text) 8%, transparent);
+}
+.cm-ev-seg--tabm { background: var(--cm-forecast); }
+.cm-ev-seg--lgbm { background: var(--cm-copper); }
+.cm-ev-seg--ridge { background: var(--cm-positive); }
+.cm-ev-seg--theta { background: var(--cm-muted); }
+
+/* Boundary editorial cells (zero nested borders) */
+.cm-ev-boundary-cell {
+  padding: 1.15rem 1.3rem;
+}
+.cm-ev-boundary-cell h3 {
+  margin: 0 0 0.45rem;
+  font-size: 0.82rem;
+  font-weight: 600;
+  letter-spacing: -0.005em;
+  color: var(--cm-text);
+}
+.cm-ev-boundary-cell p {
+  margin: 0;
+  font-size: 0.78rem;
+  line-height: 1.6;
+  color: var(--cm-muted);
+}
+
+/* Report comparison paired bars */
+.cm-ev-pairbar-row {
+  display: grid;
+  gap: 0.35rem;
+  padding: 0.65rem 0;
+  border-bottom: 1px solid var(--cm-border-subtle);
+}
+.cm-ev-pairbar-row:last-child { border-bottom: 0; }
+.cm-ev-pairbar-track {
+  position: relative;
+  height: 0.36rem;
+  border-radius: 2px;
+  overflow: hidden;
+  background: color-mix(in oklab, var(--cm-text) 7%, transparent);
+}
+.cm-ev-pairbar-fill {
+  display: block;
+  width: 100%;
+  height: 100%;
+  transform-origin: left center;
+  transition: transform var(--cm-motion-ui) var(--cm-ease);
+}
+.cm-ev-pairbar-fill--tft { background: var(--cm-forecast); }
+.cm-ev-pairbar-fill--theta { background: var(--cm-muted); }
+
+/* Window consistency strip (flush bands inside .cm-ev-frame) */
+.cm-ev-strip {
+  display: grid;
+  gap: 0;
+}
+.cm-ev-strip__chart {
+  padding: 0.95rem clamp(1.1rem, 1.8vw, 1.45rem) 1rem;
+  background: var(--cm-surface-subtle);
+  border-bottom: 1px solid var(--cm-border);
+  display: grid;
+  gap: 0.85rem;
+}
+.cm-ev-strip__bars {
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  gap: 3px;
+  height: 3.4rem;
+  padding-inline: 0.25rem;
+  border-bottom: 1px solid var(--cm-border);
+}
+.cm-ev-strip__refline {
+  position: absolute;
+  inset-inline: 0;
+  border-top: 1px dashed color-mix(in oklab, var(--cm-text) 35%, transparent);
+  pointer-events: none;
+}
+.cm-ev-strip__bar {
+  flex: 1;
+  min-width: 4px;
+  height: 100%;
+  transform-origin: bottom center;
+  border-radius: 2px 2px 0 0;
+  background: var(--cm-muted);
+  transition: transform var(--cm-motion-ui) var(--cm-ease);
+}
+.cm-ev-strip__bar--good { background: var(--cm-positive); }
+.cm-ev-strip__bar--bad { background: var(--cm-negative); }
+.cm-ev-strip__polarity {
+  display: grid;
+  gap: 3px;
+  height: 2.2rem;
+  align-items: center;
+  padding-inline: 0.25rem;
+  position: relative;
+}
+.cm-ev-strip__zero {
+  position: absolute;
+  inset-inline: 0;
+  top: 50%;
+  border-top: 1px solid var(--cm-border-strong);
+  pointer-events: none;
+}
+.cm-ev-strip__pol-col {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+.cm-ev-strip__pol-pos,
+.cm-ev-strip__pol-neg {
+  flex: 1;
+  width: 100%;
+}
+.cm-ev-strip__pol-pos > span {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: var(--cm-positive);
+  transform-origin: bottom center;
+  border-radius: 2px 2px 0 0;
+}
+.cm-ev-strip__pol-neg > span {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: var(--cm-negative);
+  transform-origin: top center;
+  border-radius: 0 0 2px 2px;
+}
+
+.cm-ev-filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+}
+.cm-ev-filter-chip-btn {
+  min-height: 2rem;
+  padding: 0.25rem 0.65rem;
+  border-radius: 0.3rem;
+}
+
+/* Flush borderless hairline DataTable overrides inside .cm-evidence-page */
+.cm-evidence-page .cm-table-scroll {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.cm-evidence-page .cm-table {
+  font-size: 0.82rem;
+}
+.cm-evidence-page .cm-table thead th {
+  background: var(--cm-surface-subtle);
+  color: var(--cm-muted);
+  font-size: 0.68rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  padding: 0.68rem 1rem;
+  border-bottom: 1px solid var(--cm-border);
+}
+.cm-evidence-page .cm-table th,
+.cm-evidence-page .cm-table td {
+  padding: 0.72rem 1rem;
+  border-bottom: 1px solid var(--cm-border-subtle);
+}
+.cm-evidence-page .cm-table tbody tr:hover {
+  background: color-mix(in oklab, var(--cm-surface-raised) 48%, var(--cm-surface));
+}
+.cm-evidence-page .cm-table caption {
+  padding: 0.75rem 1rem;
+  border-top: 1px solid var(--cm-border);
+  font-size: 0.72rem;
+  color: var(--cm-muted);
+}
+
+.cm-ev-cell--good { color: var(--cm-positive); }
+.cm-ev-cell--bad { color: var(--cm-negative); }
+
+/* Scientific diagnostic hairline cells (LongTermValidationSection) */
+.cm-ev-diag-item {
+  padding: 0.72rem 1rem;
+  background: var(--cm-surface-subtle);
+}
+.cm-ev-diag-item dt {
+  font-size: 0.64rem;
+  font-weight: 500;
+  color: var(--cm-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+.cm-ev-diag-item dd {
+  margin: 0.22rem 0 0;
+  font-size: 0.9rem;
+  font-weight: 540;
+  color: var(--cm-text);
+}
+
+/* Vercel-style 4-stage pipeline freshness hairline strip */
+.cm-ev-stage {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  padding: 1.05rem 1.2rem;
+  background: var(--cm-surface);
+}
+.cm-ev-stage__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+.cm-ev-stage__label {
+  font-size: 0.64rem;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--cm-copper);
+}
+.cm-ev-stage__arrow {
+  font-size: 0.72rem;
+  color: color-mix(in oklab, var(--cm-muted) 65%, transparent);
+}
+.cm-ev-stage__primary {
+  font-size: 0.84rem;
+  font-weight: 540;
+  color: var(--cm-text);
+  overflow-wrap: anywhere;
+}
+.cm-ev-stage__sub {
+  font-size: 0.72rem;
+  color: var(--cm-muted);
+}
+
+.cm-ev-align-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  padding: 0.72rem clamp(1.1rem, 1.8vw, 1.45rem);
+  border-top: 1px solid var(--cm-border);
+  background: var(--cm-surface-subtle);
+  font-size: 0.76rem;
+}
+.cm-ev-align-strip--lag {
+  background: color-mix(in oklab, var(--cm-copper) 6%, var(--cm-surface-subtle));
+}
+
+/* System ledger & status row refinements */
+.cm-evidence-page .cm-status-row {
+  padding: 0.78rem 0;
+  border-bottom: 1px solid var(--cm-border-subtle);
+}
+.cm-evidence-page .cm-status-row:last-child { border-bottom: 0; }
+
+.cm-evidence-page .cm-ev-ledger-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr) auto;
+  gap: 0.45rem 1rem;
+  align-items: center;
+  padding: 0.78rem clamp(1.1rem, 1.8vw, 1.45rem);
+  border-bottom: 1px solid var(--cm-border-subtle);
+  font-size: 0.8rem;
+}
+.cm-evidence-page .cm-ev-ledger-row:last-child { border-bottom: 0; }
+
+/* Disclosures inside evidence frames & standalone */
+.cm-evidence-page .cm-data-disclosure pre {
+  font-family: var(--cm-font-mono);
+  font-size: 0.74rem;
+  line-height: 1.65;
+  padding: 0.9rem 1rem;
+  margin: 0 0 0.75rem;
+  background: var(--cm-bg);
+  border: 1px solid var(--cm-border-subtle);
+  border-radius: 0.375rem;
+}
+.cm-ev-frame > .cm-data-disclosure {
+  border-top: 1px solid var(--cm-border);
+  padding: 0 clamp(1.1rem, 1.8vw, 1.45rem);
+}
+.cm-evidence-page .cm-diagnostics .cm-ev-frame {
+  margin: 0.5rem 0 1.25rem;
+}
+
+/* Responsive breakpoints */
+@media (max-width: 1080px) {
+  .cm-ev-hairline-grid--cols-4 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .cm-ev-stage__arrow {
+    display: none;
+  }
+}
+
+@media (max-width: 960px) {
+  .cm-ev-split-75,
+  .cm-ev-split-compare,
+  .cm-ev-split-50 {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .cm-ev-split-75 > :nth-child(2),
+  .cm-ev-split-compare > :nth-child(2),
+  .cm-ev-split-50 > :nth-child(2) {
+    border-left: 0;
+    border-top: 1px solid var(--cm-border);
+  }
+  .cm-ev-hairline-grid--cols-3 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 720px) {
+  .cm-evidence-page .cm-ev-ledger-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.3rem;
+  }
+  .cm-ev-provenance {
+    width: 100%;
+  }
+  .cm-ev-provenance__item {
+    border-right: 0;
+    border-bottom: 1px solid var(--cm-border);
+    flex: 1 1 auto;
+  }
+  .cm-ev-provenance__item:last-child {
+    border-bottom: 0;
+  }
+}
+
+@media (max-width: 560px) {
+  .cm-ev-hairline-grid--cols-2,
+  .cm-ev-hairline-grid--cols-3,
+  .cm-ev-hairline-grid--cols-4 {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cm-evidence-page .cm-metric,
+  .cm-ev-gauge__fill,
+  .cm-ev-bar-fill,
+  .cm-ev-pairbar-fill,
+  .cm-ev-strip__bar {
+    transition: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .cm-ev-frame,
+  .cm-evidence-page .cm-panel,
+  .cm-ev-provenance,
+  .cm-ev-pill,
+  .cm-ev-gauge__track,
+  .cm-evidence-page .cm-page-actions .cm-filter-chip {
+    border: 1px solid CanvasText;
+  }
+  .cm-ev-hairline-grid > * {
+    border-right: 1px solid CanvasText;
+    border-bottom: 1px solid CanvasText;
+  }
+  .cm-ev-split-75 > :nth-child(2),
+  .cm-ev-split-compare > :nth-child(2),
+  .cm-ev-split-50 > :nth-child(2) {
+    border-color: CanvasText;
+  }
+  .cm-ev-band,
+  .cm-ev-band-head,
+  .cm-ev-band-foot,
+  .cm-ev-align-strip,
+  .cm-ev-ledger-row,
+  .cm-ev-banner {
+    border-color: CanvasText;
+  }
+  .cm-ev-gauge__tick {
+    background: Highlight;
+  }
+}
+
+/* ==========================================================================
+   Wave 5: Starlit Obsidian Changelog (/system?view=changelog)
+   Linear #08090a rail + Anthropic editorial dates + animated beam connector
+   ========================================================================== */
+.cm-sys-tabs { border-bottom: 1px solid var(--cm-border); }
+.cm-cl-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 12.5rem;
+  gap: 2.25rem;
+  align-items: start;
+}
+.cm-cl-rail {
+  position: relative;
+  display: grid;
+  gap: 1.5rem;
+  padding-left: 2.5rem;
+}
+.cm-cl-rail::before {
+  content: '';
+  position: absolute;
+  left: 0.7rem;
+  top: 0.5rem;
+  bottom: 0.5rem;
+  width: 1px;
+  background: linear-gradient(180deg, var(--cm-border-strong), var(--cm-border) 82%, transparent);
+}
+.cm-cl-entry {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 0.65rem;
+}
+.cm-cl-dot-btn {
+  position: absolute;
+  left: -2.5rem;
+  top: 0.45rem;
+  width: 1.45rem;
+  height: 1.45rem;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 50%;
+  background: var(--cm-bg);
+  color: color-mix(in oklab, var(--cm-text) 55%, transparent);
+  cursor: pointer;
+  z-index: 2;
+  transition: color 200ms ease, transform 200ms ease, filter 200ms ease;
+}
+.cm-cl-dot-btn:hover,
+.cm-cl-dot-btn.is-active {
+  color: var(--cm-text);
+  transform: scale(1.18);
+  filter: drop-shadow(0 0 8px rgba(255, 255, 255, 0.5));
+}
+.cm-cl-beam {
+  flex: 0 0 1.85rem;
+  height: 1px;
+  margin-top: 1.15rem;
+  transform-origin: left;
+  transform: scaleX(0.32);
+  background: linear-gradient(90deg, var(--cm-text), var(--cm-copper));
+  opacity: 0.35;
+  transition: transform 300ms var(--cm-ease), opacity 250ms ease;
+}
+.cm-cl-entry:hover .cm-cl-beam,
+.cm-cl-entry.is-active .cm-cl-beam {
+  transform: scaleX(1);
+  opacity: 1;
+}
+.cm-cl-card {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 1.1rem 1.25rem;
+  border: 1px solid var(--cm-border);
+  border-radius: 0.65rem;
+  background: var(--cm-surface);
+  transition: border-color 220ms ease, background-color 220ms ease;
+}
+.cm-cl-entry.is-active .cm-cl-card {
+  border-color: var(--cm-border-strong);
+  background: color-mix(in oklab, var(--cm-surface-raised) 55%, var(--cm-surface));
+}
+.cm-cl-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.55rem;
+  font-size: 0.72rem;
+  color: var(--cm-muted);
+  margin-bottom: 0.4rem;
+}
+.cm-cl-ver {
+  padding: 0.08rem 0.36rem;
+  border: 1px solid var(--cm-border-strong);
+  border-radius: 0.3rem;
+  font-size: 0.66rem;
+  color: var(--cm-text);
+}
+.cm-cl-cat {
+  font-size: 0.65rem;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--cm-copper);
+}
+.cm-cl-title {
+  margin: 0 0 0.4rem;
+  font-size: 1.32rem;
+  font-weight: 500;
+  letter-spacing: -0.02em;
+  color: var(--cm-text);
+}
+.cm-cl-summary {
+  margin: 0 0 0.75rem;
+  font-size: 0.84rem;
+  line-height: 1.55;
+  color: var(--cm-muted);
+}
+.cm-cl-bullets {
+  margin: 0;
+  padding-left: 1.1rem;
+  display: grid;
+  gap: 0.38rem;
+  font-size: 0.8rem;
+  line-height: 1.5;
+  color: var(--cm-text);
+}
+.cm-cl-code {
+  margin-left: 0.4rem;
+  padding: 0.08rem 0.34rem;
+  border-radius: 0.28rem;
+  background: color-mix(in oklab, var(--cm-text) 7%, transparent);
+  font-size: 0.72rem;
+  color: var(--cm-copper);
+}
+.cm-cl-toc {
+  position: sticky;
+  top: 1.5rem;
+  display: grid;
+  gap: 0.5rem;
+}
+.cm-cl-toc__head {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.68rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--cm-muted);
+}
+.cm-cl-toc nav {
+  display: grid;
+  border-left: 1px solid var(--cm-border);
+}
+.cm-cl-toc__link {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 0.38rem 0 0.38rem 0.75rem;
+  margin-left: -1px;
+  border: 0;
+  border-left: 2px solid transparent;
+  background: transparent;
+  color: var(--cm-muted);
+  font-size: 0.75rem;
+  cursor: pointer;
+  text-align: left;
+  transition: color 150ms ease, border-color 150ms ease;
+}
+.cm-cl-toc__link:hover,
+.cm-cl-toc__link.is-active {
+  color: var(--cm-text);
+  border-left-color: var(--cm-text);
+}
+@media (max-width: 900px) {
+  .cm-cl-layout { grid-template-columns: minmax(0, 1fr); }
+  .cm-cl-toc { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cm-cl-beam { transform: scaleX(1); transition: none; }
+  .cm-cl-dot-btn { transition: none; }
+}

@@ -1,48 +1,176 @@
 @font-face {
-  font-family: 'Geist Sans';
-  src: url('/fonts/geist-sans-v1.7.2.woff2') format('woff2');
+  font-family: 'Figtree';
+  src: url('/fonts/figtree-latin-ext-wght-normal.woff2') format('woff2');
   font-style: normal;
-  font-weight: 100 900;
+  font-weight: 300 900;
   font-display: swap;
+  unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF;
+}
+
+@font-face {
+  font-family: 'Figtree';
+  src: url('/fonts/figtree-latin-wght-normal.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 300 900;
+  font-display: swap;
+  unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;
+}
+
+@font-face {
+  font-family: 'Source Serif 4';
+  src: url('/fonts/source-serif-4-latin-ext-opsz-normal.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 200 900;
+  font-display: swap;
+  unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C4,U+2113,U+2C60-2C7F,U+A720-A7FF;
+}
+
+@font-face {
+  font-family: 'Source Serif 4';
+  src: url('/fonts/source-serif-4-latin-opsz-normal.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 200 900;
+  font-display: swap;
+  unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;
 }
 
 :root {
   color-scheme: dark;
-  --cm-bg: #060a11;
-  --cm-surface: rgba(13, 19, 31, 0.76);
-  --cm-surface-raised: rgba(20, 29, 46, 0.88);
-  --cm-border: rgba(142, 173, 222, 0.16);
-  --cm-border-strong: rgba(142, 173, 222, 0.28);
-  --cm-text: #f2f4f7;
-  --cm-muted: #a3afbf;
-  /* Core 1: Venus Copper-Amber */
-  --cm-copper: #dda174;
-  --cm-copper-strong: #bf7e4f;
-  --cm-copper-soft: #dda17418;
-  /* Core 2: Milky Way Galactic Blue */
-  --cm-forecast: #8eadde;
-  --cm-forecast-soft: #8eadde1a;
-  /* Secondary Accent (used sparingly for semantic contrast & nebula highlights) */
-  --cm-accent: #74c7a9;
-  --cm-accent-soft: #74c7a918;
-  --cm-positive: #74c7a9;
-  --cm-negative: #db8296;
-  --cm-neutral: #a3afbf;
+  /* Default: Obsidian (Linear / Quartr pure near-black DNA) */
+  --cm-bg: #08090a;
+  --cm-rail: #0b0c0e;
+  --cm-surface: #111215;
+  --cm-surface-raised: #17191e;
+  --cm-surface-subtle: #0d0e11;
+  --cm-border: rgba(255, 255, 255, 0.085);
+  --cm-border-subtle: rgba(255, 255, 255, 0.055);
+  --cm-border-strong: rgba(255, 255, 255, 0.16);
+  --cm-border-hover: rgba(226, 154, 95, 0.30);
+  --cm-text: #f3f4f6;
+  --cm-muted: #8b919d;
+  /* Core 1: Metallic Copper */
+  --cm-copper: #e29a5f;
+  --cm-copper-strong: #c67d43;
+  --cm-copper-soft: rgba(226, 154, 95, 0.12);
+  /* Core 2: Quantitative Forecast Blue */
+  --cm-forecast: #6ea8fe;
+  --cm-forecast-soft: rgba(110, 168, 254, 0.12);
+  /* Semantic Direction Accents */
+  --cm-accent: #34d399;
+  --cm-accent-soft: rgba(52, 211, 153, 0.12);
+  --cm-positive: #34d399;
+  --cm-negative: #f47286;
+  --cm-neutral: #8b919d;
   --cm-focus: #f6c8a7;
-  /* Restrained dark-depth shadows (zero harsh outer glow) & crisp 1px hairlines */
-  --cm-shadow-sm: 0 2px 8px rgba(2, 5, 11, 0.36);
-  --cm-shadow-md: 0 8px 24px rgba(2, 5, 11, 0.44);
-  --cm-shadow-lg: 0 18px 44px rgba(2, 5, 11, 0.56);
+  /* Restrained matte obsidian depth + 1px inner top highlight */
+  --cm-card-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.045);
+  --cm-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.45), 0 4px 14px rgba(0, 0, 0, 0.28);
+  --cm-shadow-md: 0 8px 24px rgba(2, 5, 11, 0.48);
+  --cm-shadow-lg: 0 18px 44px rgba(2, 5, 11, 0.6);
   --cm-hairline: 1px solid var(--cm-border);
-  --cm-hairline-copper: 1px solid rgba(221, 161, 116, 0.24);
-  --cm-hairline-forecast: 1px solid rgba(142, 173, 222, 0.24);
-  --cm-font-family: 'Geist Sans', ui-sans-serif, system-ui, sans-serif;
+  --cm-hairline-copper: 1px solid rgba(226, 154, 95, 0.26);
+  --cm-hairline-forecast: 1px solid rgba(110, 168, 254, 0.26);
+  --cm-font-family: 'Figtree', ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --cm-font-display: 'Source Serif 4', Georgia, 'Times New Roman', serif;
+  --cm-font-mono: ui-monospace, 'SFMono-Regular', 'Cascadia Mono', Consolas, monospace;
   --cm-radius: .875rem;
   --cm-space-panel: clamp(1rem, 2vw, 1.5rem);
   --cm-content-width: 90rem;
   --cm-motion-fast: 160ms;
   --cm-motion-ui: 240ms;
   --cm-ease: cubic-bezier(.22, 1, .36, 1);
+}
+
+:root:has(> head > meta[name="color-scheme"][content="dark"]) {
+  color-scheme: dark;
+}
+
+:root:has(> head > meta[name="color-scheme"][content="light"]),
+:root[data-cm-theme="paper"] {
+  color-scheme: light;
+}
+
+:root[data-cm-theme="obsidian"] {
+  color-scheme: dark;
+  --cm-bg: #08090a;
+  --cm-rail: #0b0c0e;
+  --cm-surface: #111215;
+  --cm-surface-raised: #17191e;
+  --cm-surface-subtle: #0d0e11;
+  --cm-border: rgba(255, 255, 255, 0.085);
+  --cm-border-subtle: rgba(255, 255, 255, 0.055);
+  --cm-border-strong: rgba(255, 255, 255, 0.16);
+  --cm-text: #f3f4f6;
+  --cm-muted: #8b919d;
+  --cm-neutral: #8b919d;
+  --cm-copper: #e29a5f;
+  --cm-copper-strong: #c67d43;
+}
+
+:root[data-cm-theme="forge"] {
+  color-scheme: dark;
+  --cm-bg: #110f0b;
+  --cm-rail: #14120d;
+  --cm-surface: #1a1711;
+  --cm-surface-raised: #221e16;
+  --cm-surface-subtle: #15130e;
+  --cm-border: rgba(255, 240, 220, 0.095);
+  --cm-border-subtle: rgba(255, 240, 220, 0.06);
+  --cm-border-strong: rgba(255, 240, 220, 0.17);
+  --cm-text: #f2efe9;
+  --cm-muted: #9e978b;
+  --cm-neutral: #9e978b;
+  --cm-copper: #e6a267;
+  --cm-copper-strong: #cc8649;
+}
+
+:root[data-cm-theme="slate"] {
+  color-scheme: dark;
+  --cm-bg: #0b0e14;
+  --cm-rail: #0d1118;
+  --cm-surface: #131822;
+  --cm-surface-raised: #1a212e;
+  --cm-surface-subtle: #0f131b;
+  --cm-border: rgba(255, 255, 255, 0.085);
+  --cm-border-subtle: rgba(255, 255, 255, 0.055);
+  --cm-border-strong: rgba(255, 255, 255, 0.16);
+  --cm-text: #f4f6fa;
+  --cm-muted: #8e9bb0;
+  --cm-neutral: #8e9bb0;
+  --cm-copper: #e29a5f;
+  --cm-copper-strong: #c67d43;
+}
+
+:root[data-cm-theme="paper"] {
+  color-scheme: light;
+  --cm-bg: #faf9f5;
+  --cm-rail: #f3f1ea;
+  --cm-surface: #ffffff;
+  --cm-surface-raised: #f4f2eb;
+  --cm-surface-subtle: #f7f5ef;
+  --cm-border: rgba(20, 20, 19, 0.10);
+  --cm-border-subtle: rgba(20, 20, 19, 0.06);
+  --cm-border-strong: rgba(20, 20, 19, 0.18);
+  --cm-border-hover: rgba(184, 96, 39, 0.38);
+  --cm-text: #141413;
+  --cm-muted: #5e5d59;
+  --cm-copper: #b86027;
+  --cm-copper-strong: #994c1c;
+  --cm-copper-soft: rgba(184, 96, 39, 0.10);
+  --cm-forecast: #2563eb;
+  --cm-forecast-soft: rgba(37, 99, 235, 0.10);
+  --cm-accent: #059669;
+  --cm-accent-soft: rgba(5, 150, 105, 0.10);
+  --cm-positive: #059669;
+  --cm-negative: #dc2626;
+  --cm-neutral: #5e5d59;
+  --cm-focus: #b86027;
+  --cm-card-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.8);
+  --cm-shadow-sm: 0 1px 2px rgba(20, 20, 19, 0.06), 0 4px 12px rgba(20, 20, 19, 0.04);
+  --cm-shadow-md: 0 8px 24px rgba(20, 20, 19, 0.08);
+  --cm-shadow-lg: 0 18px 40px rgba(20, 20, 19, 0.14);
+  --cm-hairline-copper: 1px solid rgba(184, 96, 39, 0.28);
+  --cm-hairline-forecast: 1px solid rgba(37, 99, 235, 0.28);
 }
 
 /* These names are shared by new UI; existing heatmap colors stay unchanged. */
@@ -168,5 +296,16 @@ button, a { -webkit-tap-highlight-color: transparent; }
 .cm-button--secondary { background: transparent; color: var(--cm-text); border-color: var(--cm-border); box-shadow: none; }
 .cm-button--secondary:hover { background: var(--cm-surface-raised); border-color: var(--cm-border-strong); }
 .cm-eyebrow { color: var(--cm-copper); font: 500 .75rem/1.5 var(--cm-font-family); letter-spacing: .14em; text-transform: uppercase; }
+.cm-display-serif { font-family: var(--cm-font-display); font-optical-sizing: auto; }
+.cm-tabular { font-variant-numeric: tabular-nums; font-feature-settings: "tnum" 1; }
 .cm-route-loading { min-height: 70svh; display: grid; place-content: center; gap: 1rem; padding: 2rem; color: var(--cm-muted); text-align: center; }
 .cm-route-loading a { color: var(--cm-copper); }
+@media (forced-colors: active) {
+  :root {
+    --cm-border: CanvasText;
+    --cm-border-strong: CanvasText;
+    --cm-border-hover: Highlight;
+    --cm-focus: Highlight;
+  }
+  :focus-visible { outline-color: Highlight; }
+}

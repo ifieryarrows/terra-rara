@@ -79,10 +79,26 @@ export interface Tactical5DScenarioBlock {
   barrier_kappa?: number | null;
 }
 
+export interface DirectionalCorridorBlock {
+  mode: 'bull_target' | 'bear_target' | 'hold_zone' | string;
+  zone_low_return?: number | null;
+  zone_high_return?: number | null;
+  zone_low_price?: number | null;
+  zone_high_price?: number | null;
+  invalidation_return?: number | null;
+  invalidation_price?: number | null;
+  hold_low_return?: number | null;
+  hold_high_return?: number | null;
+  hold_low_price?: number | null;
+  hold_high_price?: number | null;
+}
+
 export interface WeeklyForecastBlock {
   horizon: "5D";
   expected_return: number;
   q10_return?: number | null;
+  q25_return?: number | null;
+  q75_return?: number | null;
   q90_return?: number | null;
   calibrated: boolean;
   calibration_adjustment?: number | null;
@@ -97,6 +113,7 @@ export interface WeeklyForecastBlock {
   regime?: string | null;
   volatility_stress?: VolatilityStressBlock | null;
   tactical_5d?: Tactical5DScenarioBlock | null;
+  directional_corridor?: DirectionalCorridorBlock | null;
 }
 
 export interface HistoryDataPoint {
@@ -144,6 +161,7 @@ export interface CuprumDailyDialogue {
   long_term_reply?: string | null;
   catalyst_reply?: string | null;
   headline?: string | null;
+  memory_notes?: Record<string, string> | null;
 }
 
 export interface CommentarySections {

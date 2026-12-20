@@ -27,7 +27,7 @@ export default {
             },
             fontFamily: {
                 sans: [
-                    'Geist Sans',
+                    'Figtree',
                     'ui-sans-serif',
                     'system-ui',
                     '-apple-system',
@@ -43,13 +43,12 @@ export default {
                     'Segoe UI Symbol',
                     'Noto Color Emoji',
                 ],
-                // Keep the utility available for existing metric markup, but
-                // resolve it to the same family as the rest of the product.
                 mono: [
-                    'Geist Sans',
-                    'ui-sans-serif',
-                    'system-ui',
-                    'sans-serif',
+                    'ui-monospace',
+                    'SFMono-Regular',
+                    'Cascadia Mono',
+                    'Consolas',
+                    'monospace',
                 ],
             },
             backgroundImage: {
