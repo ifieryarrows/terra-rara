@@ -74,6 +74,7 @@ export interface CuprumCompanionPanelProps {
   sentiment?: SentimentSummary | Record<string, unknown> | object | null;
   loading?: boolean;
   error?: string;
+  hideMinimizedPill?: boolean;
 }
 
 interface MoodConfig {
@@ -368,6 +369,7 @@ export function CuprumCompanionPanel({
   sentiment,
   loading,
   error,
+  hideMinimizedPill = false,
 }: CuprumCompanionPanelProps) {
   const feed = useOptionalCuprumFeedState();
   const dockState = useOptionalCuprumDockState();
@@ -1195,7 +1197,25 @@ export function CuprumCompanionPanel({
     [anchorRect, viewport, mode],
   );
 
-  if (!isVisible) return null;
+  // Consume pending topic triggers dispatched from Ask Cuprum prompt pills.
+  const pendingTopic = dockState?.pendingTopic ?? null;
+  const clearPendingTopic = dockActions?.clearPendingTopic;
+  useEffect(() => {
+    if (!pendingTopic || minimized) return;
+    if (ambientTimerRef.current !== null) {
+      window.clearTimeout(ambientTimerRef.current);
+      ambientTimerRef.current = null;
+    }
+    const targetNodeId = resolveCuprumNode(pendingTopic.nodeId, ctx, runtime)
+      ? pendingTopic.nodeId
+      : ROOT_NODE_ID;
+    modeRef.current = 'dialogue';
+    setSession((prev) => advanceCuprumSession(prev, { type: 'open-dialogue', nodeId: targetNodeId }));
+    setAlertEpoch((value) => value + 1);
+    clearPendingTopic?.();
+  }, [clearPendingTopic, ctx, minimized, pendingTopic, runtime]);
+
+  if (!isVisible || (hideMinimizedPill && minimized)) return null;
 
   const dockStyle = {
     '--cuprum-ring': moodMeta.ringColor,

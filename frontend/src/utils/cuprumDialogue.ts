@@ -1,6 +1,7 @@
 import type { SentimentSummary } from '../api';
 import type {
   CommentaryResponse,
+  ExplainAttentionPoint,
   ExplainResponse,
   LongTermOutlookResponse,
   TFTAnalysisResponse,
@@ -29,6 +30,8 @@ export interface CuprumContext extends CuprumVoiceContext {
   /** Kept on the dialogue context for callers; the voice reads briefing.biasWarning. */
   hasBiasWarning: boolean;
   updatedAt: string | null;
+  memoryNotes?: Record<string, string> | null;
+  attentionSeries?: ExplainAttentionPoint[];
 }
 
 export interface CuprumRuntime {
@@ -767,6 +770,35 @@ export function resolveCuprumNode(
   ctx: CuprumContext,
   runtime: CuprumRuntime,
 ): ResolvedCuprumNode | null {
+  if (nodeId.startsWith('memory:')) {
+    const dateKey = nodeId.slice('memory:'.length).trim();
+    const note = ctx.memoryNotes?.[dateKey];
+    let speech = note;
+    if (!speech) {
+      const series = ctx.attentionSeries ?? [];
+      const point = series.find((p) => p.date === dateKey);
+      const avg = series.length > 0
+        ? series.reduce((s, p) => s + (typeof p.weight === 'number' && Number.isFinite(p.weight) ? p.weight : 0), 0) / series.length
+        : 0;
+      const mult = point && avg > 0 && typeof point.weight === 'number' ? (point.weight / avg).toFixed(2) : null;
+      const topDriver = ctx.signalLabel ?? 'my core copper coils';
+      if (mult) {
+        speech = `On ${dateKey}, my wires lingered ${mult}× harder than usual around ${topDriver}. It marks a session where the market rhythm bent enough to stay in my memory—descriptive focus, not proof of cause.`;
+      } else {
+        speech = `I kept ${dateKey} close to the forge because the tape shifted around ${topDriver}. No pre-baked wire note landed for that date yet, so treat it as a focus marker while fresh commentary cooks.`;
+      }
+    }
+    return {
+      id: nodeId,
+      speech,
+      action: `Traces ${dateKey} through the forge memory.`,
+      choices: [
+        { id: 'mem-drivers', label: "What's pulling at your wires?", next: 'drivers', effect: 'curious' },
+        { id: 'mem-catalyst', label: 'Any shocks on the radar?', next: 'catalyst', effect: 'curious' },
+        { id: 'mem-back', label: 'Back', next: ROOT_NODE_ID },
+      ],
+    };
+  }
   const node = CUPRUM_NODES[nodeId];
   if (!node) return null;
   const speech = typeof node.speech === 'function' ? node.speech(ctx, runtime) : node.speech;
@@ -898,6 +930,8 @@ export function buildCuprumContext(
           : 'ready',
     updatedAt: commentary?.generated_at ?? null,
     cuprumDaily,
+    memoryNotes: cuprumDaily?.memory_notes ?? null,
+    attentionSeries: explain?.attention?.series ?? [],
   };
 }
 

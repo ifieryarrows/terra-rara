@@ -1,7 +1,18 @@
 import { memo, useCallback, useId, useMemo, useState } from 'react';
-import { Brain } from 'lucide-react';
+import { Brain, Sparkles } from 'lucide-react';
+import clsx from 'clsx';
+import { useOptionalCuprumDockActions } from '../contexts/CuprumContext';
+import { usePreferences } from '../contexts/PreferencesContext';
 import type { ExplainAttentionPoint, ExplainFeatureEntry, ExplainRecent, ExplainResponse } from '../types';
 import { driverCategoryLabel, driverCategoryTone } from '../utils/driverCategories';
+
+const ATTRIBUTION_COLORS = [
+  '#e29a5f', // Copper (#1)
+  '#6ea8fe', // Forecast Blue (#2)
+  '#34d399', // Emerald (#3)
+  '#a78bfa', // Violet (#4)
+  '#94a3b8', // Slate (#5)
+] as const;
 
 /** Keep the newest encoder-window days visible when the window is longer. */
 const ATTENTION_BAR_LIMIT = 60;
@@ -11,11 +22,11 @@ const PEAK_CHIP_LIMIT = 3;
 const EMPTY_STATE_TEXT = 'Model focus will appear after the next model refresh.';
 
 const STAGE_WIDTH = 360;
-const STAGE_HEIGHT = 112;
-const WAVE_LEFT = 12;
-const WAVE_RIGHT = 348;
-const PEAK_Y = 14;
-const BASELINE_Y = 104;
+const STAGE_HEIGHT = 96;
+const WAVE_LEFT = 10;
+const WAVE_RIGHT = 350;
+const PEAK_Y = 12;
+const BASELINE_Y = 88;
 
 function finiteNumber(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? value : null;
@@ -74,7 +85,7 @@ interface PeakSession {
   weight: number;
 }
 
-/** Static list of top 5D signals with inline descriptions (no hover popout/empty slot). */
+/** Anthropic × Vercel × Linear proportional attribution ribbon + luminance-ranked rows. */
 const VsnEncoderSection = memo(function VsnEncoderSection({
   topEncoder,
   maxEncoderWeight,
@@ -82,51 +93,81 @@ const VsnEncoderSection = memo(function VsnEncoderSection({
   topEncoder: ExplainFeatureEntry[];
   maxEncoderWeight: number;
 }) {
+  const { t } = usePreferences();
+  const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
+  const totalWeight = topEncoder.reduce((sum, entry) => sum + Math.max(0, finiteNumber(entry.weight) ?? 0), 0);
+
   return (
-    <div className="space-y-2.5">
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-xs font-mono uppercase tracking-widest text-slate-400">
-          Top Signals
-        </span>
-        <span className="text-xs font-mono text-slate-400">
-          Top {topEncoder.length}
-        </span>
+    <div className="cm-focus-vsn-list">
+      <div className="cm-focus-vsn-list__head">
+        <span>Top Encoder Signals</span>
+        <span className="cm-font-mono">Top {topEncoder.length}</span>
       </div>
-      <div className="space-y-1.5">
+
+      {/* 100% Proportional Stacked Attribution Ribbon (Vercel / Linear DNA — zero speedometers) */}
+      {totalWeight > 0 && (
+        <div
+          className="cm-attr-ribbon"
+          role="group"
+          aria-label={t('focus.ribbonAria')}
+          data-testid="encoder-attribution-ribbon"
+        >
+          {topEncoder.map((entry, idx) => {
+            const w = Math.max(0, finiteNumber(entry.weight) ?? 0);
+            const sharePct = (w / totalWeight) * 100;
+            if (sharePct <= 0.2) return null;
+            const color = ATTRIBUTION_COLORS[idx % ATTRIBUTION_COLORS.length];
+            return (
+              <span
+                key={`seg-${entry.feature || idx}`}
+                className={clsx('cm-attr-ribbon__seg', hoveredIdx === idx && 'is-active', hoveredIdx !== null && hoveredIdx !== idx && 'is-dimmed')}
+                style={{ flexGrow: sharePct, background: color }}
+                title={`${entry.label || entry.feature}: ${(w * 100).toFixed(1)}%`}
+                onMouseEnter={() => setHoveredIdx(idx)}
+                onMouseLeave={() => setHoveredIdx(null)}
+              />
+            );
+          })}
+        </div>
+      )}
+
+      {/* Full-row translucent fill bars (Anthropic Transformer Circuits DNA) */}
+      <div className="cm-focus-vsn-rows">
         {topEncoder.map((entry, index) => {
           const weight = finiteNumber(entry.weight);
           const recent = recentLine(entry.recent);
+          const color = ATTRIBUTION_COLORS[index % ATTRIBUTION_COLORS.length];
+          const fillRatio = maxEncoderWeight > 0 && weight !== null ? Math.max(0, Math.min(1, weight / maxEncoderWeight)) : 0;
           return (
             <div
               key={entry.feature || index}
-              className="cm-focus-vsn-row"
+              className={clsx('cm-focus-vsn-row cm-attr-row', hoveredIdx === index && 'is-active')}
+              onMouseEnter={() => setHoveredIdx(index)}
+              onMouseLeave={() => setHoveredIdx(null)}
             >
-              <div className="flex justify-between items-start mb-1 gap-3">
-                <div className="flex items-start gap-2 min-w-0 flex-1">
+              <span
+                className="cm-attr-row__fill"
+                aria-hidden="true"
+                style={{ transform: `scaleX(${fillRatio})`, background: color }}
+              />
+              <div className="relative z-10 flex justify-between items-center gap-2">
+                <div className="flex items-center gap-2 min-w-0 flex-1">
+                  <span className="cm-attr-dot" style={{ background: color }} aria-hidden="true" />
                   {entry.category && (
-                    <span className={`text-xs px-1.5 py-0.5 rounded ${driverCategoryTone[entry.category] || driverCategoryTone.Other} font-medium tracking-wide shrink-0`}>
+                    <span className={`text-[10px] px-1.5 py-0.5 rounded ${driverCategoryTone[entry.category] || driverCategoryTone.Other} font-medium tracking-wide shrink-0`}>
                       {driverCategoryLabel[entry.category] || driverCategoryLabel.Other}
                     </span>
                   )}
-                  <span className="text-xs text-gray-200 min-w-0 flex-1 whitespace-normal break-words leading-relaxed">
+                  <span className="text-xs text-slate-100 min-w-0 flex-1 truncate" title={entry.description || entry.label || entry.feature}>
                     {entry.label || entry.feature}
                   </span>
                 </div>
-                <span className="text-xs font-mono text-slate-400 shrink-0">
+                <span className="text-xs font-mono text-slate-200 shrink-0 cm-tabular">
                   {weight === null ? '—' : `${(weight * 100).toFixed(1)}%`}
                 </span>
               </div>
-              <div className="h-1.5 bg-white/5 rounded-full overflow-hidden">
-                <div
-                  className="h-full bg-gradient-to-r from-copper-500 to-copper-400"
-                  style={{ transformOrigin: 'left', transform: `scaleX(${maxEncoderWeight > 0 && weight !== null ? Math.max(0, Math.min(1, weight / maxEncoderWeight)) : 0})` }}
-                />
-              </div>
-              {entry.description && entry.description !== entry.label && (
-                <p className="mt-1 text-xs text-slate-400 leading-relaxed">{entry.description}</p>
-              )}
               {recent && !(entry.category === 'Calendar' && finiteNumber(entry.recent?.change) === 0) && (
-                <p className="mt-0.5 text-[11px] text-slate-500 font-mono">{recent}</p>
+                <p className="relative z-10 mt-1 text-[11px] text-slate-400 font-mono cm-tabular">{recent}</p>
               )}
             </div>
           );
@@ -299,6 +340,8 @@ const AttentionProfileSection = memo(function AttentionProfileSection({
   windowStart: string | null;
   windowEnd: string | null;
 }) {
+  const { t } = usePreferences();
+  const dockActions = useOptionalCuprumDockActions();
   const [selectedSessionIdx, setSelectedSessionIdx] = useState<number | null>(null);
   const handleSelect = useCallback((index: number) => setSelectedSessionIdx(index), []);
   const handleStep = useCallback(
@@ -485,6 +528,18 @@ const AttentionProfileSection = memo(function AttentionProfileSection({
               <small>vs avg</small>
               <strong>{activeRelativeMultiple.toFixed(2)}×</strong>
             </span>
+            {activeSession?.date && dockActions && (
+              <button
+                type="button"
+                className="cm-focus-cuprum-btn"
+                data-testid="ask-cuprum-memory-btn"
+                aria-label={`${t('focus.askCuprumDate')}: ${activeSession.date}`}
+                onClick={() => dockActions.openTopic(`memory:${activeSession.date}`)}
+              >
+                <Sparkles size={12} aria-hidden="true" />
+                <span>{t('focus.askCuprum')}</span>
+              </button>
+            )}
           </div>
         </div>
       </div>
@@ -580,7 +635,7 @@ export const ModelFocusPanel = memo(function ModelFocusPanel({ data, error }: { 
   const windowEnd = data.attention?.window?.end || attentionBars[attentionBars.length - 1]?.date || null;
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-3 cm-focus-compact">
       {topEncoder.length > 0 && (
         <VsnEncoderSection topEncoder={topEncoder} maxEncoderWeight={maxEncoderWeight} />
       )}
