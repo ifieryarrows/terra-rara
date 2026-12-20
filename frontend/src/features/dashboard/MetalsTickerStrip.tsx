@@ -3,24 +3,27 @@ import clsx from 'clsx';
 import { fetchMarketPrices } from '../../api';
 import { usePreferences } from '../../contexts/PreferencesContext';
 import { useMarketHeatmap } from '../../hooks/useQueries';
+import type { LocaleFormatters } from '../../i18n/format';
+import type { TranslationKey } from '../../i18n/locales/en';
 
 interface TickerQuote {
   symbol: string;
+  labelKey?: TranslationKey;
   label: string;
   price: number;
   changePct: number | null;
 }
 
-const PRIORITY_SYMBOLS: ReadonlyArray<{ symbol: string; label: string; decimals: number }> = [
-  { symbol: 'GC=F', label: 'Gold', decimals: 0 },
-  { symbol: 'SI=F', label: 'Silver', decimals: 2 },
-  { symbol: 'PL=F', label: 'Plat', decimals: 0 },
-  { symbol: 'PA=F', label: 'Pall', decimals: 0 },
-  { symbol: 'ALI=F', label: 'Alum', decimals: 0 },
-  { symbol: 'CL=F', label: 'WTI', decimals: 2 },
-  { symbol: 'BZ=F', label: 'Brent', decimals: 2 },
-  { symbol: 'NG=F', label: 'NatGas', decimals: 2 },
-  { symbol: 'DX-Y.NYB', label: 'DXY', decimals: 2 },
+const PRIORITY_SYMBOLS: ReadonlyArray<{ symbol: string; labelKey?: TranslationKey; label: string; decimals: number }> = [
+  { symbol: 'GC=F', labelKey: 'ticker.gold', label: 'Gold', decimals: 0 },
+  { symbol: 'SI=F', labelKey: 'ticker.silver', label: 'Silver', decimals: 2 },
+  { symbol: 'PL=F', labelKey: 'ticker.plat', label: 'Plat', decimals: 0 },
+  { symbol: 'PA=F', labelKey: 'ticker.pall', label: 'Pall', decimals: 0 },
+  { symbol: 'ALI=F', labelKey: 'ticker.alum', label: 'Alum', decimals: 0 },
+  { symbol: 'CL=F', labelKey: 'ticker.wti', label: 'WTI', decimals: 2 },
+  { symbol: 'BZ=F', labelKey: 'ticker.brent', label: 'Brent', decimals: 2 },
+  { symbol: 'NG=F', labelKey: 'ticker.natgas', label: 'NatGas', decimals: 2 },
+  { symbol: 'DX-Y.NYB', labelKey: 'ticker.dxy', label: 'DXY', decimals: 2 },
   { symbol: 'FCX', label: 'FCX', decimals: 2 },
   { symbol: 'SCCO', label: 'SCCO', decimals: 2 },
   { symbol: 'COPX', label: 'COPX', decimals: 2 },
@@ -48,6 +51,7 @@ function collectHeatmapLeaves(node: unknown, out: Map<string, TickerQuote>) {
   if (finite(obj.price)) {
     out.set(sym, {
       symbol: sym,
+      labelKey: meta.labelKey,
       label: meta.label,
       price: obj.price,
       changePct: finite(obj.changePercent) ? obj.changePercent : null,
@@ -55,12 +59,12 @@ function collectHeatmapLeaves(node: unknown, out: Map<string, TickerQuote>) {
   }
 }
 
-function formatTickerPrice(price: number, symbol: string): string {
+function formatTickerPrice(price: number, symbol: string, fmt: LocaleFormatters): string {
   const decimals = PRIORITY_MAP.get(symbol)?.decimals ?? 2;
   if (decimals === 0 || price >= 1000) {
-    return price >= 1000 ? price.toLocaleString('en-US', { maximumFractionDigits: 0 }) : price.toFixed(0);
+    return fmt.int(Math.round(price));
   }
-  return price.toFixed(decimals);
+  return fmt.num(price, decimals);
 }
 
 export interface MetalsTickerStripProps {
@@ -68,7 +72,7 @@ export interface MetalsTickerStripProps {
 }
 
 export const MetalsTickerStrip = memo(function MetalsTickerStrip({ onSelectMap }: MetalsTickerStripProps) {
-  const { t } = usePreferences();
+  const { t, fmt } = usePreferences();
   const heatmapQuery = useMarketHeatmap('market');
   const [fallbackPrices, setFallbackPrices] = useState<TickerQuote[]>([]);
 
@@ -93,6 +97,7 @@ export const MetalsTickerStrip = memo(function MetalsTickerStrip({ onSelectMap }
           if (entry && finite(entry.price)) {
             rows.push({
               symbol: spec.symbol,
+              labelKey: spec.labelKey,
               label: spec.label,
               price: entry.price,
               changePct: finite(entry.change) ? entry.change : null,
@@ -208,6 +213,7 @@ export const MetalsTickerStrip = memo(function MetalsTickerStrip({ onSelectMap }
           : item.changePct > 0
             ? 'cm-tone-good'
             : 'cm-tone-bad';
+        const displayLabel = item.labelKey ? t(item.labelKey) : item.label;
         return (
           <button
             key={`${item.symbol}-${suffix}`}
@@ -215,13 +221,13 @@ export const MetalsTickerStrip = memo(function MetalsTickerStrip({ onSelectMap }
             tabIndex={ariaHidden ? -1 : 0}
             className="cm-metals-ticker__item cm-tabular"
             onClick={onSelectMap}
-            title={`${item.symbol} — ${item.label}`}
+            title={`${item.symbol} — ${displayLabel}`}
           >
-            <span className="cm-metals-ticker__label">{item.label}</span>
-            <span className="cm-metals-ticker__price">{formatTickerPrice(item.price, item.symbol)}</span>
+            <span className="cm-metals-ticker__label">{displayLabel}</span>
+            <span className="cm-metals-ticker__price">{formatTickerPrice(item.price, item.symbol, fmt)}</span>
             {item.changePct != null && (
               <span className={clsx('cm-metals-ticker__chg', tone)}>
-                {item.changePct > 0 ? '+' : ''}{item.changePct.toFixed(1)}%
+                {fmt.pct(item.changePct, 1, { signed: true, isRatio: false })}
               </span>
             )}
           </button>

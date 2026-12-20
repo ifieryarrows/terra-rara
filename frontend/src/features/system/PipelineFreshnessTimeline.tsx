@@ -1,4 +1,5 @@
 import { usePreferences } from '../../contexts/PreferencesContext';
+import { localizeGaugeStatus, localizeSystemStatus } from '../../i18n/domain';
 import { ThresholdGauge, type GaugeStatus } from '../evidence/ThresholdGauge';
 import {
   fmtInt,
@@ -14,8 +15,7 @@ export interface PipelineFreshnessTimelineProps {
 }
 
 export function PipelineFreshnessTimeline({ data }: PipelineFreshnessTimelineProps) {
-  const { locale } = usePreferences();
-  const tr = locale === 'tr';
+  const { readyLocale, t, fmt } = usePreferences();
   const stalenessDays = isFiniteNum(data.price_bar_staleness_days) ? data.price_bar_staleness_days : null;
   const priceStatus: GaugeStatus =
     stalenessDays === null ? 'N/A' : stalenessDays <= 2 ? 'PASS' : stalenessDays <= 4 ? 'WARN' : 'FAIL';
@@ -31,8 +31,8 @@ export function PipelineFreshnessTimeline({ data }: PipelineFreshnessTimelinePro
           ? 'WARN'
           : 'FAIL';
 
-  const modelsFound = isFiniteNum(data.models_found) ? fmtInt(data.models_found) : '—';
-  const pipelineStatusLabel = data.last_pipeline_status ?? '—';
+  const modelsFound = isFiniteNum(data.models_found) ? fmtInt(data.models_found, readyLocale) : '—';
+  const pipelineStatusLabel = data.last_pipeline_status ? localizeSystemStatus(data.last_pipeline_status, readyLocale, t) : '—';
   const pipelinePillTone =
     data.last_pipeline_status === 'ok'
       ? 'cm-ev-pill--good'
@@ -44,10 +44,13 @@ export function PipelineFreshnessTimeline({ data }: PipelineFreshnessTimelinePro
 
   const lockLabel =
     data.pipeline_locked == null
-      ? 'unknown'
+      ? t('system.status.unknown')
       : data.pipeline_locked
-        ? 'locked (running)'
-        : 'unlocked';
+        ? t('system.status.locked')
+        : t('system.status.unlocked');
+
+  const dayUnit = readyLocale === 'tr' ? 'g' : 'd';
+  const hourUnit = readyLocale === 'tr' ? 'sa' : 'h';
 
   const priceBarDate = data.price_bar_latest_date ? fmtIsoDate(data.price_bar_latest_date) : null;
   const baselineDate = data.tft_reference_price_date ? fmtIsoDate(data.tft_reference_price_date) : null;
@@ -55,16 +58,16 @@ export function PipelineFreshnessTimeline({ data }: PipelineFreshnessTimelinePro
   const isAligned = showAlignment && priceBarDate === baselineDate;
 
   return (
-    <section className="cm-ev-frame" aria-label="Pipeline freshness timeline">
+    <section className="cm-ev-frame" aria-label={t('freshness.aria')}>
       <div className="cm-ev-band-head">
         <div>
-          <p className="cm-eyebrow m-0">{tr ? 'HAT TELEMETRİSİ' : 'PIPELINE TELEMETRY'}</p>
+          <p className="cm-eyebrow m-0">{t('freshness.eyebrow')}</p>
           <h2 className="cm-display-serif cm-ev-card-heading mt-1">
-            {tr ? 'Güncellik akışı ve SLA’lar' : 'Freshness flow & SLAs'}
+            {t('freshness.title')}
           </h2>
         </div>
         <span className="text-xs text-[var(--cm-muted)]">
-          {tr ? 'Piyasa kapanışı → Checkpoint → Worker → Snapshot' : 'Market close → Checkpoint → Worker → Snapshot'}
+          {t('freshness.flow')}
         </span>
       </div>
 
@@ -72,14 +75,14 @@ export function PipelineFreshnessTimeline({ data }: PipelineFreshnessTimelinePro
         {/* Stage 1: Market Close */}
         <li className="cm-ev-stage">
           <div className="cm-ev-stage__head">
-            <span className="cm-ev-stage__label">{tr ? '1 · Piyasa Kapanışı' : '1 · Market Close'}</span>
+            <span className="cm-ev-stage__label">{t('freshness.s1')}</span>
             <span className="cm-ev-stage__arrow" aria-hidden="true">→</span>
           </div>
           <strong className="cm-ev-stage__primary cm-mono cm-tabular">
             {priceBarDate ?? '—'}
           </strong>
           <span className="cm-ev-stage__sub cm-tabular">
-            PriceBar lag: {stalenessDays !== null ? `${stalenessDays}d` : '—'}
+            {t('freshness.s1Lag', { lag: stalenessDays !== null ? `${fmt.int(stalenessDays)}${dayUnit}` : '—' })}
           </span>
           <div className="mt-auto pt-1">
             <ThresholdGauge
@@ -88,9 +91,9 @@ export function PipelineFreshnessTimeline({ data }: PipelineFreshnessTimelinePro
               max={2}
               tick={2}
               status={priceStatus}
-              lowLabel="0d"
-              highLabel="7d"
-              ariaLabel={`Market close staleness SLA status ${priceStatus}, target at most 2 days`}
+              lowLabel={`0${dayUnit}`}
+              highLabel={`7${dayUnit}`}
+              ariaLabel={t('freshness.s1Aria', { status: localizeGaugeStatus(priceStatus, readyLocale) })}
             />
           </div>
         </li>
@@ -98,13 +101,13 @@ export function PipelineFreshnessTimeline({ data }: PipelineFreshnessTimelinePro
         {/* Stage 2: Model Checkpoint */}
         <li className="cm-ev-stage">
           <div className="cm-ev-stage__head">
-            <span className="cm-ev-stage__label">{tr ? '2 · Model Checkpoint' : '2 · Model Checkpoint'}</span>
+            <span className="cm-ev-stage__label">{t('freshness.s2')}</span>
             <span className="cm-ev-stage__arrow" aria-hidden="true">→</span>
           </div>
           <strong className="cm-ev-stage__primary cm-mono cm-tabular">
-            {fmtTimestamp(data.tft_model_trained_at)}
+            {fmtTimestamp(data.tft_model_trained_at, readyLocale)}
           </strong>
-          <span className="cm-ev-stage__sub">{tr ? 'Aktif TFT çıktısı' : 'TFT active artifact'}</span>
+          <span className="cm-ev-stage__sub">{t('freshness.s2Sub')}</span>
           <div className="mt-auto pt-1 flex flex-wrap gap-1.5">
             <span
               className={`cm-ev-pill cm-tabular ${
@@ -115,7 +118,7 @@ export function PipelineFreshnessTimeline({ data }: PipelineFreshnessTimelinePro
                   : ''
               }`}
             >
-              Models: {modelsFound}
+              {t('freshness.s2Models', { count: modelsFound })}
             </span>
           </div>
         </li>
@@ -123,31 +126,31 @@ export function PipelineFreshnessTimeline({ data }: PipelineFreshnessTimelinePro
         {/* Stage 3: Worker Pipeline */}
         <li className="cm-ev-stage">
           <div className="cm-ev-stage__head">
-            <span className="cm-ev-stage__label">3 · Worker Pipeline</span>
+            <span className="cm-ev-stage__label">{t('freshness.s3')}</span>
             <span className="cm-ev-stage__arrow" aria-hidden="true">→</span>
           </div>
           <strong className="cm-ev-stage__primary cm-mono cm-tabular">
-            {fmtTimestamp(data.last_pipeline_run_at)}
+            {fmtTimestamp(data.last_pipeline_run_at, readyLocale)}
           </strong>
-          <span className="cm-ev-stage__sub">arq scheduled task</span>
+          <span className="cm-ev-stage__sub">{t('freshness.s3Sub')}</span>
           <div className="mt-auto pt-1 flex flex-wrap gap-1.5">
             <span className={`cm-ev-pill ${pipelinePillTone}`}>
-              Status: {pipelineStatusLabel}
+              {t('freshness.s3Status', { status: pipelineStatusLabel })}
             </span>
-            <span className="cm-ev-pill">Lock: {lockLabel}</span>
+            <span className="cm-ev-pill">{t('freshness.s3Lock', { lock: lockLabel })}</span>
           </div>
         </li>
 
         {/* Stage 4: Published Snapshot */}
         <li className="cm-ev-stage">
           <div className="cm-ev-stage__head">
-            <span className="cm-ev-stage__label">4 · Published Snapshot</span>
+            <span className="cm-ev-stage__label">{t('freshness.s4')}</span>
           </div>
           <strong className="cm-ev-stage__primary cm-mono cm-tabular">
-            {fmtTimestamp(data.last_tft_prediction_at)}
+            {fmtTimestamp(data.last_tft_prediction_at, readyLocale)}
           </strong>
           <span className="cm-ev-stage__sub cm-tabular">
-            Baseline: <span className="cm-mono">{baselineDate ?? '—'}</span> · Age: {fmtSeconds(snapshotAgeSec)}
+            {t('freshness.s4Base')} <span className="cm-mono">{baselineDate ?? '—'}</span> · {t('freshness.s4Age', { age: fmtSeconds(snapshotAgeSec, readyLocale) })}
           </span>
           <div className="mt-auto pt-1">
             <ThresholdGauge
@@ -156,9 +159,9 @@ export function PipelineFreshnessTimeline({ data }: PipelineFreshnessTimelinePro
               max={24}
               tick={24}
               status={snapshotStatus}
-              lowLabel="0h"
-              highLabel="48h"
-              ariaLabel={`Published snapshot age SLA status ${snapshotStatus}, target under 24 hours`}
+              lowLabel={`0${hourUnit}`}
+              highLabel={`48${hourUnit}`}
+              ariaLabel={t('freshness.s4Aria', { status: localizeGaugeStatus(snapshotStatus, readyLocale) })}
             />
           </div>
         </li>
@@ -170,15 +173,15 @@ export function PipelineFreshnessTimeline({ data }: PipelineFreshnessTimelinePro
           role="status"
         >
           <span className="text-[var(--cm-muted)]">
-            Baseline close alignment
+            {t('freshness.alignTitle')}
           </span>
           {isAligned ? (
             <span className="cm-ev-pill cm-ev-pill--good cm-tabular">
-              Aligned · {baselineDate}
+              {t('freshness.aligned', { date: baselineDate! })}
             </span>
           ) : (
             <span className="cm-ev-pill cm-ev-pill--warn cm-tabular">
-              Lagging: baseline {baselineDate} vs latest market close {priceBarDate}
+              {t('freshness.lagging', { base: baselineDate!, latest: priceBarDate! })}
             </span>
           )}
         </div>

@@ -1,16 +1,18 @@
 import type { ReactNode } from 'react';
 import '../../design/evidence.css';
+import { usePreferences } from '../../contexts/PreferencesContext';
 import { PageHeader } from '../ui/PageHeader';
 import { SectionHeader } from '../ui/SectionHeader';
 import { DEFAULT_COPPER_SYMBOL } from '../../config/instruments';
 import { SkeletonBone } from './SkeletonBone';
 
 export function SystemSkeleton({ header }: { header?: ReactNode }) {
+  const { t } = usePreferences();
   const fallbackHeader = (
     <PageHeader
-      eyebrow="04 / AVAILABILITY & FRESHNESS"
-      title="System Status"
-      description="Infrastructure health, snapshot freshness and queue connectivity."
+      eyebrow={t('system.eyebrow')}
+      title={t('system.title')}
+      description={t('system.desc')}
       actions={
         <>
           <SkeletonBone className="w-20 h-9" rounded="full" />
@@ -26,9 +28,9 @@ export function SystemSkeleton({ header }: { header?: ReactNode }) {
       role="status"
       aria-busy="true"
       aria-live="polite"
-      aria-label="Loading system status"
+      aria-label={t('skeleton.loadingSystem')}
     >
-      <span className="sr-only">Checking system status. Retrieving service availability and data timestamps.</span>
+      <span className="sr-only">{t('skeleton.srSystem')}</span>
       {header ?? fallbackHeader}
 
       {/* Pipeline freshness timeline skeleton */}
@@ -53,14 +55,14 @@ export function SystemSkeleton({ header }: { header?: ReactNode }) {
       <div className="cm-ev-frame cm-ev-split-50" aria-hidden="true">
         <section className="cm-ev-pane">
           <SectionHeader
-            title="Core services"
-            description="Availability reported by the health service."
+            title={t('system.coreTitle')}
+            description={t('system.coreDesc')}
           />
           {[
-            'Database',
-            'Redis queue',
-            'Pipeline lock',
-            'Trained models on disk',
+            t('system.rowDb'),
+            t('system.rowRedis'),
+            t('system.rowLock'),
+            t('system.rowModels'),
           ].map((label, idx) => (
             <div key={idx} className="cm-status-row">
               <span className="text-sm text-[var(--cm-muted)]">{label}</span>
@@ -74,14 +76,14 @@ export function SystemSkeleton({ header }: { header?: ReactNode }) {
 
         <section className="cm-ev-pane cm-ev-pane--subtle">
           <SectionHeader
-            title="Snapshot & data"
-            description="Stored observations and the latest available snapshot."
+            title={t('system.snapTitle')}
+            description={t('system.snapDesc')}
           />
           {[
-            'Latest snapshot age',
-            'News articles',
-            'Price bars',
-            'Server timestamp',
+            t('system.rowSnapAge'),
+            t('system.rowNewsCount'),
+            t('system.rowPriceBars'),
+            t('system.rowServerTime'),
           ].map((label, idx) => (
             <div key={idx} className="cm-status-row">
               <span className="text-sm text-[var(--cm-muted)]">{label}</span>
@@ -98,18 +100,18 @@ export function SystemSkeleton({ header }: { header?: ReactNode }) {
       <section className="cm-ev-frame" aria-hidden="true">
         <div className="cm-ev-pane border-b border-[var(--cm-border)]">
           <SectionHeader
-            title="Data freshness"
-            description="Compare the worker run, forecast creation and underlying market date separately. A recent run can still use an older market close."
+            title={t('system.ledgerTitle')}
+            description={t('system.ledgerDesc')}
           />
         </div>
         {[
-          'Pipeline run (worker) completed',
-          'Pipeline status',
-          'TFT prediction persisted',
-          'TFT baseline close date',
-          'TFT model trained',
-          `Latest PriceBar (${DEFAULT_COPPER_SYMBOL})`,
-          'PriceBar staleness',
+          t('system.ledPipeline'),
+          t('system.ledPipelineStatus'),
+          t('system.ledTftPred'),
+          t('system.ledTftBase'),
+          t('system.ledTftTrained'),
+          t('system.ledPriceBar', { symbol: DEFAULT_COPPER_SYMBOL }),
+          t('system.ledStaleness'),
         ].map((label, idx) => (
           <div key={idx} className="cm-status-row cm-ev-ledger-row">
             <span className="text-sm text-[var(--cm-muted)]">{label}</span>
@@ -122,16 +124,16 @@ export function SystemSkeleton({ header }: { header?: ReactNode }) {
       {/* Artifact Storage Section */}
       <section className="cm-ev-frame" aria-hidden="true">
         <div className="cm-ev-pane border-b border-[var(--cm-border)]">
-          <SectionHeader title="Model artifact storage" />
+          <SectionHeader title={t('system.storageTitle')} />
         </div>
         <div className="cm-ev-split-50">
           <article className="cm-ev-boundary-cell">
             <p className="text-xs text-[var(--cm-muted)] leading-relaxed m-0">
-              HF Hub is used <span className="text-[var(--cm-text)]">only as a model artifact
-              store</span> — the weekly training workflow uploads the TFT checkpoint
-              there, and the worker downloads it back on cold start. The daily pipeline
-              does <span className="text-[var(--cm-text)]">not</span> write predictions or logs
-              to HF; all prediction state lives in this database.
+              {t('system.hfBodyPre')}
+              <span className="text-[var(--cm-text)]">{t('system.hfBodyStrong1')}</span>
+              {t('system.hfBodyMid')}
+              <span className="text-[var(--cm-text)]">{t('system.hfBodyStrong2')}</span>
+              {t('system.hfBodyPost')}
             </p>
           </article>
           <div className="cm-ev-boundary-cell space-y-2">

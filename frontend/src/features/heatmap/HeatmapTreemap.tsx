@@ -11,6 +11,7 @@ import { CategoryTiles, LeafTiles } from './HeatmapTiles';
 import { revealTierLogos } from './CompanyLogo';
 import { heatmapMetrics, recordLayout } from './performance';
 import type { MarketSession } from './heatmap-utils';
+import { usePreferences } from '../../contexts/PreferencesContext';
 
 const MIN_ZOOM = 1;
 const MAX_ZOOM = HEATMAP_MAX_ZOOM;
@@ -167,6 +168,7 @@ const HeatmapTreemap = memo(function HeatmapTreemap({
   resetKey,
   marketSession = 'closed',
 }: Props) {
+  const { t } = usePreferences();
   const scrollRef = useRef<HTMLDivElement>(null);
   const surfaceRef = useRef<HTMLDivElement>(null);
   const categoryOverlayRef = useRef<HTMLDivElement>(null);
@@ -932,7 +934,7 @@ const HeatmapTreemap = memo(function HeatmapTreemap({
           onCategoryHover(null);
         }
       }}
-      aria-label="Interactive market heatmap. Use Tab to inspect categories and instruments."
+      aria-label={t('heatmap.treemapAria')}
       data-hm-session={marketSession}
       data-cm-no-sound="true"
       onDragStart={(event) => event.preventDefault()}

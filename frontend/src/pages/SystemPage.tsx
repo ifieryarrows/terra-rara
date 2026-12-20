@@ -3,6 +3,7 @@ import { useInRouterContext, useSearchParams } from 'react-router-dom';
 import '../design/evidence.css';
 import { useSystemStatus } from '../hooks/useQueries';
 import { usePreferences } from '../contexts/PreferencesContext';
+import { localizeSystemStatus } from '../i18n/domain';
 import { PageHeader } from '../components/ui/PageHeader';
 import { ViewState } from '../components/ui/ViewState';
 import { SystemSkeleton } from '../components/skeletons';
@@ -68,15 +69,14 @@ function SystemPageInner({
   view: 'status' | 'changelog';
   onViewChange: (next: 'status' | 'changelog') => void;
 }) {
-  const { locale, t } = usePreferences();
-  const tr = locale === 'tr';
+  const { readyLocale, t, fmt } = usePreferences();
   const { data, isLoading, isError, refetch, isFetching } = useSystemStatus();
   const header = (
     <div className="space-y-4">
       <PageHeader
-        eyebrow={tr ? '04 / ERİŞİLEBİLİRLİK & GÜNCELLİK' : '04 / AVAILABILITY & FRESHNESS'}
-        title={tr ? 'Sistem Durumu' : 'System Status'}
-        description={tr ? 'Altyapı sağlığı, anlık görüntü güncelliği ve kuyruk bağlantısı.' : 'Infrastructure health, snapshot freshness and queue connectivity.'}
+        eyebrow={t('system.eyebrow')}
+        title={t('system.title')}
+        description={t('system.desc')}
         actions={
           <>
             {view === 'status' && data?.status && (
@@ -85,14 +85,14 @@ function SystemPageInner({
                   data.status === 'healthy' ? 'good' : data.status === 'unhealthy' ? 'bad' : 'neutral'
                 }`}
               >
-                {data.status}
+                {localizeSystemStatus(data.status, readyLocale, t)}
               </span>
             )}
             {view === 'status' && <RefreshButton onClick={() => refetch()} busy={isFetching} />}
           </>
         }
       />
-      <div className="cm-entity-tabs cm-sys-tabs" role="tablist" aria-label="System view tabs">
+      <div className="cm-entity-tabs cm-sys-tabs" role="tablist" aria-label={t('system.tabsAria')}>
         <button
           type="button"
           role="tab"
@@ -134,8 +134,8 @@ function SystemPageInner({
         {header}
         <ViewState
           kind="error"
-          title={tr ? 'Sistem durumu kullanılamıyor' : 'System status is unavailable'}
-          description={tr ? 'Sağlık servisine ulaşılamadı. Tekrar kontrol etmek için yenileyin.' : 'The health service could not be reached. Refresh to check availability again.'}
+          title={t('system.errTitle')}
+          description={t('system.errDesc')}
         />
       </div>
     );
@@ -169,57 +169,59 @@ function SystemPageInner({
 
   const ledger: LedgerEntry[] = [
     {
-      label: tr ? 'Worker hattı tamamlandı' : 'Pipeline run (worker) completed',
-      primary: fmtTimestamp(d.last_pipeline_run_at),
-      secondary: d.last_pipeline_run_at ? fmtTimestampUtc(d.last_pipeline_run_at) : undefined,
+      label: t('system.ledPipeline'),
+      primary: fmtTimestamp(d.last_pipeline_run_at, readyLocale),
+      secondary: d.last_pipeline_run_at ? fmtTimestampUtc(d.last_pipeline_run_at, readyLocale) : undefined,
       tone: pipelineTone,
-      statusText: pipelineTone === 'good' ? 'OK' : pipelineTone === 'bad' ? 'ALERT' : '—',
+      statusText: pipelineTone === 'good' ? t('system.pill.ok') : pipelineTone === 'bad' ? t('system.pill.alert') : '—',
       mono: true,
     },
     {
-      label: tr ? 'Hat durumu' : 'Pipeline status',
-      primary: d.last_pipeline_status ?? '—',
+      label: t('system.ledPipelineStatus'),
+      primary: d.last_pipeline_status ? localizeSystemStatus(d.last_pipeline_status, readyLocale, t) : '—',
       tone: pipelineTone,
-      statusText: d.last_pipeline_status ? d.last_pipeline_status.toUpperCase() : 'UNKNOWN',
+      statusText: d.last_pipeline_status
+        ? fmt.upper(localizeSystemStatus(d.last_pipeline_status, readyLocale, t))
+        : t('system.pill.unknown'),
     },
     {
-      label: tr ? 'TFT tahmini kaydedildi' : 'TFT prediction persisted',
-      primary: fmtTimestamp(d.last_tft_prediction_at),
-      secondary: d.last_tft_prediction_at ? fmtTimestampUtc(d.last_tft_prediction_at) : undefined,
+      label: t('system.ledTftPred'),
+      primary: fmtTimestamp(d.last_tft_prediction_at, readyLocale),
+      secondary: d.last_tft_prediction_at ? fmtTimestampUtc(d.last_tft_prediction_at, readyLocale) : undefined,
       tone: d.last_tft_prediction_at ? 'good' : 'neutral',
-      statusText: d.last_tft_prediction_at ? 'RECORDED' : 'MISSING',
+      statusText: d.last_tft_prediction_at ? t('system.pill.recorded') : t('system.pill.missing'),
       mono: true,
     },
     {
-      label: tr ? 'TFT referans kapanış tarihi' : 'TFT baseline close date',
+      label: t('system.ledTftBase'),
       primary: d.tft_reference_price_date ? fmtIsoDate(d.tft_reference_price_date) : '—',
       tone: 'neutral',
-      statusText: d.tft_reference_price_date ? 'REFERENCE' : '—',
+      statusText: d.tft_reference_price_date ? t('system.pill.reference') : '—',
       mono: true,
     },
     {
-      label: tr ? 'TFT modeli eğitildi' : 'TFT model trained',
-      primary: fmtTimestamp(d.tft_model_trained_at),
-      secondary: d.tft_model_trained_at ? fmtTimestampUtc(d.tft_model_trained_at) : undefined,
+      label: t('system.ledTftTrained'),
+      primary: fmtTimestamp(d.tft_model_trained_at, readyLocale),
+      secondary: d.tft_model_trained_at ? fmtTimestampUtc(d.tft_model_trained_at, readyLocale) : undefined,
       tone: 'neutral',
-      statusText: d.tft_model_trained_at ? 'ACTIVE' : '—',
+      statusText: d.tft_model_trained_at ? t('system.pill.active') : '—',
       mono: true,
     },
     {
-      label: tr ? `Son PriceBar (${DEFAULT_COPPER_SYMBOL})` : `Latest PriceBar (${DEFAULT_COPPER_SYMBOL})`,
+      label: t('system.ledPriceBar', { symbol: DEFAULT_COPPER_SYMBOL }),
       primary: d.price_bar_latest_date ? fmtIsoDate(d.price_bar_latest_date) : '—',
       tone: priceBarTone,
-      statusText: priceBarTone === 'good' ? 'FRESH' : priceBarTone === 'bad' ? 'STALE' : '—',
+      statusText: priceBarTone === 'good' ? t('system.pill.fresh') : priceBarTone === 'bad' ? t('system.pill.stale') : '—',
       mono: true,
     },
     {
-      label: 'PriceBar staleness',
+      label: t('system.ledStaleness'),
       primary:
         stalenessDays !== null
-          ? `${stalenessDays} day${stalenessDays === 1 ? '' : 's'}`
+          ? t(fmt.plural(stalenessDays, { one: 'system.daysOne', other: 'system.daysOther' }) as 'system.daysOne' | 'system.daysOther', { n: fmt.int(stalenessDays) })
           : '—',
       tone: priceBarTone,
-      statusText: stalenessDays === null ? 'UNKNOWN' : stalenessDays <= 2 ? 'SLA OK' : stalenessDays <= 4 ? 'WARN' : 'BREACH',
+      statusText: stalenessDays === null ? t('system.pill.unknown') : stalenessDays <= 2 ? t('system.pill.slaOk') : stalenessDays <= 4 ? t('system.pill.warn') : t('system.pill.breach'),
     },
   ];
 
@@ -234,49 +236,49 @@ function SystemPageInner({
       <div className="cm-ev-frame cm-ev-split-50">
         <section className="cm-ev-pane">
           <SectionHeader
-            title="Core services"
-            description="Availability reported by the health service."
+            title={t('system.coreTitle')}
+            description={t('system.coreDesc')}
           />
-          <Row label="Database" value={d.db_type ?? '—'} tone={d.db_type ? 'good' : 'neutral'} mono />
+          <Row label={t('system.rowDb')} value={d.db_type ?? '—'} tone={d.db_type ? 'good' : 'neutral'} mono />
           <Row
-            label="Redis queue"
-            value={d.redis_ok === null || d.redis_ok === undefined ? 'unknown' : d.redis_ok ? 'ok' : 'down'}
+            label={t('system.rowRedis')}
+            value={d.redis_ok === null || d.redis_ok === undefined ? t('system.status.unknown') : d.redis_ok ? t('system.status.ok') : t('system.status.down')}
             tone={redisTone}
           />
           <Row
-            label="Pipeline lock"
-            value={d.pipeline_locked == null ? 'unknown' : d.pipeline_locked ? 'locked (running)' : 'free'}
+            label={t('system.rowLock')}
+            value={d.pipeline_locked == null ? t('system.status.unknown') : d.pipeline_locked ? t('system.status.locked') : t('system.status.free')}
             tone={d.pipeline_locked === false ? 'good' : 'neutral'}
           />
           <Row
-            label="Trained models on disk"
-            value={isFiniteNum(d.models_found) ? fmtInt(d.models_found) : '—'}
+            label={t('system.rowModels')}
+            value={isFiniteNum(d.models_found) ? fmtInt(d.models_found, readyLocale) : '—'}
             tone={modelTone}
           />
         </section>
 
         <section className="cm-ev-pane cm-ev-pane--subtle">
           <SectionHeader
-            title="Snapshot & data"
-            description="Stored observations and the latest available snapshot."
+            title={t('system.snapTitle')}
+            description={t('system.snapDesc')}
           />
           <Row
-            label="Latest snapshot age"
-            value={fmtSeconds(snapshotAge)}
+            label={t('system.rowSnapAge')}
+            value={fmtSeconds(snapshotAge, readyLocale)}
             tone={snapshotTone}
           />
-          <Row label="News articles" value={isFiniteNum(d.news_count) ? fmtInt(d.news_count) : '—'} />
-          <Row label="Price bars" value={isFiniteNum(d.price_bars_count) ? fmtInt(d.price_bars_count) : '—'} />
+          <Row label={t('system.rowNewsCount')} value={isFiniteNum(d.news_count) ? fmtInt(d.news_count, readyLocale) : '—'} />
+          <Row label={t('system.rowPriceBars')} value={isFiniteNum(d.price_bars_count) ? fmtInt(d.price_bars_count, readyLocale) : '—'} />
           {d.last_snapshot_generated_at && (
             <Row
-              label="Legacy snapshot generated"
-              value={fmtTimestamp(d.last_snapshot_generated_at)}
+              label={t('system.rowLegacySnap')}
+              value={fmtTimestamp(d.last_snapshot_generated_at, readyLocale)}
               mono
             />
           )}
           <Row
-            label="Server timestamp"
-            value={fmtTimestamp(d.timestamp)}
+            label={t('system.rowServerTime')}
+            value={fmtTimestamp(d.timestamp, readyLocale)}
             mono
           />
         </section>
@@ -286,12 +288,12 @@ function SystemPageInner({
       <section className="cm-ev-frame">
         <div className="cm-ev-pane border-b border-[var(--cm-border)]">
           <SectionHeader
-            eyebrow="TIMESTAMP AUDIT LEDGER"
-            title="Data freshness"
-            description="Compare the worker run, forecast creation and underlying market date separately. A recent run can still use an older market close."
+            eyebrow={t('system.ledgerEyebrow')}
+            title={t('system.ledgerTitle')}
+            description={t('system.ledgerDesc')}
           />
         </div>
-        <div role="list" aria-label="Timestamp audit ledger">
+        <div role="list" aria-label={t('system.ledgerAria')}>
           {ledger.map((entry) => {
             const pillTone =
               entry.tone === 'good'
@@ -322,22 +324,20 @@ function SystemPageInner({
       <section className="cm-ev-frame">
         <div className="cm-ev-pane border-b border-[var(--cm-border)]">
           <SectionHeader
-            eyebrow="STORAGE & SERVING BOUNDARIES"
-            title="Model artifact storage"
+            eyebrow={t('system.storageEyebrow')}
+            title={t('system.storageTitle')}
           />
         </div>
         <div className="cm-ev-split-50">
           <article className="cm-ev-boundary-cell">
-            <h3>HF Hub Artifact Store</h3>
+            <h3>{t('system.hfTitle')}</h3>
             <p>
-              HF Hub is used <strong className="text-[var(--cm-text)] font-medium">only as a model artifact store</strong> — the weekly training workflow uploads the TFT checkpoint there, and the worker downloads it back on cold start. The daily pipeline does <strong className="text-[var(--cm-text)] font-medium">not</strong> write predictions or logs to HF.
+              {t('system.hfBodyPre')}<strong className="text-[var(--cm-text)] font-medium">{t('system.hfBodyStrong1')}</strong>{t('system.hfBodyMid')}<strong className="text-[var(--cm-text)] font-medium">{t('system.hfBodyStrong2')}</strong>{t('system.hfBodyPostShort')}
             </p>
           </article>
           <article className="cm-ev-boundary-cell">
-            <h3>Snapshot-Only API Boundary</h3>
-            <p>
-              HTTP serving endpoints read persisted snapshots and health metadata exclusively from this database — zero inline model training or inference executes inside request handlers.
-            </p>
+            <h3>{t('system.apiTitle')}</h3>
+            <p>{t('system.apiBody')}</p>
           </article>
         </div>
       </section>

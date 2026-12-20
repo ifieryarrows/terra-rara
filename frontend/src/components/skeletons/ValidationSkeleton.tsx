@@ -1,17 +1,19 @@
 import type { ReactNode } from 'react';
 import '../../design/evidence.css';
+import { usePreferences } from '../../contexts/PreferencesContext';
 import { PageHeader } from '../ui/PageHeader';
 import { SectionHeader } from '../ui/SectionHeader';
 import { SkeletonBone } from './SkeletonBone';
 
 export function ValidationSkeleton({ header }: { header?: ReactNode }) {
+  const { t } = usePreferences();
   const fallbackHeader = (
     <PageHeader
-      eyebrow="03 / THE EVIDENCE"
-      title="Walk-Forward Validation"
+      eyebrow={t('validation.eyebrow')}
+      title={t('validation.title')}
       description={
         <>
-          Out-of-sample backtest results and baseline comparisons.
+          {t('validation.desc')}
           <span className="block mt-1">
             <SkeletonBone className="w-56 h-3.5 inline-block" />
           </span>
@@ -32,9 +34,9 @@ export function ValidationSkeleton({ header }: { header?: ReactNode }) {
       role="status"
       aria-busy="true"
       aria-live="polite"
-      aria-label="Loading walk-forward validation"
+      aria-label={t('skeleton.loadingValidation')}
     >
-      <span className="sr-only">Retrieving the available out-of-sample report.</span>
+      <span className="sr-only">{t('skeleton.srValidation')}</span>
       {header ?? fallbackHeader}
 
       {/* Provenance strip */}
@@ -47,16 +49,16 @@ export function ValidationSkeleton({ header }: { header?: ReactNode }) {
       {/* Out of Sample Backtest Summary Metrics */}
       <section>
         <SectionHeader
-          eyebrow="OUT-OF-SAMPLE EVIDENCE"
-          title="Validation at a glance"
-          description="Read aggregate results first, then compare the baseline and individual windows. Metrics retain the horizon and aggregation of the published report."
+          eyebrow={t('validation.glanceEyebrow')}
+          title={t('validation.glanceTitle')}
+          description={t('validation.glanceDesc')}
         />
         <div className="cm-ev-frame" aria-hidden="true">
           <div className="cm-metric-grid cm-ev-hairline-grid cm-ev-hairline-grid--cols-3">
             {[
-              { label: 'Directional Accuracy', hasGauge: true },
-              { label: 'Sharpe Ratio', hasGauge: true },
-              { label: 'Variance Ratio', hasGauge: true },
+              { label: t('validation.da'), hasGauge: true },
+              { label: t('validation.sharpe'), hasGauge: true },
+              { label: t('validation.vr'), hasGauge: true },
               { label: 'MAE', hasGauge: false },
               { label: 'RMSE', hasGauge: false },
             ].map((item, idx) => (
@@ -81,23 +83,23 @@ export function ValidationSkeleton({ header }: { header?: ReactNode }) {
       {/* Against the Theta baseline */}
       <section>
         <SectionHeader
-          title="Against the Theta baseline"
-          description="Compare the reported model and baseline values on the same metric. A missing value is shown as a dash."
+          title={t('report.titleTheta')}
+          description={t('report.descTheta')}
         />
         <div className="cm-ev-frame cm-ev-split-compare" aria-hidden="true">
           <div className="cm-table-scroll">
             <table className="cm-table">
-              <caption>Reported TFT-ASRO and Theta baseline metrics.</caption>
+              <caption>{t('report.captionShort')}</caption>
               <thead>
                 <tr>
-                  <th scope="col">Metric</th>
+                  <th scope="col">{t('report.colMetric')}</th>
                   <th scope="col">TFT-ASRO</th>
                   <th scope="col">Theta</th>
-                  <th scope="col">Reading guide</th>
+                  <th scope="col">{t('report.colGuide')}</th>
                 </tr>
               </thead>
               <tbody>
-                {['Direction accuracy', 'Sharpe ratio', 'MAE'].map((label, idx) => (
+                {[t('validation.colDa'), t('validation.colSharpe'), 'MAE'].map((label, idx) => (
                   <tr key={idx}>
                     <th scope="row">{label}</th>
                     <td><SkeletonBone className="w-16 h-4 ml-auto" /></td>
@@ -117,15 +119,15 @@ export function ValidationSkeleton({ header }: { header?: ReactNode }) {
           </div>
         </div>
         <details className="cm-data-disclosure mt-4" aria-hidden="true">
-          <summary tabIndex={-1}>Comparison report details</summary>
+          <summary tabIndex={-1}>{t('report.details')}</summary>
         </details>
       </section>
 
       {/* Window consistency strip & slice table skeleton */}
       <section>
         <SectionHeader
-          title="Window-by-window results"
-          description="Look for consistency across evaluation windows. The table scrolls horizontally on smaller screens."
+          title={t('validation.windowTitleBase')}
+          description={t('validation.windowDesc')}
         />
         <div className="cm-ev-frame" aria-hidden="true">
           <div className="cm-ev-band-head">
@@ -143,15 +145,15 @@ export function ValidationSkeleton({ header }: { header?: ReactNode }) {
           </div>
           <div className="cm-table-scroll">
             <table className="cm-table">
-              <caption>Out-of-sample results by validation window.</caption>
+              <caption>{t('validation.windowCaptionShort')}</caption>
               <thead>
                 <tr>
-                  <th scope="col">Window</th>
-                  <th scope="col">Direction accuracy</th>
-                  <th scope="col">Sharpe</th>
+                  <th scope="col">{t('validation.colWindow')}</th>
+                  <th scope="col">{t('validation.colDa')}</th>
+                  <th scope="col">{t('validation.colSharpe')}</th>
                   <th scope="col">MAE</th>
                   <th scope="col">RMSE</th>
-                  <th scope="col">Variance ratio</th>
+                  <th scope="col">{t('validation.colVr')}</th>
                 </tr>
               </thead>
               <tbody>

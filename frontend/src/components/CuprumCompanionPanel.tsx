@@ -42,12 +42,14 @@ import {
   createCuprumRuntime,
   pickIdleLine,
   resolveCuprumNode,
+  resolveIdleLineText,
   ROOT_NODE_ID,
   type CuprumChoice,
   type CuprumIdleLine,
   type CuprumMood,
   type CuprumRuntime,
 } from '../utils/cuprumDialogue';
+import { usePreferences, type TranslationKey } from '../contexts/PreferencesContext';
 import {
   INITIAL_CUPRUM_SPRITE_STATE,
   advanceCuprumSprite,
@@ -78,8 +80,8 @@ export interface CuprumCompanionPanelProps {
 }
 
 interface MoodConfig {
-  title: string;
-  subtitle: string;
+  titleKey: TranslationKey;
+  subtitleKey: TranslationKey;
   prefix: string;
   ringColor: string;
   coreColor: string;
@@ -87,22 +89,22 @@ interface MoodConfig {
 
 const MOOD_META: Record<CuprumMood, MoodConfig> = {
   molten_bull: {
-    title: 'Molten Resonance',
-    subtitle: 'A small forge with a big opinion.',
+    titleKey: 'cuprum.mood.molten_bull.title',
+    subtitleKey: 'cuprum.mood.molten_bull.subtitle',
     prefix: 'cuprum-bull',
     ringColor: 'var(--cm-copper, #dda174)',
     coreColor: 'var(--cm-positive, #74c7a9)',
   },
   patina_bear: {
-    title: 'Patina Resonance',
-    subtitle: 'Green around the edges, soft in the middle.',
+    titleKey: 'cuprum.mood.patina_bear.title',
+    subtitleKey: 'cuprum.mood.patina_bear.subtitle',
     prefix: 'cuprum-bear',
     ringColor: 'var(--cm-positive, #74c7a9)',
     coreColor: 'var(--cm-forecast, #8eadde)',
   },
   tempered_neutral: {
-    title: 'Harmonic Core',
-    subtitle: 'Listening to the quiet between prices.',
+    titleKey: 'cuprum.mood.tempered_neutral.title',
+    subtitleKey: 'cuprum.mood.tempered_neutral.subtitle',
     prefix: 'cuprum-neutral',
     ringColor: 'var(--cm-forecast, #8eadde)',
     coreColor: 'var(--cm-copper, #dda174)',
@@ -371,6 +373,7 @@ export function CuprumCompanionPanel({
   error,
   hideMinimizedPill = false,
 }: CuprumCompanionPanelProps) {
+  const { t, readyLocale } = usePreferences();
   const feed = useOptionalCuprumFeedState();
   const dockState = useOptionalCuprumDockState();
   const dockActions = useOptionalCuprumDockActions();
@@ -400,7 +403,7 @@ export function CuprumCompanionPanel({
     propError !== undefined
       ? propError
       : (feed?.error ??
-        (feed?.hasError ? 'Market feed unavailable' : undefined)) ?? undefined;
+        (feed?.hasError ? t('cuprum.feedUnavailable') : undefined)) ?? undefined;
 
   const telemetry = useMemo<CuprumTelemetrySnapshot | null>(() => {
     if (!feed && !effectiveLongTerm && !effectiveSentiment) return null;
@@ -444,8 +447,8 @@ export function CuprumCompanionPanel({
   const effectiveCommentary = useMemo(() => {
     if (rawCommentary !== null) return rawCommentary;
     if (effectiveLoading || effectiveError) return null;
-    return synthesizeCommentaryFromTelemetry(telemetry, effectiveTftAnalysis);
-  }, [rawCommentary, effectiveLoading, effectiveError, telemetry, effectiveTftAnalysis]);
+    return synthesizeCommentaryFromTelemetry(telemetry, effectiveTftAnalysis, readyLocale);
+  }, [rawCommentary, effectiveLoading, effectiveError, telemetry, effectiveTftAnalysis, readyLocale]);
 
   // Standalone dock state fallback when rendered outside CuprumProvider.
   const [localViewport, setLocalViewport] = useState<CuprumViewport>(() => getViewportSize());
@@ -697,6 +700,7 @@ export function CuprumCompanionPanel({
       effectiveError,
       effectiveLongTerm,
       effectiveSentiment,
+      readyLocale,
     );
     const briefing = buildCuprumBriefing(
       effectiveCommentary,
@@ -705,6 +709,7 @@ export function CuprumCompanionPanel({
       telemetry,
       effectiveLongTerm,
       effectiveSentiment,
+      readyLocale,
     );
     return {
       ...built,
@@ -720,8 +725,10 @@ export function CuprumCompanionPanel({
     effectiveLongTerm,
     effectiveSentiment,
     telemetry,
+    readyLocale,
   ]);
   const moodMeta = MOOD_META[ctx.mood];
+  const moodTitle = t(moodMeta.titleKey);
 
   const noteInteraction = useCallback(() => {
     setInteractionEpoch((value) => value + 1);
@@ -789,7 +796,7 @@ export function CuprumCompanionPanel({
     const timer = window.setTimeout(() => {
       ambientTimerRef.current = null;
       if (modeRef.current !== 'idle') return;
-      const line = pickIdleLine(ctx, runtime, recentIdleIdsRef.current);
+      const line = pickIdleLine(ctx, runtime, recentIdleIdsRef.current, Math.random, readyLocale);
       recentIdleIdsRef.current = [...recentIdleIdsRef.current, line.id].slice(-4);
       hasShownIdleRef.current = true;
       setSession((prev) => advanceCuprumSession(prev, { type: 'show-idle', line }));
@@ -799,7 +806,7 @@ export function CuprumCompanionPanel({
       window.clearTimeout(timer);
       if (ambientTimerRef.current === timer) ambientTimerRef.current = null;
     };
-  }, [minimized, isVisible, isDragging, mode, idleLine, inView, docVisible, interactionEpoch, ctx, runtime]);
+  }, [minimized, isVisible, isDragging, mode, idleLine, inView, docVisible, interactionEpoch, ctx, runtime, readyLocale]);
 
   const dismissIdle = useCallback(() => {
     setSession((prev) => advanceCuprumSession(prev, { type: 'dismiss-idle' }));
@@ -879,8 +886,8 @@ export function CuprumCompanionPanel({
   );
 
   const resolvedNode = useMemo(
-    () => (activeNodeId ? resolveCuprumNode(activeNodeId, ctx, runtime) : null),
-    [activeNodeId, ctx, runtime],
+    () => (activeNodeId ? resolveCuprumNode(activeNodeId, ctx, runtime, readyLocale) : null),
+    [activeNodeId, ctx, runtime, readyLocale],
   );
 
   const windowFallbackCleanupRef = useRef<(() => void) | null>(null);
@@ -930,18 +937,18 @@ export function CuprumCompanionPanel({
             stageRef.current.style.transform = `translate3d(${targetPos.x}px, ${targetPos.y}px, 0)`;
           }
           commitPosition(targetPos);
-          setLiveAnnouncement(`Cuprum moved to left ${targetPos.x}, top ${targetPos.y}.`);
+          setLiveAnnouncement(t('cuprum.movedAnnounce', { x: targetPos.x, y: targetPos.y }));
         } else {
           if (stageRef.current) {
             stageRef.current.style.transform = `translate3d(${drag.startPos.x}px, ${drag.startPos.y}px, 0)`;
           }
-          setLiveAnnouncement('Cuprum move canceled.');
+          setLiveAnnouncement(t('cuprum.moveCanceled'));
         }
       }
 
       setIsDragging(false);
     },
-    [commitPosition, currentSize, viewport],
+    [commitPosition, currentSize, viewport, t],
   );
 
   const startDrag = useCallback(
@@ -1135,7 +1142,7 @@ export function CuprumCompanionPanel({
             return;
           }
           commitResetPosition();
-          setLiveAnnouncement('Cuprum reset to bottom-right corner.');
+          setLiveAnnouncement(t('cuprum.resetAnnounce'));
           return;
         default:
           return;
@@ -1145,7 +1152,7 @@ export function CuprumCompanionPanel({
       noteInteraction();
       const clamped = clampCuprumPosition(nextPos, currentSize, viewport);
       commitPosition(clamped);
-      setLiveAnnouncement(`Cuprum moved to left ${clamped.x}, top ${clamped.y}.`);
+      setLiveAnnouncement(t('cuprum.movedAnnounce', { x: clamped.x, y: clamped.y }));
     },
     [
       persistedPos.x,
@@ -1157,6 +1164,7 @@ export function CuprumCompanionPanel({
       commitResetPosition,
       finishDrag,
       mode,
+      t,
     ],
   );
 
@@ -1206,14 +1214,14 @@ export function CuprumCompanionPanel({
       window.clearTimeout(ambientTimerRef.current);
       ambientTimerRef.current = null;
     }
-    const targetNodeId = resolveCuprumNode(pendingTopic.nodeId, ctx, runtime)
+    const targetNodeId = resolveCuprumNode(pendingTopic.nodeId, ctx, runtime, readyLocale)
       ? pendingTopic.nodeId
       : ROOT_NODE_ID;
     modeRef.current = 'dialogue';
     setSession((prev) => advanceCuprumSession(prev, { type: 'open-dialogue', nodeId: targetNodeId }));
     setAlertEpoch((value) => value + 1);
     clearPendingTopic?.();
-  }, [clearPendingTopic, ctx, minimized, pendingTopic, runtime]);
+  }, [clearPendingTopic, ctx, minimized, pendingTopic, runtime, readyLocale]);
 
   if (!isVisible || (hideMinimizedPill && minimized)) return null;
 
@@ -1227,7 +1235,7 @@ export function CuprumCompanionPanel({
       ref={stageRef}
       className={`cm-cuprum-dock ${minimized ? 'cm-cuprum-dock--minimized' : 'cm-cuprum-dock--expanded'}${isDragging ? ' cm-cuprum-dock--dragging' : ''}`}
       style={dockStyle}
-      aria-label="Cuprum companion"
+      aria-label={t('cuprum.aria')}
       data-testid="cuprum-companion-stage"
       data-minimized={minimized ? 'true' : 'false'}
       data-dragging={isDragging ? 'true' : 'false'}
@@ -1261,7 +1269,7 @@ export function CuprumCompanionPanel({
             <CuprumSpeechBubble
               key={`idle-${idleLine.id}`}
               mode="idle"
-              speech={idleLine.text}
+              speech={resolveIdleLineText(idleLine, readyLocale)}
               accent={moodMeta.ringColor}
               coreColor={moodMeta.coreColor}
               placement={bubblePlacement}
@@ -1279,8 +1287,8 @@ export function CuprumCompanionPanel({
             type="button"
             className="cm-cuprum-drag-handle cm-cuprum-drag-handle--pill"
             data-cm-click-sound="off"
-            aria-label="Reposition Cuprum pet. Use arrow keys to move."
-            aria-roledescription="movable widget"
+            aria-label={t('cuprum.dragAria')}
+            aria-roledescription={t('cuprum.dragRoleDesc')}
             onPointerDown={handleHandlePointerDown}
             onPointerMove={handlePointerMove}
             onPointerUp={handlePointerUp}
@@ -1288,7 +1296,7 @@ export function CuprumCompanionPanel({
             onLostPointerCapture={handleLostPointerCapture}
             onKeyDown={handleDragHandleKeyDown}
             onDoubleClick={commitResetPosition}
-            title="Drag or use arrow keys to move Cuprum (Esc resets)"
+            title={t('cuprum.dragTitle')}
           >
             <GripIcon />
           </button>
@@ -1304,7 +1312,7 @@ export function CuprumCompanionPanel({
               }
               handleToggleMinimized();
             }}
-            aria-label="Expand Cuprum"
+            aria-label={t('cuprum.expandAria')}
           >
             <span
               className="cm-cuprum-pet-dot"
@@ -1315,14 +1323,14 @@ export function CuprumCompanionPanel({
           </button>
 
           <div className="sr-only">
-            <span>{moodMeta.title}</span>
+            <span>{moodTitle}</span>
           </div>
         </div>
       ) : (
         <div className="cm-cuprum-pet-shell">
           <CuprumSpriteStage
             moodPrefix={moodMeta.prefix}
-            moodTitle={moodMeta.title}
+            moodTitle={moodTitle}
             isTyping={isTyping}
             alertEpoch={alertEpoch}
             onClick={handlePetClick}
@@ -1347,8 +1355,8 @@ export function CuprumCompanionPanel({
               className="cm-cuprum-pet-btn"
               aria-expanded={mode === 'dialogue'}
               aria-controls="cuprum-bubble"
-              aria-label={mode === 'dialogue' ? 'Close Cuprum conversation' : 'Talk to Cuprum'}
-              title={mode === 'dialogue' ? 'Close the conversation' : 'Talk to Cuprum'}
+              aria-label={mode === 'dialogue' ? t('cuprum.closeConvBtnAria') : t('cuprum.talk')}
+              title={mode === 'dialogue' ? t('cuprum.closeConvBtnTitle') : t('cuprum.talk')}
             >
               <span className="cm-cuprum-talk">
                 <span
@@ -1356,7 +1364,7 @@ export function CuprumCompanionPanel({
                   style={{ backgroundColor: moodMeta.ringColor }}
                   aria-hidden="true"
                 />
-                <span>{mode === 'dialogue' ? 'Close' : 'Talk to Cuprum'}</span>
+                <span>{mode === 'dialogue' ? t('cuprum.close') : t('cuprum.talk')}</span>
               </span>
             </button>
 
@@ -1366,8 +1374,8 @@ export function CuprumCompanionPanel({
                 type="button"
                 className="cm-cuprum-drag-handle"
                 data-cm-click-sound="off"
-                aria-label="Reposition Cuprum pet. Use arrow keys to move."
-                aria-roledescription="movable widget"
+                aria-label={t('cuprum.dragAria')}
+                aria-roledescription={t('cuprum.dragRoleDesc')}
                 onPointerDown={handleHandlePointerDown}
                 onPointerMove={handlePointerMove}
                 onPointerUp={handlePointerUp}
@@ -1375,7 +1383,7 @@ export function CuprumCompanionPanel({
                 onLostPointerCapture={handleLostPointerCapture}
                 onKeyDown={handleDragHandleKeyDown}
                 onDoubleClick={commitResetPosition}
-                title="Drag or use arrow keys to move Cuprum (Esc resets)"
+                title={t('cuprum.dragTitle')}
               >
                 <GripIcon />
               </button>
@@ -1385,8 +1393,8 @@ export function CuprumCompanionPanel({
                 className="cm-cuprum-min-btn"
                 data-cm-click-sound="off"
                 onClick={handleToggleMinimized}
-                aria-label="Minimize Cuprum"
-                title="Minimize Cuprum"
+                aria-label={t('cuprum.minimizeAria')}
+                title={t('cuprum.minimizeAria')}
               >
                 –
               </button>

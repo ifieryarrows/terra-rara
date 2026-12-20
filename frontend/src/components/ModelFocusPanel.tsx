@@ -3,8 +3,16 @@ import { Brain, Sparkles } from 'lucide-react';
 import clsx from 'clsx';
 import { useOptionalCuprumDockActions } from '../contexts/CuprumContext';
 import { usePreferences } from '../contexts/PreferencesContext';
+import {
+  localizeDriverCategory,
+  localizeExplainNotes,
+  localizeHorizonLabel,
+  localizeRecentBasis,
+} from '../i18n/domain';
+import type { LocaleFormatters } from '../i18n/format';
+import type { Locale, TranslationKey } from '../i18n/translations';
 import type { ExplainAttentionPoint, ExplainFeatureEntry, ExplainRecent, ExplainResponse } from '../types';
-import { driverCategoryLabel, driverCategoryTone } from '../utils/driverCategories';
+import { driverCategoryTone } from '../utils/driverCategories';
 
 const ATTRIBUTION_COLORS = [
   '#e29a5f', // Copper (#1)
@@ -19,7 +27,6 @@ const ATTENTION_BAR_LIMIT = 60;
 /** The Market drivers card shows five rows as well. */
 const ENCODER_ENTRY_LIMIT = 5;
 const PEAK_CHIP_LIMIT = 3;
-const EMPTY_STATE_TEXT = 'Model focus will appear after the next model refresh.';
 
 const STAGE_WIDTH = 360;
 const STAGE_HEIGHT = 96;
@@ -32,20 +39,21 @@ function finiteNumber(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? value : null;
 }
 
-function signed(value: number, precision: number): string {
-  return `${value >= 0 ? '+' : ''}${value.toFixed(precision)}`;
-}
-
 /** Five-session delta line; returns null (omitted) when the payload cannot back it. */
-function recentLine(recent: ExplainRecent | undefined): string | null {
+function recentLine(
+  recent: ExplainRecent | undefined,
+  locale: Locale,
+  t: (k: TranslationKey, p?: Record<string, string | number>) => string,
+  fmt: LocaleFormatters,
+): string | null {
   if (!recent) return null;
-  const basis = recent.basis || '5 sessions';
+  const basis = localizeRecentBasis(recent.basis, locale, t);
   if (recent.kind === 'pct') {
     const pct = finiteNumber(recent.change_pct);
-    return pct === null ? null : `${signed(pct, 2)}% over last ${basis}`;
+    return pct === null ? null : t('focus.deltaOver', { value: fmt.pct(pct, 2, { signed: true, isRatio: false }), basis });
   }
   const change = finiteNumber(recent.change);
-  return change === null ? null : `${signed(change, 3)} over last ${basis}`;
+  return change === null ? null : t('focus.deltaOver', { value: fmt.num(change, 3, { signed: true }), basis });
 }
 
 function slotX(index: number, total: number): number {
@@ -93,16 +101,15 @@ const VsnEncoderSection = memo(function VsnEncoderSection({
   topEncoder: ExplainFeatureEntry[];
   maxEncoderWeight: number;
 }) {
-  const { locale, t } = usePreferences();
-  const tr = locale === 'tr';
+  const { readyLocale, t, fmt } = usePreferences();
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
   const totalWeight = topEncoder.reduce((sum, entry) => sum + Math.max(0, finiteNumber(entry.weight) ?? 0), 0);
 
   return (
     <div className="cm-focus-vsn-list">
       <div className="cm-focus-vsn-list__head">
-        <span>{tr ? 'Öne Çıkan Encoder Sinyalleri' : 'Top Encoder Signals'}</span>
-        <span className="cm-font-mono">{tr ? `İlk ${topEncoder.length}` : `Top ${topEncoder.length}`}</span>
+        <span>{t('focus.topSignals')}</span>
+        <span className="cm-font-mono">{t('focus.topCount', { count: topEncoder.length })}</span>
       </div>
 
       {/* 100% Proportional Stacked Attribution Ribbon (Vercel / Linear DNA — zero speedometers) */}
@@ -123,7 +130,7 @@ const VsnEncoderSection = memo(function VsnEncoderSection({
                 key={`seg-${entry.feature || idx}`}
                 className={clsx('cm-attr-ribbon__seg', hoveredIdx === idx && 'is-active', hoveredIdx !== null && hoveredIdx !== idx && 'is-dimmed')}
                 style={{ flexGrow: sharePct, background: color }}
-                title={`${entry.label || entry.feature}: ${(w * 100).toFixed(1)}%`}
+                title={`${entry.label || entry.feature}: ${fmt.pct(w, 1)}`}
                 onMouseEnter={() => setHoveredIdx(idx)}
                 onMouseLeave={() => setHoveredIdx(null)}
               />
@@ -136,7 +143,7 @@ const VsnEncoderSection = memo(function VsnEncoderSection({
       <div className="cm-focus-vsn-rows">
         {topEncoder.map((entry, index) => {
           const weight = finiteNumber(entry.weight);
-          const recent = recentLine(entry.recent);
+          const recent = recentLine(entry.recent, readyLocale, t, fmt);
           const color = ATTRIBUTION_COLORS[index % ATTRIBUTION_COLORS.length];
           const fillRatio = maxEncoderWeight > 0 && weight !== null ? Math.max(0, Math.min(1, weight / maxEncoderWeight)) : 0;
           return (
@@ -156,7 +163,7 @@ const VsnEncoderSection = memo(function VsnEncoderSection({
                   <span className="cm-attr-dot" style={{ background: color }} aria-hidden="true" />
                   {entry.category && (
                     <span className={`text-[10px] px-1.5 py-0.5 rounded ${driverCategoryTone[entry.category] || driverCategoryTone.Other} font-medium tracking-wide shrink-0`}>
-                      {driverCategoryLabel[entry.category] || driverCategoryLabel.Other}
+                      {localizeDriverCategory(entry.category, readyLocale, t)}
                     </span>
                   )}
                   <span className="text-xs text-[var(--cm-text)] min-w-0 flex-1 truncate" title={entry.description || entry.label || entry.feature}>
@@ -164,7 +171,7 @@ const VsnEncoderSection = memo(function VsnEncoderSection({
                   </span>
                 </div>
                 <span className="text-xs font-mono text-[var(--cm-text)] shrink-0 cm-tabular">
-                  {weight === null ? '—' : `${(weight * 100).toFixed(1)}%`}
+                  {weight === null ? '—' : fmt.pct(weight, 1)}
                 </span>
               </div>
               {recent && !(entry.category === 'Calendar' && finiteNumber(entry.recent?.change) === 0) && (
@@ -341,8 +348,7 @@ const AttentionProfileSection = memo(function AttentionProfileSection({
   windowStart: string | null;
   windowEnd: string | null;
 }) {
-  const { locale, t } = usePreferences();
-  const tr = locale === 'tr';
+  const { readyLocale, t, fmt } = usePreferences();
   const dockActions = useOptionalCuprumDockActions();
   const [selectedSessionIdx, setSelectedSessionIdx] = useState<number | null>(null);
   const handleSelect = useCallback((index: number) => setSelectedSessionIdx(index), []);
@@ -372,13 +378,12 @@ const AttentionProfileSection = memo(function AttentionProfileSection({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p className="text-xs text-[var(--cm-text)] uppercase tracking-widest font-medium">{attentionHeading}</p>
           <span className="text-xs font-mono text-[var(--cm-copper)]">
-            {tr ? `${attentionBars.length} günlük pencere` : `${attentionBars.length}-day lookback`}
+            {t('focus.lookbackCount', { count: attentionBars.length })}
           </span>
         </div>
         <p className="text-xs text-[var(--cm-muted)] leading-relaxed">
-          {tr
-            ? `Yüksek çubuklar modelin en çok dayandığı son işlem günlerini gösterir${windowStart && windowEnd ? ` (${windowStart} – ${windowEnd})` : ''}.`
-            : `Higher bars show recent trading days the model relied on most${windowStart && windowEnd ? ` (${windowStart} to ${windowEnd})` : ''}.`}
+          {t('focus.attentionDesc')}
+          {windowStart && windowEnd ? ` (${windowStart} ${t('common.to')} ${windowEnd}).` : '.'}
         </p>
       </div>
 
@@ -453,7 +458,7 @@ const AttentionProfileSection = memo(function AttentionProfileSection({
           />
         )}
 
-        <div className="cm-model-focus-attention" role="group" aria-label="Encoder attention sessions">
+        <div className="cm-model-focus-attention" role="group" aria-label={t('focus.sessionsAria')}>
           {attentionBars.map((point, index) => {
             const weight = finiteNumber(point?.weight) ?? 0;
             const ratio = maxAttentionWeight > 0 ? weight / maxAttentionWeight : 0;
@@ -462,7 +467,7 @@ const AttentionProfileSection = memo(function AttentionProfileSection({
                 key={`${point?.date ?? 'day'}-${index}`}
                 index={index}
                 date={point?.date ?? ''}
-                label={`${point?.date ?? '—'}: ${(weight * 100).toFixed(1)}%`}
+                label={`${point?.date ?? '—'}: ${fmt.pct(weight, 1)}`}
                 heightPct={Math.max(2, ratio * 100)}
                 isSelected={index === activeSessionIdx}
                 onSelect={handleSelect}
@@ -475,15 +480,15 @@ const AttentionProfileSection = memo(function AttentionProfileSection({
 
       {/* Crisp native HTML axis footer (zero SVG stretch distortion) */}
       <div className="flex items-center justify-between px-1 text-[11px] font-mono text-slate-400 cm-tabular" aria-hidden="true">
-        <span>{windowStart || `-${attentionBars.length}D`}</span>
-        <span className="tracking-wider uppercase text-slate-500">Average</span>
-        <span className="font-semibold text-[#dda174]">{stepDayNumber ? `Day ${stepDayNumber}` : '5D'}</span>
+        <span>{windowStart || `-${attentionBars.length}${t('chart.daySuffix')}`}</span>
+        <span className="tracking-wider uppercase text-slate-500">{t('focus.average')}</span>
+        <span className="font-semibold text-[#dda174]">{stepDayNumber ? t('focus.dayNum', { day: stepDayNumber }) : t('chart.horizonChart')}</span>
       </div>
 
       {peakSessions.length > 0 && (
-        <div className="cm-focus-peak-strip" role="group" aria-label="Peak attention sessions">
+        <div className="cm-focus-peak-strip" role="group" aria-label={t('focus.peakAria')}>
           <span className="text-xs font-mono uppercase tracking-wider text-slate-400 mr-1">
-            Top dates:
+            {t('focus.topDates')}
           </span>
           {peakSessions.map((peak, idx) => {
             const isSelected = peak.index === activeSessionIdx;
@@ -498,8 +503,8 @@ const AttentionProfileSection = memo(function AttentionProfileSection({
                 onClick={() => setSelectedSessionIdx(peak.index)}
               >
                 <b>#{idx + 1}</b>
-                <span>{peak.date ?? `Day ${peak.index + 1}`}</span>
-                <span>{(peak.weight * 100).toFixed(1)}%</span>
+                <span>{peak.date ?? t('focus.dayNum', { day: peak.index + 1 })}</span>
+                <span>{fmt.pct(peak.weight, 1)}</span>
               </button>
             );
           })}
@@ -515,21 +520,21 @@ const AttentionProfileSection = memo(function AttentionProfileSection({
         <div className="cm-focus-attention-readout">
           <div className="cm-focus-attention-readout__id">
             <span className="cm-focus-attention-readout__rank">
-              {activeSessionRank <= PEAK_CHIP_LIMIT ? (tr ? `#${activeSessionRank} Zirve` : `#${activeSessionRank} Peak`) : `#${activeSessionRank} / ${attentionBars.length}`}
+              {activeSessionRank <= PEAK_CHIP_LIMIT ? t('focus.peakRank', { rank: activeSessionRank }) : `#${activeSessionRank} / ${attentionBars.length}`}
             </span>
-            <strong>{activeSession?.date ?? (tr ? `Oturum ${activeSessionIdx + 1}` : `Session ${activeSessionIdx + 1}`)}</strong>
+            <strong>{activeSession?.date ?? t('focus.sessionNum', { num: activeSessionIdx + 1 })}</strong>
             <code className="cm-focus-template-code">
-              {activeSessionOffset === 0 ? 'T-0' : `T-${activeSessionOffset}D`}
+              {activeSessionOffset === 0 ? 'T-0' : `T-${activeSessionOffset}${readyLocale === 'tr' ? 'G' : 'D'}`}
             </code>
           </div>
           <div className="cm-focus-attention-readout__stats">
             <span>
-              <small>{tr ? 'Pay' : 'Share'}</small>
-              <strong>{(activeSessionWeight * 100).toFixed(1)}%</strong>
+              <small>{t('focus.share')}</small>
+              <strong>{fmt.pct(activeSessionWeight, 1)}</strong>
             </span>
             <span>
-              <small>{tr ? 'ort. göre' : 'vs avg'}</small>
-              <strong>{activeRelativeMultiple.toFixed(2)}×</strong>
+              <small>{t('focus.vsAvg')}</small>
+              <strong>{fmt.mult(activeRelativeMultiple, 2)}</strong>
             </span>
             {activeSession?.date && dockActions && (
               <button
@@ -557,8 +562,7 @@ const AttentionProfileSection = memo(function AttentionProfileSection({
  * `error` carries the load failure when one occurred.
  */
 export const ModelFocusPanel = memo(function ModelFocusPanel({ data, error }: { data: ExplainResponse | null; error?: string | null }) {
-  const { locale } = usePreferences();
-  const tr = locale === 'tr';
+  const { readyLocale, t } = usePreferences();
   const uid = useId().replace(/:/g, '');
 
   const topEncoder = useMemo(() => {
@@ -618,23 +622,23 @@ export const ModelFocusPanel = memo(function ModelFocusPanel({ data, error }: { 
     return (
       <div className="flex flex-col items-center justify-center py-8 text-center gap-2" role={error ? 'alert' : 'status'}>
         <Brain size={24} className="text-[var(--cm-muted)]" aria-hidden="true" />
-        <p className="text-xs text-[var(--cm-muted)]">{error ? (tr ? 'Model odağı yüklenemedi.' : 'Model focus could not be loaded.') : (tr ? 'Model odağı verisi bekleniyor.' : EMPTY_STATE_TEXT)}</p>
+        <p className="text-xs text-[var(--cm-muted)]">{error ? t('focus.error') : t('focus.empty')}</p>
         {error && <p className="text-xs text-[var(--cm-muted)] break-words max-w-full">{error}</p>}
       </div>
     );
   }
 
-  const notes = typeof data.notes === 'string' ? data.notes : '';
+  const notes = localizeExplainNotes(typeof data.notes === 'string' ? data.notes : '', readyLocale, t);
   const referenceDate = typeof data.reference_price_date === 'string' ? data.reference_price_date : '';
-  const horizonLabel = typeof data.horizon?.label === 'string' ? data.horizon.label : '';
+  const horizonLabel = localizeHorizonLabel(typeof data.horizon?.label === 'string' ? data.horizon.label : '', readyLocale);
   // The explain payload states which forecast day the attention series belongs
   // to; older payloads without `step` fall back to a horizon-less heading.
   const horizonIndex = finiteNumber(data.attention?.step?.horizon_index);
   const stepDayNumber = Number.isInteger(horizonIndex) && (horizonIndex as number) >= 0 ? (horizonIndex as number) + 1 : null;
   const attentionHeading =
     stepDayNumber !== null
-      ? (tr ? `Yakın Hafıza · ${stepDayNumber}. Gün` : `Recent Memory · Day ${stepDayNumber}`)
-      : (tr ? 'Yakın Hafıza' : 'Recent Memory');
+      ? t('focus.recentMemoryDay', { day: stepDayNumber })
+      : t('focus.recentMemory');
 
   const windowStart = data.attention?.window?.start || attentionBars[0]?.date || null;
   const windowEnd = data.attention?.window?.end || attentionBars[attentionBars.length - 1]?.date || null;
@@ -663,7 +667,13 @@ export const ModelFocusPanel = memo(function ModelFocusPanel({ data, error }: { 
 
       {(referenceDate || notes) && (
         <div className="cm-focus-meta-footer">
-          {referenceDate && <p className="cm-chart-note">{horizonLabel ? `Reference ${referenceDate} · predicts ${horizonLabel}` : `Reference ${referenceDate}`}</p>}
+          {referenceDate && (
+            <p className="cm-chart-note">
+              {horizonLabel
+                ? t('focus.refPredicts', { date: referenceDate, horizon: horizonLabel })
+                : t('focus.refOnly', { date: referenceDate })}
+            </p>
+          )}
           {notes && <p className="cm-chart-note">{notes}</p>}
         </div>
       )}

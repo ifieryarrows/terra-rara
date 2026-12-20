@@ -7,17 +7,6 @@ function finite(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value);
 }
 
-function formatSignedPct(value: number | null | undefined, digits = 2): string {
-  if (!finite(value)) return '—';
-  const pct = value * 100;
-  return `${pct >= 0 ? '+' : ''}${pct.toFixed(digits)}%`;
-}
-
-function formatUsd(value: number | null | undefined): string {
-  if (!finite(value)) return '—';
-  return `$${value.toFixed(2)}`;
-}
-
 export interface Tactical5DScenarioCardProps {
   tactical5d: Tactical5DScenarioBlock;
   coneSkewRatio?: number | null;
@@ -28,7 +17,7 @@ export interface Tactical5DScenarioCardProps {
 export const Tactical5DScenarioCard = memo(function Tactical5DScenarioCard({
   tactical5d,
 }: Tactical5DScenarioCardProps) {
-  const { t } = usePreferences();
+  const { t, fmt } = usePreferences();
   const stance = tactical5d.stance?.toUpperCase() ?? 'RANGE_BOUND';
   const stanceLabel = stance === 'BULLISH'
     ? t('ticket.bullish')
@@ -50,27 +39,35 @@ export const Tactical5DScenarioCard = memo(function Tactical5DScenarioCard({
   const flatPct = total > 0 && rawFlat != null ? (rawFlat / total) * 100 : 33.3;
   const bearPct = total > 0 && rawBear != null ? (rawBear / total) * 100 : 33.3;
 
+  const fmtSignedPct = (v: number | null | undefined, digits = 2) =>
+    finite(v) ? fmt.pct(v, digits, { signed: true }) : '—';
+  const fmtPrice = (v: number | null | undefined) => (finite(v) ? fmt.price(v, 2) : '—');
+
   const hasActiveTarget = Boolean(tactical5d.signal_active && finite(tactical5d.primary_scenario_return));
   const targetLabel = hasActiveTarget ? t('ticket.target') : t('ticket.typicalSwing');
   const targetValue = hasActiveTarget
-    ? `${formatSignedPct(tactical5d.primary_scenario_return)}${finite(tactical5d.primary_scenario_price) ? ` (${formatUsd(tactical5d.primary_scenario_price)})` : ''}`
+    ? `${fmtSignedPct(tactical5d.primary_scenario_return)}${finite(tactical5d.primary_scenario_price) ? ` (${fmtPrice(tactical5d.primary_scenario_price)})` : ''}`
     : finite(tactical5d.mae_5d_return) || finite(tactical5d.mfe_5d_return)
-      ? `${formatSignedPct(tactical5d.mae_5d_return ?? null)} – ${formatSignedPct(tactical5d.mfe_5d_return ?? null)}`
+      ? `${fmtSignedPct(tactical5d.mae_5d_return ?? null)} – ${fmtSignedPct(tactical5d.mfe_5d_return ?? null)}`
       : '—';
 
   const stopLabel = finite(tactical5d.invalidation_return) ? t('ticket.invalidation') : t('ticket.excursionBand');
   const stopValue = finite(tactical5d.invalidation_return)
-    ? `${formatSignedPct(tactical5d.invalidation_return)}${finite(tactical5d.invalidation_price) ? ` (${formatUsd(tactical5d.invalidation_price)})` : ''}`
+    ? `${fmtSignedPct(tactical5d.invalidation_return)}${finite(tactical5d.invalidation_price) ? ` (${fmtPrice(tactical5d.invalidation_price)})` : ''}`
     : finite(tactical5d.mae_5d_price) && finite(tactical5d.mfe_5d_price)
-      ? `${formatUsd(tactical5d.mae_5d_price)} – ${formatUsd(tactical5d.mfe_5d_price)}`
+      ? `${fmtPrice(tactical5d.mae_5d_price)} – ${fmtPrice(tactical5d.mfe_5d_price)}`
       : '—';
 
   const ratioLabel = finite(tactical5d.risk_reward_ratio) ? t('ticket.riskReward') : t('ticket.upDown');
   const ratioValue = finite(tactical5d.risk_reward_ratio)
-    ? `${tactical5d.risk_reward_ratio.toFixed(2)}×`
+    ? fmt.mult(tactical5d.risk_reward_ratio, 2)
     : finite(tactical5d.excursion_asymmetry)
-      ? `${tactical5d.excursion_asymmetry.toFixed(2)}×`
+      ? fmt.mult(tactical5d.excursion_asymmetry, 2)
       : '—';
+
+  const bullDisplay = rawBull != null ? fmt.pct(rawBull, 0) : '—';
+  const flatDisplay = rawFlat != null ? fmt.pct(rawFlat, 0) : '—';
+  const bearDisplay = rawBear != null ? fmt.pct(rawBear, 0) : '—';
 
   return (
     <div data-testid="tactical-5d-scenario-readout" className="cm-tactical-section">
@@ -85,7 +82,7 @@ export const Tactical5DScenarioCard = memo(function Tactical5DScenarioCard({
           )}
         </div>
         <span className="cm-tactical-probs cm-tabular">
-          {`${t('ticket.bull')} ${rawBull != null ? Math.round(rawBull * 100) : '—'}% · ${t('ticket.flat')} ${rawFlat != null ? Math.round(rawFlat * 100) : '—'}% · ${t('ticket.bear')} ${rawBear != null ? Math.round(rawBear * 100) : '—'}%`}
+          {`${t('ticket.bull')} ${bullDisplay} · ${t('ticket.flat')} ${flatDisplay} · ${t('ticket.bear')} ${bearDisplay}`}
         </span>
       </div>
 
@@ -93,7 +90,11 @@ export const Tactical5DScenarioCard = memo(function Tactical5DScenarioCard({
       <div
         className="cm-tactical-prob-bar"
         role="img"
-        aria-label={`5-day probabilities: Bull ${rawBull != null ? Math.round(rawBull * 100) : 'unavailable'}%, Flat ${rawFlat != null ? Math.round(rawFlat * 100) : 'unavailable'}%, Bear ${rawBear != null ? Math.round(rawBear * 100) : 'unavailable'}%`}
+        aria-label={t('ticket.probBarAria', {
+          bull: rawBull != null ? fmt.int(Math.round(rawBull * 100)) : t('common.unavailable'),
+          flat: rawFlat != null ? fmt.int(Math.round(rawFlat * 100)) : t('common.unavailable'),
+          bear: rawBear != null ? fmt.int(Math.round(rawBear * 100)) : t('common.unavailable'),
+        })}
       >
         <span
           className="cm-tactical-prob-seg cm-tactical-prob-seg--bull"

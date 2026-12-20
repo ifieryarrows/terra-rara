@@ -4,9 +4,10 @@ import type { HistoryDataPoint, Tactical5DScenarioBlock, TFTAnalysisResponse } f
 import { chartTokens as theme } from '../../design/chart-tokens';
 import { DataTable } from '../../components/ui/DataTable';
 import { ViewState } from '../../components/ui/ViewState';
-import { finite, formatChartDate, formatPrice, formatReturnPct, preparePriceChart, type PriceChartRow } from './chart-data';
+import { finite, formatAxisPrice, formatChartDate, formatPrice, formatReturnPct, preparePriceChart, type PriceChartRow } from './chart-data';
 
 import { usePreferences } from '../../contexts/PreferencesContext';
+import { localizeStance } from '../../i18n/domain';
 import { DESK_COMMAND_EVENT } from '../dashboard/deskCommands';
 
 const HISTORY_WINDOWS = [30, 90, 180] as const;
@@ -81,8 +82,7 @@ export function PriceTooltip({ active, payload, corridorMode, onActiveRowChange 
   corridorMode?: 'bull_target' | 'bear_target' | 'hold_zone';
   onActiveRowChange?: (row: PriceChartRow | null) => void;
 }) {
-  const { locale, t } = usePreferences();
-  const tr = locale === 'tr';
+  const { readyLocale, t } = usePreferences();
   const row = payload?.[0]?.payload ?? null;
   useEffect(() => {
     if (!onActiveRowChange) return;
@@ -98,44 +98,44 @@ export function PriceTooltip({ active, payload, corridorMode, onActiveRowChange 
       ? t('chart.bearZone')
       : t('chart.holdZone');
   const horizonTag = row.isForecast
-    ? (finite(row.day) ? (tr ? `${row.day}. Gün Tahmini` : `Day ${row.day} Forecast`) : (tr ? 'Tahmin · USD' : 'Forecast · USD'))
+    ? (finite(row.day) ? t('focus.dayForecast', { day: row.day }) : t('focus.forecastUsd'))
     : 'USD / lb';
 
   return (
     <div className="cm-chart-tooltip w-[min(18.5rem,80vw)] rounded-lg border border-[var(--cm-border)] bg-[var(--cm-surface)]/95 px-3.5 py-2.5 text-xs text-[var(--cm-text)] shadow-lg backdrop-blur-md">
       <div className="mb-1.5 grid grid-cols-[6.25rem_minmax(0,1fr)] items-center gap-3 border-b border-[var(--cm-border)] pb-1.5 tabular-nums">
-        <p className="font-medium text-[var(--cm-text)]">{formatChartDate(row.date)}</p>
+        <p className="font-medium text-[var(--cm-text)]">{formatChartDate(row.date, false, readyLocale)}</p>
         <strong className={row.isForecast ? 'text-right font-semibold tracking-wider text-[var(--cm-forecast)] uppercase' : 'text-right font-semibold tracking-wider text-[var(--cm-copper)] uppercase'}>
           {horizonTag}
         </strong>
       </div>
       <div className="space-y-1 tabular-nums">
-        {finite(row.price) && <p className="text-[var(--cm-text)]">{tr ? 'Kapanış' : 'Close'}: {formatPrice(row.price)}</p>}
+        {finite(row.price) && <p className="text-[var(--cm-text)]">{t('chart.close')}: {formatPrice(row.price, readyLocale)}</p>}
         {row.isForecast && (
           <>
             <div className="flex items-baseline justify-between gap-4">
-              <p className="font-medium text-[var(--cm-text)]">{tr ? 'Medyan' : 'Median'}: {formatPrice(row.priceMedian)}</p>
+              <p className="font-medium text-[var(--cm-text)]">{t('chart.median')}: {formatPrice(row.priceMedian, readyLocale)}</p>
               {finite(row.cumulativeReturn) && (
-                <span className={returnToneClass(row.cumulativeReturn)}>{formatReturnPct(row.cumulativeReturn)}</span>
+                <span className={returnToneClass(row.cumulativeReturn)}>{formatReturnPct(row.cumulativeReturn, true, readyLocale)}</span>
               )}
             </div>
             {Array.isArray(row.directionalCorridorRange) && row.directionalCorridorRange.length === 2 && (
               <p className="text-[var(--cm-text)] font-medium">
-                {corridorLabel}: {formatPrice(row.directionalCorridorRange[0])} – {formatPrice(row.directionalCorridorRange[1])}
+                {corridorLabel}: {formatPrice(row.directionalCorridorRange[0], readyLocale)} – {formatPrice(row.directionalCorridorRange[1], readyLocale)}
               </p>
             )}
             {hasConviction && corridorMode !== 'hold_zone' && (
               <p className="text-[var(--cm-muted)]">
-                {tr ? '%50 Çekirdek' : '50% Core'}: {formatPrice(row.priceConvictionRange![0])} – {formatPrice(row.priceConvictionRange![1])}
+                {t('chart.core50')}: {formatPrice(row.priceConvictionRange![0], readyLocale)} – {formatPrice(row.priceConvictionRange![1], readyLocale)}
               </p>
             )}
             <div className="flex items-baseline justify-between gap-3 text-[var(--cm-muted)]">
-              <p>Q10: {formatPrice(row.priceQ10)}</p>
-              <p>Q90: {formatPrice(row.priceQ90)}</p>
+              <p>Q10: {formatPrice(row.priceQ10, readyLocale)}</p>
+              <p>Q90: {formatPrice(row.priceQ90, readyLocale)}</p>
             </div>
             {hasReturnRange && (
               <p className="border-t border-[var(--cm-border)] pt-1 text-[11px] text-[var(--cm-muted)]">
-                {tr ? '%80 aralık' : '80% range'}: {formatReturnPct(row.returnQ10)} {tr ? 'ile' : 'to'} {formatReturnPct(row.returnQ90)}
+                {t('chart.range80Lower')}: {formatReturnPct(row.returnQ10, true, readyLocale)} {t('common.to')} {formatReturnPct(row.returnQ90, true, readyLocale)}
               </p>
             )}
           </>
@@ -155,8 +155,7 @@ const ChartHoverReadout = memo(function ChartHoverReadout({
   chart: PreparedPriceChart;
   invalidationStopPrice?: number | null;
 }) {
-  const { locale, t } = usePreferences();
-  const tr = locale === 'tr';
+  const { readyLocale, t } = usePreferences();
   const activeRow = useSyncExternalStore(store.subscribe, store.getSnapshot, () => null);
   const forecastRow = activeRow
     ? (activeRow.isForecast ? activeRow : null)
@@ -171,14 +170,14 @@ const ChartHoverReadout = memo(function ChartHoverReadout({
     ? activeRow.returnQ90
     : (chart.weeklyQ90Return ?? chart.horizonRow?.returnQ90 ?? null);
   const horizonTitle = activeRow
-    ? (finite(activeRow.day) ? (tr ? `${activeRow.day}. Gün` : `Day ${activeRow.day}`) : (tr ? 'Tahmin' : 'Forecast'))
+    ? (finite(activeRow.day) ? t('focus.dayNum', { day: activeRow.day }) : t('chart.forecast'))
     : t('chart.horizon5d');
 
   const slotDate = activeRow
-    ? formatChartDate(activeRow.date)
+    ? formatChartDate(activeRow.date, false, readyLocale)
     : forecastRow
-      ? formatChartDate(forecastRow.date, true)
-      : (chart.lastDate ? formatChartDate(chart.lastDate, true) : '—');
+      ? formatChartDate(forecastRow.date, true, readyLocale)
+      : (chart.lastDate ? formatChartDate(chart.lastDate, true, readyLocale) : '—');
 
   const isHoveringForecast = Boolean(activeRow?.isForecast && forecastRow);
   const toRet = (px: number) => (finite(chart.refPrice) && chart.refPrice > 0 ? px / chart.refPrice - 1 : null);
@@ -187,7 +186,7 @@ const ChartHoverReadout = memo(function ChartHoverReadout({
   const isDirectional = isBull || isBear;
 
   let zoneLabel = `${t('chart.range80')} `;
-  let zonePriceText = forecastRow ? `${formatPrice(forecastRow.priceQ10)} – ${formatPrice(forecastRow.priceQ90)}` : '—';
+  let zonePriceText = forecastRow ? `${formatPrice(forecastRow.priceQ10, readyLocale)} – ${formatPrice(forecastRow.priceQ90, readyLocale)}` : '—';
   let zoneRetLow: number | null = finite(q10Ret) ? q10Ret : null;
   let zoneRetHigh: number | null = finite(q90Ret) ? q90Ret : null;
   let zoneRetTone: string = 'text-[var(--cm-muted)]';
@@ -200,15 +199,15 @@ const ChartHoverReadout = memo(function ChartHoverReadout({
         ? forecastRow.directionalCorridorRange
         : null;
       if (hoveredRange && finite(hoveredRange[0]) && finite(hoveredRange[1])) {
-        zonePriceText = `${formatPrice(hoveredRange[0])} – ${formatPrice(hoveredRange[1])}`;
+        zonePriceText = `${formatPrice(hoveredRange[0], readyLocale)} – ${formatPrice(hoveredRange[1], readyLocale)}`;
         zoneRetLow = toRet(hoveredRange[0]);
         zoneRetHigh = toRet(hoveredRange[1]);
       } else if (chart.corridorSummary && finite(chart.corridorSummary.zone_low_price) && finite(chart.corridorSummary.zone_high_price)) {
-        zonePriceText = `${formatPrice(chart.corridorSummary.zone_low_price)} – ${formatPrice(chart.corridorSummary.zone_high_price)}`;
+        zonePriceText = `${formatPrice(chart.corridorSummary.zone_low_price, readyLocale)} – ${formatPrice(chart.corridorSummary.zone_high_price, readyLocale)}`;
         zoneRetLow = finite(chart.corridorSummary.zone_low_return) ? chart.corridorSummary.zone_low_return : toRet(chart.corridorSummary.zone_low_price);
         zoneRetHigh = finite(chart.corridorSummary.zone_high_return) ? chart.corridorSummary.zone_high_return : toRet(chart.corridorSummary.zone_high_price);
       } else if (Array.isArray(forecastRow.directionalCorridorRange) && finite(forecastRow.directionalCorridorRange[0]) && finite(forecastRow.directionalCorridorRange[1])) {
-        zonePriceText = `${formatPrice(forecastRow.directionalCorridorRange[0])} – ${formatPrice(forecastRow.directionalCorridorRange[1])}`;
+        zonePriceText = `${formatPrice(forecastRow.directionalCorridorRange[0], readyLocale)} – ${formatPrice(forecastRow.directionalCorridorRange[1], readyLocale)}`;
         zoneRetLow = toRet(forecastRow.directionalCorridorRange[0]);
         zoneRetHigh = toRet(forecastRow.directionalCorridorRange[1]);
       }
@@ -220,17 +219,17 @@ const ChartHoverReadout = memo(function ChartHoverReadout({
           : null);
       if (hoveredHold && finite(hoveredHold[0]) && finite(hoveredHold[1])) {
         zoneLabel = `${t('chart.holdZone')} `;
-        zonePriceText = `${formatPrice(hoveredHold[0])} – ${formatPrice(hoveredHold[1])}`;
+        zonePriceText = `${formatPrice(hoveredHold[0], readyLocale)} – ${formatPrice(hoveredHold[1], readyLocale)}`;
         zoneRetLow = toRet(hoveredHold[0]);
         zoneRetHigh = toRet(hoveredHold[1]);
       } else if (chart.corridorSummary && finite(chart.corridorSummary.hold_low_price) && finite(chart.corridorSummary.hold_high_price)) {
         zoneLabel = `${t('chart.holdZone')} `;
-        zonePriceText = `${formatPrice(chart.corridorSummary.hold_low_price)} – ${formatPrice(chart.corridorSummary.hold_high_price)}`;
+        zonePriceText = `${formatPrice(chart.corridorSummary.hold_low_price, readyLocale)} – ${formatPrice(chart.corridorSummary.hold_high_price, readyLocale)}`;
         zoneRetLow = finite(chart.corridorSummary.hold_low_return) ? chart.corridorSummary.hold_low_return : toRet(chart.corridorSummary.hold_low_price);
         zoneRetHigh = finite(chart.corridorSummary.hold_high_return) ? chart.corridorSummary.hold_high_return : toRet(chart.corridorSummary.hold_high_price);
       } else if (finite(forecastRow.priceQ25) && finite(forecastRow.priceQ75)) {
         zoneLabel = `${t('chart.holdZone')} `;
-        zonePriceText = `${formatPrice(forecastRow.priceQ25)} – ${formatPrice(forecastRow.priceQ75)}`;
+        zonePriceText = `${formatPrice(forecastRow.priceQ25, readyLocale)} – ${formatPrice(forecastRow.priceQ75, readyLocale)}`;
         zoneRetLow = toRet(forecastRow.priceQ25);
         zoneRetHigh = toRet(forecastRow.priceQ75);
       }
@@ -246,8 +245,8 @@ const ChartHoverReadout = memo(function ChartHoverReadout({
             <span className="cm-chart-readout__tag cm-chart-readout__tag--forecast">{horizonTitle}</span>
             {activeRow?.isForecast && (
               <span className="text-[var(--cm-text)]">
-                {tr ? 'Medyan' : 'Median'} <strong className="font-semibold text-[var(--cm-text)]">{formatPrice(forecastRow.priceMedian)}</strong>{' '}
-                <span className={returnToneClass(medianRet)}>{formatReturnPct(medianRet)}</span>
+                {t('chart.median')} <strong className="font-semibold text-[var(--cm-text)]">{formatPrice(forecastRow.priceMedian, readyLocale)}</strong>{' '}
+                <span className={returnToneClass(medianRet)}>{formatReturnPct(medianRet, true, readyLocale)}</span>
               </span>
             )}
             <span className="text-[var(--cm-muted)]">
@@ -255,25 +254,25 @@ const ChartHoverReadout = memo(function ChartHoverReadout({
               <span className="text-[var(--cm-text)]">{zonePriceText}</span>
               {finite(zoneRetLow) && finite(zoneRetHigh) && (
                 <span className={isDirectional ? zoneRetTone : 'ml-1.5 text-[var(--cm-muted)]'}>
-                  {' '}({formatReturnPct(zoneRetLow)} {tr ? '–' : 'to'} {formatReturnPct(zoneRetHigh)})
+                  {' '}({formatReturnPct(zoneRetLow, true, readyLocale)} {t('common.to')} {formatReturnPct(zoneRetHigh, true, readyLocale)})
                 </span>
               )}
               {isDirectional && finite(invalidationStopPrice) && (
                 <>
                   {' · '}
-                  <span className="cm-tone-bad">{t('chart.stop')} {formatPrice(invalidationStopPrice)}</span>
+                  <span className="cm-tone-bad">{t('chart.stop')} {formatPrice(invalidationStopPrice, readyLocale)}</span>
                 </>
               )}
             </span>
           </>
         ) : activeRow ? (
           <span className="text-[var(--cm-text)]">
-            {tr ? 'Kapanış' : 'Close'} <strong className="font-semibold text-[var(--cm-text)]">{formatPrice(activeRow.price)}</strong>
+            {t('chart.close')} <strong className="font-semibold text-[var(--cm-text)]">{formatPrice(activeRow.price, readyLocale)}</strong>
           </span>
         ) : (
           <>
             <span className="cm-chart-readout__tag cm-chart-readout__tag--copper">{t('chart.lastClose')}</span>
-            <span className="font-semibold text-[var(--cm-text)]">{formatPrice(chart.lastPrice)}</span>
+            <span className="font-semibold text-[var(--cm-text)]">{formatPrice(chart.lastPrice, readyLocale)}</span>
             <span className="text-[var(--cm-muted)]">
               {chart.degraded ? t('chart.noForecast') : t('chart.histOnly')}
             </span>
@@ -286,8 +285,8 @@ const ChartHoverReadout = memo(function ChartHoverReadout({
         <div className="cm-chart-readout__t1">
           <span className="text-[var(--cm-muted)] uppercase tracking-wider">{t('chart.nextDay')}</span>
           <span className={`font-semibold tracking-wide ${impulseToneClass(chart.t1Impulse)}`}>
-            {chart.t1Impulse ?? 'NEUTRAL'}
-            {finite(chart.t1Return) ? ` ${formatReturnPct(chart.t1Return)}` : ''}
+            {localizeStance(chart.t1Impulse ?? 'NEUTRAL', readyLocale, t)}
+            {finite(chart.t1Return) ? ` ${formatReturnPct(chart.t1Return, true, readyLocale)}` : ''}
           </span>
         </div>
       )}
@@ -302,7 +301,7 @@ const ChartDataDisclosure = memo(function ChartDataDisclosure({
   rows: PriceChartRow[];
   detailsRef: React.RefObject<HTMLDetailsElement>;
 }) {
-  const { t } = usePreferences();
+  const { readyLocale, t } = usePreferences();
   const [tableOpen, setTableOpen] = useState(false);
   return (
     <details
@@ -312,7 +311,7 @@ const ChartDataDisclosure = memo(function ChartDataDisclosure({
     >
       <summary>{t('chart.viewData')}</summary>
       {tableOpen && (
-        <DataTable caption="Values in USD for the selected historical window and available daily forecast. Hidden chart series remain in this table.">
+        <DataTable caption={t('chart.tableCaption')}>
           <thead>
             <tr>
               {[t('chart.colDate'), t('chart.colObserved'), t('chart.colMedian'), 'Q10', 'Q90', t('chart.colCumRet')].map(label => (
@@ -325,11 +324,11 @@ const ChartDataDisclosure = memo(function ChartDataDisclosure({
               <tr key={`${row.date}-${index}`}>
                 <th scope="row">{row.date.slice(0, 10)}</th>
                 {[
-                  formatPrice(row.price),
-                  formatPrice(row.isForecast ? row.priceMedian : null),
-                  formatPrice(row.isForecast ? row.priceQ10 : null),
-                  formatPrice(row.isForecast ? row.priceQ90 : null),
-                  formatReturnPct(row.isForecast ? row.cumulativeReturn : null),
+                  formatPrice(row.price, readyLocale),
+                  formatPrice(row.isForecast ? row.priceMedian : null, readyLocale),
+                  formatPrice(row.isForecast ? row.priceQ10 : null, readyLocale),
+                  formatPrice(row.isForecast ? row.priceQ90 : null, readyLocale),
+                  formatReturnPct(row.isForecast ? row.cumulativeReturn : null, true, readyLocale),
                 ].map((value, column) => (
                   <td key={column}>{value}</td>
                 ))}
@@ -356,7 +355,7 @@ export const PriceForecastChart = memo(function PriceForecastChart({
   tactical5d?: Tactical5DScenarioBlock | null;
   referenceDate?: string | null;
 }) {
-  const { t } = usePreferences();
+  const { readyLocale, t, fmt } = usePreferences();
   const id = useId();
   const uid = id.replace(/:/g, '');
   const detailsRef = useRef<HTMLDetailsElement>(null);
@@ -468,7 +467,7 @@ export const PriceForecastChart = memo(function PriceForecastChart({
       <ViewState
         kind={historyError ? 'error' : 'empty'}
         title={historyError ? t('chart.errTitle') : t('chart.emptyTitle')}
-        description="Historical closes are needed to anchor the daily forecast. Use Refresh overview to check again."
+        description={t('chart.emptyDesc')}
         compact
       />
     );
@@ -487,20 +486,20 @@ export const PriceForecastChart = memo(function PriceForecastChart({
                   key={size}
                   type="button"
                   aria-pressed={count === size}
-                  aria-label={`Last ${size} daily closes`}
+                  aria-label={t('chart.lastClosesAria', { size })}
                   onClick={() => {
                     setAnimateSeries(false);
                     setCount(size);
                   }}
                 >
-                  {size}<span>D</span>
+                  {size}<span>{t('chart.daySuffix')}</span>
                 </button>
               ))}
             </div>
           </fieldset>
         </div>
 
-        <div className="cm-chart-legend" role="group" aria-label="Chart series">
+        <div className="cm-chart-legend" role="group" aria-label={t('chart.seriesAria')}>
           <button
             type="button"
             aria-pressed={medianVisible}
@@ -514,7 +513,7 @@ export const PriceForecastChart = memo(function PriceForecastChart({
             type="button"
             aria-pressed={riskConeVisible}
             disabled={!chart.hasForecast}
-            title="Show outer Q10–Q90 risk cone and symmetric Q25–Q75 core band"
+            title={t('chart.riskConeTitle')}
             onClick={() => setRiskConeVisible(value => !value)}
           >
             <i className="cm-chart-key cm-chart-key--range" aria-hidden="true" />
@@ -524,7 +523,7 @@ export const PriceForecastChart = memo(function PriceForecastChart({
             <button
               type="button"
               aria-pressed={stopVisible}
-              title="Toggle opposite-side invalidation Stop line"
+              title={t('chart.stopTitle')}
               onClick={() => setStopVisible(value => !value)}
             >
               <i className="cm-chart-key cm-chart-key--stop" aria-hidden="true" />
@@ -540,7 +539,7 @@ export const PriceForecastChart = memo(function PriceForecastChart({
       <div
         className="cm-price-plot flex flex-col"
         role="group"
-        aria-label="Copper historical prices and daily forecast"
+        aria-label={t('chart.plotAria')}
         aria-describedby={`${id}-help`}
       >
         <ChartHoverReadout store={hoverStore} chart={chart} invalidationStopPrice={invalidationStopPrice} />
@@ -586,7 +585,7 @@ export const PriceForecastChart = memo(function PriceForecastChart({
               <XAxis
                 dataKey="date"
                 tick={{ fill: theme.text, fontSize: 11 }}
-                tickFormatter={value => formatChartDate(value, true)}
+                tickFormatter={value => formatChartDate(value, true, readyLocale)}
                 axisLine={false}
                 tickLine={false}
                 minTickGap={32}
@@ -598,7 +597,7 @@ export const PriceForecastChart = memo(function PriceForecastChart({
                 tick={{ fill: theme.text, fontSize: 11 }}
                 axisLine={false}
                 tickLine={false}
-                tickFormatter={value => `$${value.toFixed(yDecimals)}`}
+                tickFormatter={value => formatAxisPrice(value, yDecimals, readyLocale)}
                 width={62}
               />
               <Tooltip
@@ -704,7 +703,7 @@ export const PriceForecastChart = memo(function PriceForecastChart({
                   strokeWidth={1}
                   strokeDasharray="3 4"
                   label={{
-                    value: `Stop $${invalidationStopPrice.toFixed(2)}`,
+                    value: `${t('chart.stop')} ${fmt.price(invalidationStopPrice, 2)}`,
                     position: chart.corridorMode === 'bear_target' ? 'insideTopLeft' : 'insideBottomLeft',
                     fill: '#f47286',
                     fontSize: 10,
@@ -717,7 +716,7 @@ export const PriceForecastChart = memo(function PriceForecastChart({
                   x={chart.lastDate}
                   stroke="rgba(226, 154, 95, 0.36)"
                   strokeDasharray="3 4"
-                  label={{ value: 'Last close', position: 'insideBottomLeft', fill: '#e29a5f', fontSize: 10 }}
+                  label={{ value: t('chart.lastCloseChart'), position: 'insideBottomLeft', fill: '#e29a5f', fontSize: 10 }}
                 />
               )}
               {chart.hasForecast && forecastCount >= 3 && horizonDate && (
@@ -725,7 +724,7 @@ export const PriceForecastChart = memo(function PriceForecastChart({
                   x={horizonDate}
                   stroke="rgba(110, 168, 254, 0.28)"
                   strokeDasharray="2 4"
-                  label={{ value: '5D', position: 'insideTopRight', fill: '#6ea8fe', fontSize: 10 }}
+                  label={{ value: t('chart.horizonChart'), position: 'insideTopRight', fill: '#6ea8fe', fontSize: 10 }}
                 />
               )}
             </ComposedChart>

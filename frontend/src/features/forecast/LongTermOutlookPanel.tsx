@@ -12,6 +12,15 @@ import type {
 import { DEFAULT_COPPER_SYMBOL } from '../../config/instruments';
 import { useCuprumFeed } from '../../contexts/CuprumContext';
 import { usePreferences } from '../../contexts/PreferencesContext';
+import {
+  localizeConvictionLabel,
+  localizeHorizonLabel,
+  localizeLongTermMessage,
+  localizePillarLabel,
+  localizeStance,
+  localizeValuationRegime,
+} from '../../i18n/domain';
+import type { TranslationKey } from '../../i18n/locales/en';
 import { useLongTermOutlook } from '../../hooks/useQueries';
 import { SegmentedTabs, type SegmentedTabOption } from '../../components/ui/SegmentedTabs';
 import { ViewState } from '../../components/ui/ViewState';
@@ -30,41 +39,19 @@ function finite(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value);
 }
 
-function formatPrice(value: number | null | undefined): string {
-  if (!finite(value)) return '—';
-  return `$${value.toFixed(2)}`;
-}
-
-function formatSignedPct(pctValue: number | null | undefined, digits = 2): string {
-  if (!finite(pctValue)) return '—';
-  if (Math.abs(pctValue) < 0.005) return `0.${'0'.repeat(digits)}%`;
-  return `${pctValue > 0 ? '+' : ''}${pctValue.toFixed(digits)}%`;
-}
-
-function formatSignedDecimalReturn(decimalValue: number | null | undefined, digits = 2): string {
-  if (!finite(decimalValue)) return '—';
-  return formatSignedPct(decimalValue * 100, digits);
-}
-
-function stanceMeta(stance: LongTermStance | string | null | undefined, tr = false): {
+function stanceTone(stance: LongTermStance | string | null | undefined): {
   glyph: string;
   textClass: string;
-  label: string;
+  isNeutral: boolean;
 } {
   const norm = stance?.toUpperCase();
   if (norm === 'BULLISH' || norm === 'OVERWEIGHT' || norm === 'STRONG_OVERWEIGHT') {
-    const label = tr
-      ? (norm === 'STRONG_OVERWEIGHT' ? 'GÜÇLÜ AĞIRLIK' : norm === 'OVERWEIGHT' ? 'AĞIRLIK ARTIR' : 'BOĞA')
-      : norm.replace('_', ' ');
-    return { glyph: '▲', textClass: 'cm-tone-good', label };
+    return { glyph: '▲', textClass: 'cm-tone-good', isNeutral: false };
   }
   if (norm === 'BEARISH' || norm === 'UNDERWEIGHT' || norm === 'STRONG_UNDERWEIGHT') {
-    const label = tr
-      ? (norm === 'STRONG_UNDERWEIGHT' ? 'DÜŞÜK AĞIRLIK' : norm === 'UNDERWEIGHT' ? 'AĞIRLIK AZALT' : 'AYI')
-      : norm.replace('_', ' ');
-    return { glyph: '▼', textClass: 'cm-tone-bad', label };
+    return { glyph: '▼', textClass: 'cm-tone-bad', isNeutral: false };
   }
-  return { glyph: '■', textClass: 'cm-tone-copper', label: tr ? 'NÖTR' : 'NEUTRAL' };
+  return { glyph: '■', textClass: 'cm-tone-copper', isNeutral: true };
 }
 
 function positionOnRange(value: number, low: number, high: number): number {
@@ -72,19 +59,28 @@ function positionOnRange(value: number, low: number, high: number): number {
   return Math.max(2, Math.min(98, ((value - low) / (high - low)) * 100));
 }
 
-function horizonTabLabel(key: string, forecast: LongTermHorizonForecast | undefined, locale: 'en' | 'tr'): string {
+function horizonTabLabel(
+  key: string,
+  forecast: LongTermHorizonForecast | undefined,
+  locale: 'en' | 'tr',
+  t: (k: TranslationKey) => string,
+): string {
   if (locale === 'en' && forecast?.horizon_label) return forecast.horizon_label;
-  if (key === '20D') return locale === 'tr' ? '1 Ay (20G)' : '1 Month (20D)';
-  if (key === '60D') return locale === 'tr' ? '1 Çeyrek (60G)' : '1 Quarter (60D)';
-  if (key === '120D') return locale === 'tr' ? '6 Ay (120G)' : '6 Months (120D)';
-  return key;
+  if (key === '20D') return t('lt.h20');
+  if (key === '60D') return t('lt.h60');
+  if (key === '120D') return t('lt.h120');
+  return localizeHorizonLabel(forecast?.horizon_label || key, locale);
 }
 
-function horizonBadge(key: string, forecast?: LongTermHorizonForecast): string {
-  if (forecast) return `${forecast.horizon_weeks}W`;
-  if (key === '120D') return '26W';
-  if (key === '60D') return '12W';
-  return '4W';
+function horizonBadge(
+  key: string,
+  forecast: LongTermHorizonForecast | undefined,
+  t: (k: TranslationKey, p?: Record<string, string | number>) => string,
+): string {
+  if (forecast) return t('lt.weeksBadge', { w: forecast.horizon_weeks });
+  if (key === '120D') return t('lt.weeksBadge', { w: 26 });
+  if (key === '60D') return t('lt.weeksBadge', { w: 12 });
+  return t('lt.weeksBadge', { w: 4 });
 }
 
 export interface LongTermOutlookPanelProps {
@@ -104,8 +100,15 @@ export function LongTermOutlookPanel({
   isFetching = false,
   onRefresh,
 }: LongTermOutlookPanelProps) {
-  const { t, locale } = usePreferences();
-  const tr = locale === 'tr';
+  const { t, readyLocale, fmt } = usePreferences();
+  const formatPrice = (v: number | null | undefined) => (finite(v) ? fmt.price(v, 2) : '—');
+  const formatSignedPct = (pctValue: number | null | undefined, digits = 2) => {
+    if (!finite(pctValue)) return '—';
+    if (Math.abs(pctValue) < 0.005) return fmt.pct(0, digits, { isRatio: false });
+    return fmt.pct(pctValue, digits, { signed: true, isRatio: false });
+  };
+  const formatSignedDecimalReturn = (decimalValue: number | null | undefined, digits = 2) =>
+    finite(decimalValue) ? formatSignedPct(decimalValue * 100, digits) : '—';
   const availableHorizons = useMemo(() => {
     const isLtKey = (k: string): k is LongTermHorizonKey =>
       k === '20D' || k === '60D' || k === '120D';
@@ -136,11 +139,11 @@ export function LongTermOutlookPanel({
         const forecast = data?.horizons?.[key];
         return {
           value: key,
-          label: horizonTabLabel(key, forecast, locale),
-          badge: horizonBadge(key, forecast),
+          label: horizonTabLabel(key, forecast, readyLocale, t),
+          badge: horizonBadge(key, forecast, t),
         };
       }),
-    [availableHorizons, data?.horizons, locale],
+    [availableHorizons, data?.horizons, readyLocale, t],
   );
 
   const activeForecast = data?.horizons?.[activeHorizonKey] ?? null;
@@ -169,7 +172,7 @@ export function LongTermOutlookPanel({
       <ViewState
         kind="loading"
         title={t('lt.loadingTitle')}
-        description="Retrieving latest persisted structural forecast and macro scorecard."
+        description={t('lt.loadingDesc')}
         compact
       />
     );
@@ -180,8 +183,8 @@ export function LongTermOutlookPanel({
       <ViewState
         kind="error"
         title={t('lt.errorTitle')}
-        description="Check again to retrieve the 1-Month (20D) and 1-Quarter (60D) structural outlook."
-        action={onRefresh ? <RefreshButton onClick={onRefresh} busy={isFetching} label="Try again" /> : undefined}
+        description={t('lt.errorDesc')}
+        action={onRefresh ? <RefreshButton onClick={onRefresh} busy={isFetching} label={t('common.tryAgain')} /> : undefined}
         compact
       />
     );
@@ -192,17 +195,15 @@ export function LongTermOutlookPanel({
       <ViewState
         kind="empty"
         title={t('lt.emptyTitle')}
-        description={
-          data?.message ||
-          '1-Month (20D) and 1-Quarter (60D) structural outlook snapshots will appear once the pipeline worker runs.'
-        }
-        action={onRefresh ? <RefreshButton onClick={onRefresh} busy={isFetching} label="Check snapshot" /> : undefined}
+        description={localizeLongTermMessage(data?.message, readyLocale, t)}
+        action={onRefresh ? <RefreshButton onClick={onRefresh} busy={isFetching} label={t('lt.checkSnapshot')} /> : undefined}
         compact
       />
     );
   }
 
-  const stance = stanceMeta(activeForecast.institutional_rating ?? activeForecast.stance, tr);
+  const stanceRaw = activeForecast.institutional_rating ?? activeForecast.stance;
+  const stance = { ...stanceTone(stanceRaw), label: localizeStance(stanceRaw || 'NEUTRAL', readyLocale, t) };
   const comp = activeForecast.components;
   const neuralReturn = comp.tabm_quantile_return ?? comp.mlp_plr_return;
   const secondTreeReturn = comp.lgbm_quantile_return ?? comp.xgboost_return;
@@ -269,9 +270,7 @@ export function LongTermOutlookPanel({
       : activeForecast.stance === 'BEARISH'
         ? 'OVERVALUED'
         : 'FAIR_VALUE');
-  const valuationLabel = tr
-    ? (valRaw === 'UNDERVALUED' ? 'UCUZ' : valRaw === 'OVERVALUED' ? 'PAHALI' : 'ADİL DEĞER')
-    : valRaw.replace('_', ' ');
+  const valuationLabel = localizeValuationRegime(valRaw, readyLocale, t);
   const displayAsymmetry = activeForecast.core_asymmetry_ratio ?? activeForecast.asymmetry_ratio;
   const isBearish = activeForecast.stance === 'BEARISH';
   const isBullish = activeForecast.stance === 'BULLISH';
@@ -322,7 +321,7 @@ export function LongTermOutlookPanel({
           value={activeHorizonKey}
           onChange={setSelectedHorizon}
           options={horizonOptions}
-          ariaLabel={tr ? 'Uzun vade tahmin ufku' : 'Long-term forecast horizon'}
+          ariaLabel={t('lt.horizonAria')}
           size="sm"
           variant="underline"
         />
@@ -331,32 +330,32 @@ export function LongTermOutlookPanel({
           <div className="cm-lt-proof cm-tabular" data-testid="long-term-validation-badge">
             <span className="cm-lt-proof__badge">
               <ShieldCheck size={13} aria-hidden="true" />
-              <span>{tr ? 'Backtest Edildi' : 'Backtested'}</span>
+              <span>{t('lt.backtested')}</span>
             </span>
             <span>
-              {tr ? 'Doğruluk' : 'Accuracy'} <strong>{(activeValidation.directional_accuracy * 100).toFixed(1)}%</strong>
+              {t('lt.accuracy')} <strong>{fmt.pct(activeValidation.directional_accuracy, 1)}</strong>
             </span>
             {finite(activeValidation.scenario_profit_factor) ? (
               <span>
-                {tr ? 'Kâr Faktörü' : 'Profit Factor'}{' '}
+                {t('lt.profitFactor')}{' '}
                 <strong className={activeValidation.scenario_profit_factor >= 1.3 ? 'cm-tone-good' : ''}>
-                  {activeValidation.scenario_profit_factor.toFixed(2)}
+                  {fmt.num(activeValidation.scenario_profit_factor, 2)}
                 </strong>
               </span>
             ) : (
               <span>
                 Sharpe{' '}
                 <strong className={activeValidation.sharpe_ratio >= 0 ? 'cm-tone-good' : 'cm-tone-bad'}>
-                  {activeValidation.sharpe_ratio.toFixed(2)}
+                  {fmt.num(activeValidation.sharpe_ratio, 2)}
                 </strong>
               </span>
             )}
             <span>
-              {tr ? '%80 Bant' : '80% Band'} <strong>{(activeValidation.pi80_coverage * 100).toFixed(0)}%</strong>
+              {t('lt.band80')} <strong>{fmt.pct(activeValidation.pi80_coverage, 0)}</strong>
             </span>
           </div>
         ) : (
-          <span className="cm-muted-note">{tr ? 'Backtest özeti bekleniyor' : 'Backtest summary pending'}</span>
+          <span className="cm-muted-note">{t('lt.backtestPending')}</span>
         )}
       </div>
 
@@ -366,16 +365,16 @@ export function LongTermOutlookPanel({
           <div className="cm-lt-kicker">
             <span>
               {isRegimeMode
-                ? `${horizonTabLabel(activeHorizonKey, activeForecast, locale)} ${tr ? 'Rejimi' : 'Regime'}`
+                ? t('lt.regimeTitle', { horizon: horizonTabLabel(activeHorizonKey, activeForecast, readyLocale, t) })
                 : isActiveSignal
-                  ? `${horizonTabLabel(activeHorizonKey, activeForecast, locale)} ${isBullish ? (tr ? 'Boğa Hedefi' : 'Bull Target') : (tr ? 'Ayı Hedefi' : 'Bear Target')}`
-                  : `${horizonTabLabel(activeHorizonKey, activeForecast, locale)} ${tr ? 'Bekleme Bölgesi' : 'Hold Zone'}`}
+                  ? t(isBullish ? 'lt.bullTargetTitle' : 'lt.bearTargetTitle', { horizon: horizonTabLabel(activeHorizonKey, activeForecast, readyLocale, t) })
+                  : t('lt.holdZoneTitle', { horizon: horizonTabLabel(activeHorizonKey, activeForecast, readyLocale, t) })}
             </span>
             {isRegimeMode && activeHorizonKey !== '120D' && (
-              <span className="cm-tone-copper normal-case tracking-normal">· {tr ? 'Yalnızca rejim' : 'Regime only'}</span>
+              <span className="cm-tone-copper normal-case tracking-normal">· {t('lt.regimeOnly')}</span>
             )}
             {activeForecast.target_date && (
-              <span className="normal-case tracking-normal cm-font-mono">· {tr ? 'Hedef' : 'Target'} {activeForecast.target_date}</span>
+              <span className="normal-case tracking-normal cm-font-mono">· {t('lt.target')} {activeForecast.target_date}</span>
             )}
           </div>
 
@@ -386,12 +385,12 @@ export function LongTermOutlookPanel({
               </span>
               {isActiveSignal ? (
                 <span className={clsx('cm-macro-zone-sub cm-tabular', zoneToneClass)} data-testid="lt-scenario-zone">
-                  {formatPrice(zoneStartPrice)} – {formatPrice(zoneEndPrice)} ({formatSignedDecimalReturn(zoneStartRet)} {tr ? '–' : 'to'}{' '}
+                  {formatPrice(zoneStartPrice)} – {formatPrice(zoneEndPrice)} ({formatSignedDecimalReturn(zoneStartRet)} {t('common.to')}{' '}
                   {formatSignedDecimalReturn(zoneEndRet)})
                 </span>
               ) : (
                 <span className="cm-macro-zone-sub cm-tabular" data-testid="lt-hold-zone">
-                  {tr ? 'Bekleme Bölgesi' : 'Hold Zone'} {formatPrice(activeForecast.price_q25)} – {formatPrice(activeForecast.price_q75)}
+                  {t('lt.holdZone')} {formatPrice(activeForecast.price_q25)} – {formatPrice(activeForecast.price_q75)}
                 </span>
               )}
             </div>
@@ -401,12 +400,12 @@ export function LongTermOutlookPanel({
                 {formatPrice(zoneStartPrice)} – {formatPrice(zoneEndPrice)}
               </span>
               <span className={clsx('cm-macro-zone-sub cm-tabular', zoneToneClass)}>
-                {formatSignedDecimalReturn(zoneStartRet)} {tr ? '–' : 'to'} {formatSignedDecimalReturn(zoneEndRet)}
+                {formatSignedDecimalReturn(zoneStartRet)} {t('common.to')} {formatSignedDecimalReturn(zoneEndRet)}
               </span>
             </div>
           ) : (
             <div className="cm-macro-headline-row" data-testid="lt-hold-zone">
-              <span className="cm-lt-headline cm-display-serif">{tr ? 'Bekleme Bölgesi' : 'Hold Zone'}</span>
+              <span className="cm-lt-headline cm-display-serif">{t('lt.holdZone')}</span>
               <span className="cm-macro-zone-sub cm-tabular">
                 {formatPrice(activeForecast.price_q25)} – {formatPrice(activeForecast.price_q75)}
               </span>
@@ -415,7 +414,7 @@ export function LongTermOutlookPanel({
 
           <div className="cm-lt-subline cm-tabular">
             <span>
-              {tr ? 'Medyan' : 'Median'}{' '}
+              {t('lt.median')}{' '}
               <strong className={moveToneClass} data-testid="lt-target-price">
                 {formatPrice(activeForecast.target_price_q50)}
               </strong>{' '}
@@ -425,24 +424,24 @@ export function LongTermOutlookPanel({
             </span>
             <span>· Spot {formatPrice(activeForecast.reference_price)}</span>
             {isActiveSignal && invPrice != null ? (
-              <span>· {tr ? 'İptal' : 'Invalidation'} {formatPrice(invPrice)}</span>
+              <span>· {t('lt.invalidation')} {formatPrice(invPrice)}</span>
             ) : (
-              <span>· {tr ? 'Net üstünlük yok' : 'No clear edge'}</span>
+              <span>· {t('lt.noClearEdge')}</span>
             )}
           </div>
         </div>
 
         <div className="cm-macro-summary__range">
           <div className="cm-weekly-range-head">
-            <span>{tr ? 'Çekirdek Aralık (%50)' : 'Core Range (50%)'}</span>
+            <span>{t('lt.coreRange50')}</span>
             <span className="cm-tabular">
-              {finite(displayAsymmetry) ? `R/R ${displayAsymmetry.toFixed(2)}x · ` : ''}
-              {tr ? '%80 Aralık' : '80% Range'}: {formatPrice(activeForecast.price_q10)} – {formatPrice(activeForecast.price_q90)}
+              {finite(displayAsymmetry) ? `R/R ${fmt.num(displayAsymmetry, 2)}x · ` : ''}
+              {t('lt.range80')}: {formatPrice(activeForecast.price_q10)} – {formatPrice(activeForecast.price_q90)}
             </span>
           </div>
           <div className="cm-quantile-spectrum">
             <div className="cm-quantile-bound">
-              <small>{isBearish ? (tr ? 'AYI HEDEFİ' : 'BEAR TARGET') : isBullish ? (tr ? 'İPTAL' : 'INVALIDATION') : (tr ? 'ALT ÇEKİRDEK' : 'CORE LOW')}</small>
+              <small>{isBearish ? t('lt.bearTarget') : isBullish ? t('lt.invUpper') : t('lt.coreLow')}</small>
               <span className="cm-tabular cm-tone-bad">{formatPrice(activeForecast.price_q25)}</span>
               <small className="cm-tabular">{formatSignedDecimalReturn(activeForecast.return_q25)}</small>
             </div>
@@ -453,14 +452,14 @@ export function LongTermOutlookPanel({
                   <span
                     className="cm-quantile-zero-tick"
                     style={{ left: `${refTickPct}%` }}
-                    title={`Reference ${formatPrice(activeForecast.reference_price)}`}
+                    title={t('lt.referenceTitle', { price: formatPrice(activeForecast.reference_price) })}
                   />
                 )}
                 <span className="cm-quantile-median-dot" style={{ left: `${q50Pct}%` }} />
               </div>
             </div>
             <div className="cm-quantile-bound cm-quantile-bound--high">
-              <small>{isBullish ? (tr ? 'BOĞA HEDEFİ' : 'BULL TARGET') : isBearish ? (tr ? 'İPTAL' : 'INVALIDATION') : (tr ? 'ÜST ÇEKİRDEK' : 'CORE HIGH')}</small>
+              <small>{isBullish ? t('lt.bullTarget') : isBearish ? t('lt.invUpper') : t('lt.coreHigh')}</small>
               <span className="cm-tabular cm-tone-good">{formatPrice(activeForecast.price_q75)}</span>
               <small className="cm-tabular">{formatSignedDecimalReturn(activeForecast.return_q75)}</small>
             </div>
@@ -479,14 +478,18 @@ export function LongTermOutlookPanel({
               <span>{stance.label}</span>
             </span>
             <span className="cm-macro-edge-cue" data-testid="lt-edge-cue">
-              {stance.label === (tr ? 'NÖTR' : 'NEUTRAL') ? (tr ? 'Net üstünlük yok' : 'No clear edge') : (tr ? 'Aktif kurulum' : 'Active setup')}
+              {stance.isNeutral ? t('lt.noClearEdge') : t('lt.activeSetup')}
             </span>
           </div>
 
           <div
             className="cm-tactical-prob-bar"
             role="img"
-            aria-label={`Scenario odds: Bullish ${bullPct.toFixed(0)}%, Neutral ${neuPct.toFixed(0)}%, Bearish ${bearPct.toFixed(0)}%`}
+            aria-label={t('lt.oddsAria', {
+              bull: fmt.int(Math.round(bullPct)),
+              neu: fmt.int(Math.round(neuPct)),
+              bear: fmt.int(Math.round(bearPct)),
+            })}
           >
             <span className="cm-tactical-prob-seg cm-tactical-prob-seg--bull" style={{ flexGrow: Math.max(0.01, bullPct) }} />
             <span className="cm-tactical-prob-seg cm-tactical-prob-seg--flat" style={{ flexGrow: Math.max(0.01, neuPct) }} />
@@ -494,14 +497,14 @@ export function LongTermOutlookPanel({
           </div>
 
           <div className="cm-macro-odds-meta cm-tabular">
-            <span className="cm-tone-good">{tr ? 'Boğa' : 'Bull'} {bullPct.toFixed(0)}%</span>
-            <span className="cm-tone-copper">{tr ? 'Nötr' : 'Neu'} {neuPct.toFixed(0)}%</span>
-            <span className="cm-tone-bad">{tr ? 'Ayı' : 'Bear'} {bearPct.toFixed(0)}%</span>
+            <span className="cm-tone-good">{t('lt.bullShort')} {fmt.pct(bullPct, 0, { isRatio: false })}</span>
+            <span className="cm-tone-copper">{t('lt.neuShort')} {fmt.pct(neuPct, 0, { isRatio: false })}</span>
+            <span className="cm-tone-bad">{t('lt.bearShort')} {fmt.pct(bearPct, 0, { isRatio: false })}</span>
           </div>
 
           <div className="cm-macro-conviction cm-tabular" data-testid="lt-conviction-readout">
-            {activeForecast.conviction_label} {tr ? 'güven' : 'conviction'} · {Math.round(activeForecast.conviction * 100)}%
-            <small> · ±{activeForecast.regime_threshold_pct.toFixed(1)}% {tr ? 'bant' : 'band'}</small>
+            {t('lt.conviction', { label: fmt.upper(localizeConvictionLabel(activeForecast.conviction_label, readyLocale, t)) })} · {fmt.pct(activeForecast.conviction, 0)}
+            <small> · ±{fmt.pct(activeForecast.regime_threshold_pct, 1, { isRatio: false })} {t('lt.band')}</small>
           </div>
         </div>
       </div>
@@ -519,33 +522,34 @@ export function LongTermOutlookPanel({
 
         <div className="cm-macro-split__right">
           <div className="cm-macro-tables-head">
-            <span className="cm-radar-card__eyebrow">{tr ? 'Makro Zemin' : 'Macro Backdrop'}</span>
-            <h3>{tr ? 'Temel Göstergeler' : 'Fundamental Indicators'}</h3>
+            <span className="cm-radar-card__eyebrow">{t('lt.macroBackdrop')}</span>
+            <h3>{t('lt.fundamentalIndicators')}</h3>
           </div>
 
           {hasRightTables ? (
             <div className="cm-macro-tables-stack">
               {pillarsWithMetrics.map((pillar) => {
-                const pMeta = stanceMeta(pillar.stance, tr);
+                const pMeta = stanceTone(pillar.stance);
+                const pLabel = localizePillarLabel(pillar.key, pillar.label, readyLocale, t);
                 return (
                   <div key={pillar.key} className="cm-macro-table-group">
                     <div className="cm-macro-table-group__head">
-                      <span>{pillar.label}</span>
+                      <span>{pLabel}</span>
                       <span className={clsx('cm-tabular', pMeta.textClass)}>
-                        {pMeta.glyph} {pillar.score_pct}/100
+                        {pMeta.glyph} {fmt.int(Math.round(pillar.score_pct))}/100
                       </span>
                     </div>
                     <table className="cm-hairline-table">
-                      <caption className="sr-only">{pillar.label} metrics</caption>
+                      <caption className="sr-only">{t('lt.metricsCaption', { label: pLabel })}</caption>
                       <tbody>
                         {pillar.metrics.map((metric) => {
-                          const mTone = stanceMeta(metric.signal, tr);
+                          const mTone = stanceTone(metric.signal);
                           return (
                             <tr key={metric.name}>
                               <th scope="row">{metric.name}</th>
                               <td className="cm-tabular">{metric.formatted_value}</td>
                               <td className={clsx('cm-hairline-table__sig', mTone.textClass)}>
-                                <span aria-hidden="true">{mTone.glyph}</span> {metric.signal}
+                                <span aria-hidden="true">{mTone.glyph}</span> {localizeStance(metric.signal, readyLocale, t)}
                               </td>
                             </tr>
                           );
@@ -559,30 +563,29 @@ export function LongTermOutlookPanel({
               {activeForecast.key_drivers.length > 0 && (
                 <div className="cm-macro-table-group">
                   <div className="cm-macro-table-group__head">
-                    <span>{tr ? 'Aktif Komite Ana Sürücüleri' : 'Active Committee Key Drivers'}</span>
-                    <span className="cm-font-mono">{activeHorizonKey}</span>
+                    <span>{t('lt.committeeDrivers')}</span>
+                    <span className="cm-font-mono">{activeHorizonKey.replace('D', t('chart.daySuffix'))}</span>
                   </div>
                   <table className="cm-hairline-table">
-                    <caption className="sr-only">Active committee key drivers</caption>
+                    <caption className="sr-only">{t('lt.committeeDriversCaption')}</caption>
                     <thead>
                       <tr>
-                        <th scope="col">{tr ? 'Sürücü' : 'Driver'}</th>
-                        <th scope="col">{tr ? 'Z-Skor' : 'Z-Score'}</th>
-                        <th scope="col">{tr ? 'Katkı' : 'Contrib.'}</th>
+                        <th scope="col">{t('lt.colDriver')}</th>
+                        <th scope="col">{t('lt.colZScore')}</th>
+                        <th scope="col">{t('lt.colContrib')}</th>
                       </tr>
                     </thead>
                     <tbody>
                       {activeForecast.key_drivers.map((drv) => {
-                        const drvMeta = stanceMeta(drv.direction, tr);
+                        const drvMeta = stanceTone(drv.direction);
                         return (
                           <tr key={drv.feature}>
                             <th scope="row" title={drv.feature}>
                               <span className="cm-driver-label">{drv.label}</span>
-                              {drv.pillar && <small className="cm-driver-pillar">{drv.pillar.replace(/_/g, ' ')}</small>}
+                              {drv.pillar && <small className="cm-driver-pillar">{localizePillarLabel(drv.pillar, drv.pillar.replace(/_/g, ' '), readyLocale, t)}</small>}
                             </th>
                             <td className="cm-tabular">
-                              {drv.z_score >= 0 ? '+' : ''}
-                              {drv.z_score.toFixed(2)}σ
+                              {fmt.num(drv.z_score, 2, { signed: true })}σ
                             </td>
                             <td className={clsx('cm-tabular cm-hairline-table__sig', drvMeta.textClass)}>
                               {drvMeta.glyph} {formatSignedDecimalReturn(drv.contribution_return)}
@@ -597,7 +600,7 @@ export function LongTermOutlookPanel({
             </div>
           ) : (
             <p className="cm-macro-empty-note">
-              {tr ? 'Ayrıntılı gösterge satırları ve komite sürücüleri anlık görüntü dolduğunda görünecek.' : 'Detailed pillar indicator rows and active committee drivers will appear once populated in the snapshot.'}
+              {t('lt.emptyIndicators')}
             </p>
           )}
         </div>
@@ -605,47 +608,47 @@ export function LongTermOutlookPanel({
 
       {/* Technical Committee, Validation & Data Provenance disclosure */}
       <details className="cm-chart-table cm-macro-disclosure" data-testid="lt-technical-details">
-        <summary>{tr ? 'Model ve backtest detayları' : 'Model & backtest details'}</summary>
+        <summary>{t('lt.techDetails')}</summary>
         <div className="mt-3 space-y-4">
           <div className="cm-weekly-meta-grid">
             {hasCommitteeBreakdown ? (
               <>
                 <div>
                   <span>
-                    {isTabmCcc ? 'TabM-CCC' : 'TabM-Quantile'} ({(neuralWeight * 100).toFixed(0)}%)
+                    {isTabmCcc ? 'TabM-CCC' : 'TabM-Quantile'} ({fmt.pct(neuralWeight, 0)})
                   </span>
                   <strong className="cm-tabular">{formatSignedDecimalReturn(neuralReturn)}</strong>
                 </div>
                 <div>
                   <span>
-                    {activeTreeLabel} ({((comp.tree_weight ?? 0.35) * 100).toFixed(0)}%)
+                    {activeTreeLabel} ({fmt.pct(comp.tree_weight ?? 0.35, 0)})
                   </span>
                   <strong className="cm-tabular">{formatSignedDecimalReturn(activeTreeReturn)}</strong>
                 </div>
                 {hasActiveSignMag ? (
                   <div>
-                    <span>Sign×Mag ({((comp.sign_magnitude_weight ?? 0) * 100).toFixed(0)}%)</span>
+                    <span>Sign×Mag ({fmt.pct(comp.sign_magnitude_weight ?? 0, 0)})</span>
                     <strong className="cm-tabular">{formatSignedDecimalReturn(comp.sign_magnitude_return)}</strong>
                   </div>
                 ) : comp.macro_ridge_weight > 0.01 ? (
                   <div>
-                    <span>Ridge Macro ({(comp.macro_ridge_weight * 100).toFixed(0)}%)</span>
+                    <span>Ridge Macro ({fmt.pct(comp.macro_ridge_weight, 0)})</span>
                     <strong className="cm-tabular">{formatSignedDecimalReturn(comp.macro_ridge_return)}</strong>
                   </div>
                 ) : (
                   <div>
-                    <span>Damped Theta ({(comp.theta_weight * 100).toFixed(0)}%)</span>
+                    <span>Damped Theta ({fmt.pct(comp.theta_weight, 0)})</span>
                     <strong className="cm-tabular">{formatSignedDecimalReturn(comp.theta_damped_return)}</strong>
                   </div>
                 )}
                 <div>
-                  <span>{finite(comp.consensus_agreement) ? 'Horizon σ · Cons' : 'Horizon σ · α'}</span>
+                  <span>{finite(comp.consensus_agreement) ? t('lt.horizonVolCons') : t('lt.horizonVolAlpha')}</span>
                   <strong className="cm-tabular">
-                    {(comp.horizon_vol * 100).toFixed(1)}%
+                    {fmt.pct(comp.horizon_vol, 1)}
                     {finite(comp.consensus_agreement)
-                      ? ` · ${(comp.consensus_agreement * 100).toFixed(0)}%`
+                      ? ` · ${fmt.pct(comp.consensus_agreement, 0)}`
                       : finite(comp.shrinkage_alpha)
-                        ? ` · α=${comp.shrinkage_alpha.toFixed(2)}`
+                        ? ` · α=${fmt.num(comp.shrinkage_alpha, 2)}`
                         : ''}
                     {comp.cqr_applied ? ' · CQR' : ''}
                   </strong>
@@ -654,17 +657,17 @@ export function LongTermOutlookPanel({
             ) : (
               <>
                 <div>
-                  <span>Macro Ridge ({(comp.macro_ridge_weight * 100).toFixed(0)}%)</span>
+                  <span>Macro Ridge ({fmt.pct(comp.macro_ridge_weight, 0)})</span>
                   <strong className="cm-tabular">{formatSignedDecimalReturn(comp.macro_ridge_return)}</strong>
                 </div>
                 <div>
-                  <span>Damped Theta ({(comp.theta_weight * 100).toFixed(0)}%)</span>
+                  <span>Damped Theta ({fmt.pct(comp.theta_weight, 0)})</span>
                   <strong className="cm-tabular">{formatSignedDecimalReturn(comp.theta_damped_return)}</strong>
                 </div>
                 <div>
-                  <span>Horizon Volatility (σ)</span>
+                  <span>{t('lt.horizonVol')}</span>
                   <strong className="cm-tabular">
-                    {(comp.horizon_vol * 100).toFixed(1)}% · Ann. {(comp.realized_vol_annualized * 100).toFixed(1)}%
+                    {fmt.pct(comp.horizon_vol, 1)} · {t('lt.annLabel', { pct: fmt.pct(comp.realized_vol_annualized, 1) })}
                   </strong>
                 </div>
               </>
@@ -674,28 +677,31 @@ export function LongTermOutlookPanel({
           {activeValidation && (
             <div className="cm-macro-val-strip cm-tabular">
               <span>
-                Purged WF · {activeValidation.n_folds}F · gap {activeValidation.purge_gap_weeks}w · √
-                {Math.round(activeValidation.annualisation)}
+                {t('lt.purgedWf', {
+                  folds: activeValidation.n_folds,
+                  gap: activeValidation.purge_gap_weeks,
+                  ann: Math.round(activeValidation.annualisation),
+                })}
               </span>
-              <span>MAE/Naive <strong>{activeValidation.mae_vs_naive_zero.toFixed(3)}</strong></span>
+              <span>MAE/Naive <strong>{fmt.num(activeValidation.mae_vs_naive_zero, 3)}</strong></span>
               {finite(activeValidation.magnitude_ratio) && (
-                <span>MagR <strong>{activeValidation.magnitude_ratio.toFixed(2)}</strong></span>
+                <span>MagR <strong>{fmt.num(activeValidation.magnitude_ratio, 2)}</strong></span>
               )}
-              <span>Sharpe <strong>{activeValidation.sharpe_ratio.toFixed(2)}</strong></span>
+              <span>Sharpe <strong>{fmt.num(activeValidation.sharpe_ratio, 2)}</strong></span>
               {finite(activeValidation.sized_sharpe_ratio) && (
-                <span>Sized Sh <strong>{activeValidation.sized_sharpe_ratio.toFixed(2)}</strong></span>
+                <span>Sized Sh <strong>{fmt.num(activeValidation.sized_sharpe_ratio, 2)}</strong></span>
               )}
               {finite(activeValidation.crps_skill) && (
-                <span>CRPS <strong>{activeValidation.crps_skill >= 0 ? '+' : ''}{(activeValidation.crps_skill * 100).toFixed(1)}%</strong></span>
+                <span>CRPS <strong>{fmt.pct(activeValidation.crps_skill, 1, { signed: true })}</strong></span>
               )}
               {finite(activeValidation.ccc) && (
-                <span>CCC <strong>{activeValidation.ccc >= 0 ? '+' : ''}{activeValidation.ccc.toFixed(2)}</strong></span>
+                <span>CCC <strong>{fmt.num(activeValidation.ccc, 2, { signed: true })}</strong></span>
               )}
               {finite(activeValidation.scenario_rh40 ?? activeValidation.real_hit_40) && (
-                <span>RH40 <strong>{(((activeValidation.scenario_rh40 ?? activeValidation.real_hit_40) as number) * 100).toFixed(0)}%</strong></span>
+                <span>RH40 <strong>{fmt.pct((activeValidation.scenario_rh40 ?? activeValidation.real_hit_40) as number, 0)}</strong></span>
               )}
               {finite(activeValidation.delta_cer_bps) && (
-                <span>ΔCER <strong>{activeValidation.delta_cer_bps > 0 ? '+' : ''}{activeValidation.delta_cer_bps.toFixed(0)}bps</strong></span>
+                <span>ΔCER <strong>{fmt.num(activeValidation.delta_cer_bps, 0, { signed: true })}bps</strong></span>
               )}
             </div>
           )}
@@ -704,12 +710,17 @@ export function LongTermOutlookPanel({
             <div className="cm-macro-provenance cm-tabular">
               <span>
                 {data.data_window
-                  ? `${data.data_window.start_date ?? '—'} to ${data.data_window.end_date ?? '—'} · ${data.data_window.weekly_bars} weeks (${data.data_window.years_covered.toFixed(1)}y)${data.data_window.fred_macro_enabled ? ' · FRED' : ''}${data.data_window.physical_data_enabled ? ' · LME' : ''}${data.data_window.cot_positioning_enabled ? ' · COT' : ''}`
-                  : 'Weekly macro committee'}
+                  ? `${t('lt.dataWindow', {
+                    start: data.data_window.start_date ?? '—',
+                    end: data.data_window.end_date ?? '—',
+                    bars: fmt.int(data.data_window.weekly_bars),
+                    years: fmt.num(data.data_window.years_covered, 1),
+                  })}${data.data_window.fred_macro_enabled ? ' · FRED' : ''}${data.data_window.physical_data_enabled ? ' · LME' : ''}${data.data_window.cot_positioning_enabled ? ' · COT' : ''}`
+                  : t('lt.weeklyCommittee')}
               </span>
               <span className="cm-font-mono">
                 {data.model_version ?? 'lt_committee_v5'}
-                {data.as_of_date ? ` · As of ${data.as_of_date}` : ''}
+                {data.as_of_date ? ` · ${t('lt.asOf', { date: data.as_of_date })}` : ''}
               </span>
             </div>
           )}

@@ -8,6 +8,8 @@ import type {
   LongTermOutlookResponse,
   TFTAnalysisResponse,
 } from '../types';
+import { getCuprumTrPack } from '../i18n/cuprumRegistry';
+import type { Locale } from '../i18n/types';
 
 export type CuprumMood = 'molten_bull' | 'patina_bear' | 'tempered_neutral';
 export type CuprumEnergy = 'calm' | 'charged' | 'volatile';
@@ -203,13 +205,15 @@ const SHARE_WORDS = [
   'all of it',
 ];
 
-function shareWords(weight: number | null | undefined): string {
+function shareWords(weight: number | null | undefined, locale: Locale = 'en'): string {
+  const tr = locale === 'tr' ? getCuprumTrPack() : null;
   if (typeof weight !== 'number' || !Number.isFinite(weight) || weight <= 0) {
-    return 'a whisper';
+    return tr ? tr.shareWhisper : 'a whisper';
   }
-  if (weight < 0.05) return SHARE_WORDS[0];
+  const table = tr ? tr.shareWords : SHARE_WORDS;
+  if (weight < 0.05) return table[0];
   const tenths = Math.min(10, Math.max(1, Math.round(weight * 10)));
-  return SHARE_WORDS[tenths];
+  return table[tenths];
 }
 
 function loudnessFromWeight(weight: number | null | undefined): CuprumDriverProfile['loudness'] {
@@ -222,7 +226,12 @@ function loudnessFromWeight(weight: number | null | undefined): CuprumDriverProf
 export function cleanFeatureLabel(
   label: string | null | undefined,
   feature: string | null | undefined,
+  locale: Locale = 'en',
 ): string {
+  if (locale === 'tr') {
+    const tr = getCuprumTrPack();
+    if (tr) return tr.cleanFeatureLabel(label, feature);
+  }
   let raw = (label || feature || '').trim();
   if (!raw) return 'Copper';
 
@@ -288,18 +297,19 @@ export function cleanFeatureLabel(
 function buildDriverProfiles(
   signals: ExplainFeatureEntry[],
   fallbackHorizon: string | null,
+  locale: Locale = 'en',
 ): CuprumDriverProfile[] {
   return signals.slice(0, 3).map((signal) => {
     const rawWeight =
       typeof signal.weight === 'number' && Number.isFinite(signal.weight) ? signal.weight : 0;
     const weightPct = Math.round(rawWeight * 1000) / 10;
     return {
-      phrase: signalPhrase(signal.label, signal.category, signal.feature),
-      label: cleanFeatureLabel(signal.label, signal.feature),
+      phrase: signalPhrase(signal.label, signal.category, signal.feature, locale),
+      label: cleanFeatureLabel(signal.label, signal.feature, locale),
       feature: signal.feature ?? '',
       weightPct,
       loudness: loudnessFromWeight(signal.weight),
-      share: shareWords(signal.weight),
+      share: shareWords(signal.weight, locale),
       direction: directionFromChange(signal.recent),
       horizon: signal.time_horizon ?? fallbackHorizon,
     };
@@ -313,7 +323,9 @@ export function buildCuprumBriefing(
   telemetry: CuprumTelemetrySnapshot | null = null,
   longTermArg: LongTermOutlookResponse | null = null,
   sentimentArg: SentimentSummary | Record<string, unknown> | object | null = null,
+  locale: Locale = 'en',
 ): CuprumBriefing {
+  const tr = locale === 'tr' ? getCuprumTrPack() : null;
   const companion = commentary?.companion_state ?? null;
   const highlights = companion?.xai_highlights ?? null;
   const signals: ExplainFeatureEntry[] =
@@ -325,21 +337,25 @@ export function buildCuprumBriefing(
   const memories = [
     ...new Set(
       anchors
-        .map((anchor) => monthFromDate(anchor.date))
+        .map((anchor) => monthFromDate(anchor.date, locale))
         .filter((month): month is string => Boolean(month)),
     ),
   ];
   const month = memories[0] ?? null;
   const staleness = tftAnalysis?.prediction?.baseline_staleness_days;
-  const risks = uniqueClauses((sections?.risks ?? []).map(riskClause)).slice(0, 2);
+  const risks = uniqueClauses(
+    (sections?.risks ?? []).map((item) => (tr ? tr.riskClause(item) : riskClause(item))),
+  ).slice(0, 2);
   const opportunities = uniqueClauses(
-    (sections?.opportunities ?? []).map(opportunityClause),
+    (sections?.opportunities ?? []).map((item) =>
+      tr ? tr.opportunityClause(item) : opportunityClause(item),
+    ),
   ).slice(0, 2);
   const xaiBrief = sections?.xai_brief?.trim() ?? '';
   const driverPhrase = topSignal
-    ? signalPhrase(topSignal.label, topSignal.category, topSignal.feature)
+    ? signalPhrase(topSignal.label, topSignal.category, topSignal.feature, locale)
     : xaiBrief
-      ? signalPhrase(xaiBrief, null)
+      ? signalPhrase(xaiBrief, null, null, locale)
       : null;
   const horizon =
     highlights?.horizon_label ??
@@ -416,7 +432,9 @@ export function buildCuprumBriefing(
       ? {
           phrase: driverPhrase,
           direction: directionFromChange(topSignal?.recent),
-          trait: safeTrait(topSignal?.description ?? xaiBrief),
+          trait: tr
+            ? tr.safeTrait(topSignal?.description ?? xaiBrief)
+            : safeTrait(topSignal?.description ?? xaiBrief),
           horizon:
             topSignal?.time_horizon ?? highlights?.horizon_label ?? explain?.horizon?.label ?? null,
         }
@@ -427,18 +445,27 @@ export function buildCuprumBriefing(
             secondarySignal.label,
             secondarySignal.category,
             secondarySignal.feature,
+            locale,
           ),
           direction: directionFromChange(secondarySignal.recent),
-          trait: safeTrait(secondarySignal.description),
+          trait: tr
+            ? tr.safeTrait(secondarySignal.description)
+            : safeTrait(secondarySignal.description),
           horizon: secondarySignal.time_horizon ?? horizon,
         }
       : null,
-    drivers: buildDriverProfiles(signals, horizon),
-    memory: month ? { month, phrase: `a ${month} session` } : null,
+    drivers: buildDriverProfiles(signals, horizon, locale),
+    memory: month
+      ? { month, phrase: tr ? tr.memoryPhrase(month) : `a ${month} session` }
+      : null,
     memories,
     risks,
     opportunities,
-    synthesis: narrative ? synthesisClause(narrative) : null,
+    synthesis: narrative
+      ? tr
+        ? tr.synthesisClause(narrative)
+        : synthesisClause(narrative)
+      : null,
     biasWarning: Boolean(sections?.bias_warning),
     freshness:
       typeof staleness === 'number'
@@ -452,7 +479,7 @@ export function buildCuprumBriefing(
           : 'unknown',
     anomaly: Boolean(tftAnalysis?.prediction?.anomaly_detected),
     horizon,
-    horizonPhrase: horizonPhrase(horizon),
+    horizonPhrase: tr ? tr.horizonPhrase(horizon) : horizonPhrase(horizon),
     volStress,
     longTerm,
     catalyst,
@@ -463,7 +490,12 @@ export function composeCuprumReply(
   intent: CuprumIntent,
   ctx: CuprumVoiceContext,
   runtime: CuprumVoiceRuntime,
+  locale: Locale = 'en',
 ): string {
+  if (locale === 'tr') {
+    const tr = getCuprumTrPack();
+    if (tr) return tr.composeReply(intent, ctx, runtime);
+  }
   if (ctx.dataState !== 'ready') return dataStateReply(intent, ctx.dataState);
 
   const briefing = ctx.briefing;
@@ -778,7 +810,12 @@ export function signalPhrase(
   label: string | null | undefined,
   category: string | null | undefined,
   feature?: string | null,
+  locale: Locale = 'en',
 ): string {
+  if (locale === 'tr') {
+    const tr = getCuprumTrPack();
+    if (tr) return tr.signalPhrase(label, category, feature);
+  }
   const haystack = `${label ?? ''} ${category ?? ''} ${feature ?? ''}`.toLowerCase();
   if (/dollar|dxy|usd|euro|currency|yen|yuan|fx/.test(haystack)) return 'the paper weather';
   if (/china|gxc|shfe|pmi|hang seng/.test(haystack)) return 'the far side of the world';
@@ -857,10 +894,11 @@ function relativeChangePercent(recent: ExplainRecent | null | undefined): number
   return (recent.change / Math.abs(recent.last_value)) * 100;
 }
 
-function monthFromDate(date: string | null | undefined): string | null {
+function monthFromDate(date: string | null | undefined, locale: Locale = 'en'): string | null {
   const match = /^\d{4}-(\d{2})-\d{2}/.exec(date ?? '');
   if (!match) return null;
-  return MONTHS[Number(match[1]) - 1] ?? null;
+  const table = locale === 'tr' ? getCuprumTrPack()?.months ?? MONTHS : MONTHS;
+  return table[Number(match[1]) - 1] ?? null;
 }
 
 function riskClause(text: string): string {
@@ -1012,6 +1050,7 @@ function joinWithin(
 export function synthesizeCommentaryFromTelemetry(
   telemetry: CuprumTelemetrySnapshot | null | undefined,
   tftAnalysis: TFTAnalysisResponse | null = null,
+  locale: Locale = 'en',
 ): CommentaryResponse | null {
   if (!telemetry) return null;
   const hasTrend = typeof telemetry.trendPct === 'number' && Number.isFinite(telemetry.trendPct);
@@ -1077,16 +1116,24 @@ export function synthesizeCommentaryFromTelemetry(
     else if (conv.includes('low') || conv.includes('weak')) confidenceBand = 'low';
   }
 
-  const moodSynthesis =
-    mood === 'molten_bull'
+  const tr = locale === 'tr' ? getCuprumTrPack() : null;
+  const trSections = tr
+    ? tr.synthesizeCommentary(telemetry, mood, stance, tftAnalysis)
+    : null;
+
+  const moodSynthesis = trSections
+    ? trSections.synthesis
+    : mood === 'molten_bull'
       ? 'Warmth runs steady through the red metal while the weekly window leans higher.'
       : mood === 'patina_bear'
         ? 'A cool draft gathers over the cathode tray while near-term pressure weighs softly.'
         : 'The forge settles into balanced ember heat with both sides testing the rim.';
 
-  const staleRisk = telemetry.isStale
-    ? 'Live wire sync is lagging behind the session clock.'
-    : null;
+  const staleRisk = trSections
+    ? (trSections.risks[0] ?? null)
+    : telemetry.isStale
+      ? 'Live wire sync is lagging behind the session clock.'
+      : null;
 
   return {
     symbol: telemetry.activeSymbol?.trim() || tftAnalysis?.symbol || 'HG=F',
@@ -1098,7 +1145,9 @@ export function synthesizeCommentaryFromTelemetry(
     sections: {
       synthesis: moodSynthesis,
       bias_warning: null,
-      xai_brief: tftAnalysis?.primary_horizon || 'weekly horizon pulse',
+      xai_brief: trSections
+        ? trSections.xai_brief
+        : tftAnalysis?.primary_horizon || 'weekly horizon pulse',
       risks: staleRisk ? [staleRisk] : [],
       opportunities: [],
     },

@@ -1,4 +1,5 @@
 import type { DirectionalCorridorBlock, HistoryDataPoint, Tactical5DScenarioBlock, TFTAnalysisResponse, TFTDailyForecast } from '../../types';
+import { formatNumber, formatPercent, formatPrice as formatLocalePrice, formatUtcDate, type Locale } from '../../i18n/format';
 import { isForecastAligned, mapTftForecastRows } from '../../utils/forecast';
 
 type ExtendedForecastSource = TFTDailyForecast & {
@@ -28,18 +29,21 @@ export interface PriceChartRow {
 }
 
 export const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
-export const formatPrice = (value: unknown) => finite(value) ? `$${value.toFixed(4)}` : '—';
+export const formatPrice = (value: unknown, locale: Locale = 'en') =>
+  finite(value) ? formatLocalePrice(locale, value, 4) : '—';
 
-export function formatReturnPct(value: unknown, signed = true): string {
+export function formatReturnPct(value: unknown, signed = true, locale: Locale = 'en'): string {
   if (!finite(value)) return '—';
-  const pct = value * 100;
-  if (Math.abs(pct) < 0.005) return '0.00%';
-  return `${signed && pct > 0 ? '+' : ''}${pct.toFixed(2)}%`;
+  return formatPercent(locale, value, 2, { signed });
 }
 
-export function formatChartDate(value: string, compact = false) {
-  const parsed = new Date(value.slice(0, 10) + 'T00:00:00Z');
-  return Number.isNaN(parsed.getTime()) ? value : parsed.toLocaleDateString('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric', ...(compact ? {} : { year: 'numeric' }) });
+export function formatChartDate(value: string, compact = false, locale: Locale = 'en') {
+  return formatUtcDate(locale, value, compact);
+}
+
+export function formatAxisPrice(value: unknown, decimals = 2, locale: Locale = 'en'): string {
+  if (!finite(value)) return '—';
+  return locale === 'en' ? `$${value.toFixed(decimals)}` : `$${formatNumber(locale, value, decimals)}`;
 }
 
 /**

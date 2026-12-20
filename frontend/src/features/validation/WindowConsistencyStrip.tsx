@@ -1,3 +1,4 @@
+import { usePreferences } from '../../contexts/PreferencesContext';
 import { clamp01, isFiniteNum } from '../evidence/evidence-format';
 
 export type WindowFilter = 'all' | 'da_below_50' | 'sharpe_below_0';
@@ -49,6 +50,7 @@ export function WindowConsistencyStrip({
   filter,
   onFilterChange,
 }: WindowConsistencyStripProps) {
+  const { t, fmt } = usePreferences();
   if (!windows.length) return null;
 
   const daValues = windows.map((w) => w.da).filter((v): v is number => v !== null);
@@ -61,8 +63,8 @@ export function WindowConsistencyStrip({
   const maxAbsSharpe = sharpeValues.reduce((acc, v) => Math.max(acc, Math.abs(v)), 0) || 1;
 
   const chips: Array<{ id: WindowFilter; label: string; count: number }> = [
-    { id: 'all', label: 'All', count: windows.length },
-    { id: 'da_below_50', label: 'DA < 50%', count: daBelow50Count },
+    { id: 'all', label: t('window.all'), count: windows.length },
+    { id: 'da_below_50', label: `DA < ${fmt.pct(0.5, 0)}`, count: daBelow50Count },
     { id: 'sharpe_below_0', label: 'Sharpe < 0', count: sharpeBelow0Count },
   ];
 
@@ -72,18 +74,18 @@ export function WindowConsistencyStrip({
       <div className="cm-ev-band-head text-xs">
         <div className="flex flex-wrap items-center gap-1.5 cm-tabular">
           <span className="cm-ev-pill">
-            DA ≥ 50%: {daValues.length ? `${daGe50Count}/${daValues.length}` : '—'}
+            DA ≥ {fmt.pct(0.5, 0)}: {daValues.length ? `${daGe50Count}/${daValues.length}` : '—'}
           </span>
           <span className="cm-ev-pill">
             Sharpe ≥ 0: {sharpeValues.length ? `${sharpeGe0Count}/${sharpeValues.length}` : '—'}
           </span>
           {/* 1-decimal display avoids colliding with exact 0.00% cell assertions */}
           <span className="cm-ev-pill">
-            Median DA: {medianDa !== null ? `${(medianDa * 100).toFixed(1)}%` : '—'}
+            {t('window.medianDa')} {medianDa !== null ? fmt.pct(medianDa, 1) : '—'}
           </span>
         </div>
 
-        <div className="cm-ev-filter-row m-0" role="group" aria-label="Filter validation windows">
+        <div className="cm-ev-filter-row m-0" role="group" aria-label={t('window.filterAria')}>
           {chips.map((chip) => (
             <button
               key={chip.id}
@@ -102,11 +104,17 @@ export function WindowConsistencyStrip({
       <div
         className="cm-ev-strip__chart"
         role="img"
-        aria-label={`Window consistency across ${windows.length} windows: ${daGe50Count} of ${daValues.length} with directional accuracy at or above 50 percent, ${sharpeGe0Count} of ${sharpeValues.length} with Sharpe at or above 0.`}
+        aria-label={t('window.stripAria', {
+          total: windows.length,
+          daGe: daGe50Count,
+          daTotal: daValues.length,
+          shGe: sharpeGe0Count,
+          shTotal: sharpeValues.length,
+        })}
       >
         <div>
           <div className="flex justify-between items-center text-[10px] uppercase tracking-[0.1em] text-[var(--cm-muted)] mb-1">
-            <span>Per-window DA (50% ref)</span>
+            <span>{t('window.perWindowDa')}</span>
             <span>W1 → W{windows.length}</span>
           </div>
           <div className="cm-ev-strip__bars" aria-hidden="true">
@@ -124,7 +132,7 @@ export function WindowConsistencyStrip({
                   key={w.index}
                   className={`cm-ev-strip__bar ${tone}`}
                   style={{ transform: `scaleY(${scale.toFixed(4)})` }}
-                  title={`Window ${w.label}: DA ${w.da !== null ? `${(w.da * 100).toFixed(1)}%` : '—'}`}
+                  title={t('window.tooltipDa', { label: w.label, value: w.da !== null ? fmt.pct(w.da, 1) : '—' })}
                 />
               );
             })}
@@ -134,8 +142,8 @@ export function WindowConsistencyStrip({
         {sharpeValues.length > 0 && (
           <div>
             <div className="flex justify-between items-center text-[10px] uppercase tracking-[0.1em] text-[var(--cm-muted)] mb-1">
-              <span>Per-window Sharpe polarity</span>
-              <span>0 baseline</span>
+              <span>{t('window.perWindowSharpe')}</span>
+              <span>{t('window.baseline0')}</span>
             </div>
             <div
               className="cm-ev-strip__polarity"
@@ -151,7 +159,7 @@ export function WindowConsistencyStrip({
                   <div
                     key={w.index}
                     className="cm-ev-strip__pol-col"
-                    title={`Window ${w.label}: Sharpe ${w.sharpe !== null ? w.sharpe.toFixed(3) : '—'}`}
+                    title={t('window.tooltipSharpe', { label: w.label, value: w.sharpe !== null ? fmt.num(w.sharpe, 3, { useGrouping: false }) : '—' })}
                   >
                     <div className="cm-ev-strip__pol-pos">
                       {isPos && <span style={{ transform: `scaleY(${mag.toFixed(4)})` }} />}

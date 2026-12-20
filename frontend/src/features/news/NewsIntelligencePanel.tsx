@@ -17,24 +17,17 @@ import { NEWS_SENTIMENT_STYLES } from './newsSentiment';
 import { FilterChip } from '../../components/ui/FilterChip';
 import { ViewState } from '../../components/ui/ViewState';
 import { usePreferences } from '../../contexts/PreferencesContext';
+import { localizeEventType, localizeSentimentLabel } from '../../i18n/domain';
 import { RefreshButton } from '../../components/ui/RefreshButton';
 import './news.css';
 
 const SENTIMENT_ORDER: readonly NewsLabel[] = ['BULLISH', 'BEARISH', 'NEUTRAL'];
 
-const LABEL_OPTIONS: Array<{ id: 'all' | NewsLabel; label: string }> = [
-  { id: 'all', label: 'All' },
-  ...SENTIMENT_ORDER.map((id) => ({
-    id,
-    label: NEWS_SENTIMENT_STYLES[id].text,
-  })),
-];
-
 const SINCE_OPTIONS = [
-  { id: 24, label: '24h' },
-  { id: 48, label: '48h' },
-  { id: 96, label: '4d' },
-  { id: 168, label: '7d' },
+  { id: 24, labelKey: 'news.win24h' as const },
+  { id: 48, labelKey: 'news.win48h' as const },
+  { id: 96, labelKey: 'news.win4d' as const },
+  { id: 168, labelKey: 'news.win7d' as const },
 ];
 
 const DEFAULT_FILTERS: NewsFeedFilters = {
@@ -56,13 +49,6 @@ function useDebouncedValue<T>(value: T, delayMs: number): T {
   return debounced;
 }
 
-function formatEventLabel(raw: string): string {
-  return raw
-    .split('_')
-    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
-    .join(' ');
-}
-
 export interface NewsIntelligencePanelProps {
   sentimentSummary?: SentimentSummary | null;
 }
@@ -70,6 +56,7 @@ export interface NewsIntelligencePanelProps {
 export const NewsIntelligencePanel: React.FC<NewsIntelligencePanelProps> = ({
   sentimentSummary = null,
 }) => {
+  const { t, readyLocale, fmt } = usePreferences();
   const filterId = useId();
   const [filters, setFilters] = useState<NewsFeedFilters>(DEFAULT_FILTERS);
   const [filtersOpen, setFiltersOpen] = useState(false);
@@ -104,8 +91,8 @@ export const NewsIntelligencePanel: React.FC<NewsIntelligencePanelProps> = ({
   );
 
   const activeWindowHours = effectiveFilters.since_hours ?? 168;
-  const activeWindowLabel =
-    SINCE_OPTIONS.find((opt) => opt.id === activeWindowHours)?.label ?? `${activeWindowHours}h`;
+  const activeWindowOpt = SINCE_OPTIONS.find((opt) => opt.id === activeWindowHours);
+  const activeWindowLabel = activeWindowOpt ? t(activeWindowOpt.labelKey) : t('news.winHours', { h: activeWindowHours });
 
   const feed = useNewsFeed(effectiveFilters);
   const stats = useNewsStats(effectiveFilters);
@@ -184,8 +171,6 @@ export const NewsIntelligencePanel: React.FC<NewsIntelligencePanelProps> = ({
         ? Math.max(-1, Math.min(1, stats.data.avg_final_score))
         : null;
   const contrarianCaution = Boolean(sentimentSummary?.signal_context?.contrarian_caution);
-  const { t, locale } = usePreferences();
-  const tr = locale === 'tr';
   const catalystClusters = useMemo(
     () => sentimentSummary?.catalyst_radar?.active_clusters ?? [],
     [sentimentSummary?.catalyst_radar?.active_clusters],
@@ -203,22 +188,34 @@ export const NewsIntelligencePanel: React.FC<NewsIntelligencePanelProps> = ({
   }, [catalystClusters]);
   const indexTone =
     indexVal == null ? 'cm-tone-neutral' : indexVal > 0.1 ? 'cm-tone-good' : indexVal < -0.1 ? 'cm-tone-bad' : 'cm-tone-neutral';
-  const indexLabel = tr
-    ? (indexVal == null ? 'Kullanılamıyor' : indexVal > 0.1 ? 'Boğa' : indexVal < -0.1 ? 'Ayı' : 'Nötr')
-    : (sentimentSummary?.label ?? (indexVal == null ? 'Unavailable' : indexVal > 0.1 ? 'Bullish' : indexVal < -0.1 ? 'Bearish' : 'Neutral'));
+  const indexLabel = indexVal == null
+    ? t('common.unavailable')
+    : localizeSentimentLabel(
+      sentimentSummary?.label ?? (indexVal > 0.1 ? 'Bullish' : indexVal < -0.1 ? 'Bearish' : 'Neutral'),
+      readyLocale,
+      t,
+    );
+
+  const labelOptions: Array<{ id: 'all' | NewsLabel; label: string }> = [
+    { id: 'all', label: t('common.all') },
+    ...SENTIMENT_ORDER.map((id) => ({
+      id,
+      label: localizeSentimentLabel(NEWS_SENTIMENT_STYLES[id].text, readyLocale, t),
+    })),
+  ];
 
   return (
     <section
       className="cm-news-panel cm-news-split"
-      aria-label="News intelligence"
+      aria-label={t('news.panelAria')}
       data-cm-route-reveal="surface"
     >
       {/* Left 68%: Quartr obsidian hairline News Wire */}
       <div className="cm-news-split__wire">
         <div className="cm-news-wire__header">
           <div>
-            <h2 className="cm-display-serif">{tr ? 'Bakır Haber Akışı' : 'Copper News Wire'}</h2>
-            <p>{tr ? 'Ters kronolojik başlıklar · FinBERT ve LLM skorlama' : 'Reverse-chronological headlines · FinBERT & LLM scoring'}</p>
+            <h2 className="cm-display-serif">{t('news.wireTitle')}</h2>
+            <p>{t('news.wireSubtitle')}</p>
           </div>
 
           <div className="cm-news-wire__header-right">
@@ -229,12 +226,12 @@ export const NewsIntelligencePanel: React.FC<NewsIntelligencePanelProps> = ({
                   <span
                     key={sentimentKey}
                     className={clsx('inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[11px] font-mono', style.chip)}
-                    title={`${style.text} (${activeWindowLabel})`}
+                    title={`${localizeSentimentLabel(style.text, readyLocale, t)} (${activeWindowLabel})`}
                   >
                     <span className={clsx('leading-none', style.glyphClass)} aria-hidden="true">
                       {style.glyph}
                     </span>
-                    <span>{stats.data ? sentimentCounts[sentimentKey] : '—'}</span>
+                    <span>{stats.data ? fmt.int(sentimentCounts[sentimentKey]) : '—'}</span>
                   </span>
                 );
               })}
@@ -244,8 +241,8 @@ export const NewsIntelligencePanel: React.FC<NewsIntelligencePanelProps> = ({
               onClick={() => feed.refetch()}
               className="cm-icon-button cm-news-wire__refresh"
               disabled={isRefreshing}
-              title="Refresh news feed"
-              aria-label="Refresh news feed"
+              title={t('news.refreshAria')}
+              aria-label={t('news.refreshAria')}
             >
               <RefreshCw size={13} className={clsx(isRefreshing && 'cm-spin')} aria-hidden="true" />
             </button>
@@ -253,24 +250,24 @@ export const NewsIntelligencePanel: React.FC<NewsIntelligencePanelProps> = ({
         </div>
 
         {/* Compact Filter Bar */}
-        <div className="cm-news-wire__filters" role="region" aria-label="News filters and headlines">
+        <div className="cm-news-wire__filters" role="region" aria-label={t('news.filtersRegionAria')}>
           <div className="cm-news-wire__search-row">
             <label className="cm-field cm-news-wire__search-field">
-              <span className="sr-only">Search headlines</span>
+              <span className="sr-only">{t('news.searchSr')}</span>
               <span className="cm-news-wire__search-wrap">
                 <Search size={14} aria-hidden="true" />
                 <input
                   type="search"
                   value={searchDraft}
                   onChange={(event) => setSearchDraft(event.target.value)}
-                  placeholder={tr ? 'Şirket, konu veya anahtar kelime ara…' : 'Search company, topic, or keyword…'}
+                  placeholder={t('news.searchPlaceholder')}
                   className="cm-input cm-input--search"
-                  aria-label="Search headlines"
+                  aria-label={t('news.searchSr')}
                 />
               </span>
             </label>
 
-            <div className="cm-news-wire__windows" role="group" aria-label="Quick time window">
+            <div className="cm-news-wire__windows" role="group" aria-label={t('news.windowAria')}>
               {SINCE_OPTIONS.map((option) => (
                 <button
                   key={option.id}
@@ -279,7 +276,7 @@ export const NewsIntelligencePanel: React.FC<NewsIntelligencePanelProps> = ({
                   aria-pressed={filters.since_hours === option.id}
                   onClick={() => updateFilter('since_hours', option.id)}
                 >
-                  {option.label}
+                  {t(option.labelKey)}
                 </button>
               ))}
             </div>
@@ -288,7 +285,7 @@ export const NewsIntelligencePanel: React.FC<NewsIntelligencePanelProps> = ({
               type="button"
               onClick={() => setFiltersOpen((value) => !value)}
               className="cm-icon-button cm-news-wire__filter-btn"
-              aria-label="News filters"
+              aria-label={t('news.filtersBtnAria')}
               aria-expanded={filtersOpen}
               aria-controls={filterId}
             >
@@ -305,7 +302,7 @@ export const NewsIntelligencePanel: React.FC<NewsIntelligencePanelProps> = ({
                   onClick={() =>
                     updateFilter('publisher', filters.publisher === p.publisher ? undefined : p.publisher)
                   }
-                  title={`${p.publisher} (${p.count} articles)`}
+                  title={t('news.publisherTitle', { name: p.publisher, count: p.count })}
                 >
                   {p.publisher}
                 </FilterChip>
@@ -313,29 +310,27 @@ export const NewsIntelligencePanel: React.FC<NewsIntelligencePanelProps> = ({
             </div>
             {hasActiveFilters && (
               <button type="button" className="cm-filter-chip cm-news-wire__reset" onClick={resetFilters}>
-                {tr ? 'Filtreleri sıfırla' : 'Reset filters'}{filters.publisher ? ` · ${filters.publisher}` : ''}
+                {t('news.resetFilters')}{filters.publisher ? ` · ${filters.publisher}` : ''}
               </button>
             )}
           </div>
 
           <div id={filterId} hidden={!filtersOpen} className="cm-news-wire__drawer">
             <fieldset className="cm-news-filter-group">
-              <legend>{tr ? 'Duyarlılık' : 'Sentiment'}</legend>
-              {LABEL_OPTIONS.map((option) => (
+              <legend>{t('news.sentiment')}</legend>
+              {labelOptions.map((option) => (
                 <FilterChip
                   key={option.id}
                   active={filters.label === option.id}
                   onClick={() => updateFilter('label', option.id)}
                 >
-                  {tr
-                    ? (option.id === 'all' ? 'Tümü' : option.id === 'BULLISH' ? 'Boğa' : option.id === 'BEARISH' ? 'Ayı' : 'Nötr')
-                    : option.label}
+                  {option.label}
                 </FilterChip>
               ))}
             </fieldset>
 
             <label className="cm-field">
-              <span>{tr ? 'Asgari alaka' : 'Minimum relevance'} · {Math.round(minRelevanceDraft * 100)}%</span>
+              <span>{t('news.minRelevance')} · {fmt.pct(minRelevanceDraft, 0)}</span>
               <input
                 type="range"
                 min={0}
@@ -349,12 +344,12 @@ export const NewsIntelligencePanel: React.FC<NewsIntelligencePanelProps> = ({
 
             {(availableChannels.length > 1 || (filters.channel && filters.channel !== 'all')) && (
               <fieldset className="cm-news-filter-group">
-                <legend>{tr ? 'Kanal' : 'Channel'}</legend>
+                <legend>{t('news.channel')}</legend>
                 <FilterChip
                   active={!filters.channel || filters.channel === 'all'}
                   onClick={() => updateFilter('channel', 'all')}
                 >
-                  {tr ? 'Tüm kanallar' : 'All channels'}
+                  {t('news.allChannels')}
                 </FilterChip>
                 {Array.from(
                   new Set([
@@ -383,18 +378,18 @@ export const NewsIntelligencePanel: React.FC<NewsIntelligencePanelProps> = ({
               {items.length > 0 ? (
                 <>
                   <span>
-                    {items.length}
-                    {feed.data ? ` / ${totalMatching}` : ''}
+                    {fmt.int(items.length)}
+                    {feed.data ? ` / ${fmt.int(totalMatching)}` : ''}
                   </span>{' '}
-                  {tr ? 'başlık' : 'headlines'} <small>· {tr ? 'FinBERT detayı için satırı seçin' : 'select row for FinBERT breakdown'}</small>
+                  {t('news.headlinesWord')} <small>· {t('news.selectRowHint')}</small>
                 </>
               ) : (
-                <small>{isLoading ? 'Loading headlines…' : '0 headlines'}</small>
+                <small>{isLoading ? t('news.loadingShort') : t('news.zeroHeadlines')}</small>
               )}
             </p>
             {isRefreshing && items.length > 0 && (
               <p className="cm-news-updating" role="status">
-                Updating headlines… Previous results remain visible.
+                {t('news.updating')}
               </p>
             )}
           </div>
@@ -405,7 +400,7 @@ export const NewsIntelligencePanel: React.FC<NewsIntelligencePanelProps> = ({
           id={`${filterId}-headlines`}
           className="cm-news-wire__list"
           role="region"
-          aria-label="Latest copper headlines"
+          aria-label={t('news.latestRegionAria')}
         >
           {isLoading && <ViewState kind="loading" title={t('news.loadingHeadlines')} compact />}
 
@@ -413,8 +408,8 @@ export const NewsIntelligencePanel: React.FC<NewsIntelligencePanelProps> = ({
             <ViewState
               kind="error"
               title={t('news.errorHeadlines')}
-              description="Check again to retrieve the latest available headlines."
-              action={<RefreshButton onClick={() => feed.refetch()} busy={isRefreshing} label="Retry" />}
+              description={t('news.errorDesc')}
+              action={<RefreshButton onClick={() => feed.refetch()} busy={isRefreshing} label={t('common.retry')} />}
               compact
             />
           )}
@@ -423,7 +418,7 @@ export const NewsIntelligencePanel: React.FC<NewsIntelligencePanelProps> = ({
             <ViewState
               kind="empty"
               title={t('news.emptyHeadlines')}
-              description="Try a broader search or reset your filters."
+              description={t('news.emptyDesc')}
               action={
                 hasActiveFilters && (
                   <button type="button" className="cm-button cm-button--secondary" onClick={resetFilters}>
@@ -477,42 +472,42 @@ export const NewsIntelligencePanel: React.FC<NewsIntelligencePanelProps> = ({
             </button>
           ) : feed.hasNextPage && items.length > 0 && !latestPageHasNewItems ? (
             <p className="cm-news-pagination-note" role="status">
-              No additional unique headlines are available.
+              {t('news.noMoreUnique')}
             </p>
           ) : null}
         </div>
       </div>
 
       {/* Right 32%: Sentiment, Event & Publisher Telemetry Rail */}
-      <aside className="cm-news-split__rail" aria-label="Sentiment and catalyst telemetry">
+      <aside className="cm-news-split__rail" aria-label={t('news.telemetryAria')}>
         <div className="cm-news-telemetry-block">
           <span className="cm-news-telemetry-eyebrow">{t('news.sentiment7d')}</span>
           <div className="cm-news-telemetry-index cm-tabular">
             <strong className={indexTone}>
-              {indexVal !== null ? `${indexVal >= 0 ? '+' : ''}${indexVal.toFixed(2)}` : '—'}
+              {indexVal !== null ? fmt.num(indexVal, 2, { signed: true, useGrouping: false }) : '—'}
             </strong>
             <span className={indexTone}>{indexLabel}</span>
           </div>
           {contrarianCaution && (
             <p className="cm-news-caution" role="note">
               <AlertTriangle size={12} aria-hidden="true" />
-              <span>{tr ? 'Karşıt görüş uyarısı — başlık duyarlılığı yoğunlaştı.' : 'Contrarian caution — headline sentiment is crowded.'}</span>
+              <span>{t('news.contrarianCaution')}</span>
             </p>
           )}
         </div>
 
         <div className="cm-news-telemetry-block">
-          <span className="cm-news-telemetry-eyebrow">{tr ? 'Ton Dağılımı' : 'Tone Distribution'} ({activeWindowLabel})</span>
+          <span className="cm-news-telemetry-eyebrow">{t('news.toneDistribution')} ({activeWindowLabel})</span>
           <ul className="cm-news-dist-list cm-tabular">
             {SENTIMENT_ORDER.map((key) => {
               const count = sentimentCounts[key];
-              const pct = totalSentimentCount > 0 ? Math.round((count / totalSentimentCount) * 100) : 0;
+              const pct = totalSentimentCount > 0 ? count / totalSentimentCount : 0;
               const style = NEWS_SENTIMENT_STYLES[key];
               return (
                 <li key={key} className="cm-news-dist-row">
                   <div className="cm-news-dist-row__top">
-                    <span className={style.glyphClass}>{style.glyph} {style.text}</span>
-                    <span>{stats.data ? `${count} (${pct}%)` : '—'}</span>
+                    <span className={style.glyphClass}>{style.glyph} {localizeSentimentLabel(style.text, readyLocale, t)}</span>
+                    <span>{stats.data ? `${fmt.int(count)} (${fmt.pct(pct, 0)})` : '—'}</span>
                   </div>
                   <div className="cm-news-dist-bar" aria-hidden="true">
                     <span
@@ -520,7 +515,7 @@ export const NewsIntelligencePanel: React.FC<NewsIntelligencePanelProps> = ({
                         'cm-news-dist-bar__fill',
                         key === 'BULLISH' ? 'is-bull' : key === 'BEARISH' ? 'is-bear' : 'is-neu',
                       )}
-                      style={{ transform: `scaleX(${Math.max(0.02, totalSentimentCount > 0 ? count / totalSentimentCount : 0)})` }}
+                      style={{ transform: `scaleX(${Math.max(0.02, pct)})` }}
                     />
                   </div>
                 </li>
@@ -531,15 +526,15 @@ export const NewsIntelligencePanel: React.FC<NewsIntelligencePanelProps> = ({
 
         {eventEntries.length > 0 && (
           <div className="cm-news-telemetry-block">
-            <span className="cm-news-telemetry-eyebrow">{tr ? 'Olay Dağılımı' : 'Event Breakdown'}</span>
+            <span className="cm-news-telemetry-eyebrow">{t('news.eventBreakdown')}</span>
             <ul className="cm-news-kv-list cm-tabular">
               {eventEntries.map(([eventType, count]) => (
                 <li key={eventType}>
-                  <span className="cm-news-kv-list__name">{formatEventLabel(eventType)}</span>
+                  <span className="cm-news-kv-list__name">{localizeEventType(eventType, readyLocale, t)}</span>
                   <div className="cm-news-kv-list__bar" aria-hidden="true">
                     <span style={{ transform: `scaleX(${maxEventCount > 0 ? count / maxEventCount : 0})` }} />
                   </div>
-                  <strong>{count}</strong>
+                  <strong>{fmt.int(count)}</strong>
                 </li>
               ))}
             </ul>
@@ -548,7 +543,7 @@ export const NewsIntelligencePanel: React.FC<NewsIntelligencePanelProps> = ({
 
         {topPublishers.length > 0 && (
           <div className="cm-news-telemetry-block">
-            <span className="cm-news-telemetry-eyebrow">{tr ? 'Öne Çıkan Kaynaklar' : 'Top Publishers'}</span>
+            <span className="cm-news-telemetry-eyebrow">{t('news.topPublishers')}</span>
             <ul className="cm-news-pub-list cm-tabular">
               {topPublishers.map((pub) => {
                 const isActive = filters.publisher === pub.publisher;
@@ -567,11 +562,10 @@ export const NewsIntelligencePanel: React.FC<NewsIntelligencePanelProps> = ({
                     >
                       <span className="truncate">{pub.publisher}</span>
                       <span className="cm-news-pub-meta">
-                        <span>{pub.count}</span>
+                        <span>{fmt.int(pub.count)}</span>
                         {avgScore !== null && (
                           <em className={avgScore > 0.1 ? 'cm-tone-good' : avgScore < -0.1 ? 'cm-tone-bad' : ''}>
-                            {avgScore >= 0 ? '+' : ''}
-                            {avgScore.toFixed(2)}
+                            {fmt.num(avgScore, 2, { signed: true, useGrouping: false })}
                           </em>
                         )}
                       </span>
@@ -597,9 +591,9 @@ export const NewsIntelligencePanel: React.FC<NewsIntelligencePanelProps> = ({
                   className={clsx('cm-news-cluster-item', isCorroborated && 'is-corroborated')}
                 >
                   <div className="cm-news-cluster-top">
-                    <strong>{cluster.label}</strong>
+                    <strong>{cluster.event_type ? localizeEventType(cluster.event_type, readyLocale, t) : cluster.label}</strong>
                     <span className={cluster.direction === 'BULLISH' ? 'cm-tone-good' : 'cm-tone-bad'}>
-                      {Math.round(cluster.severity_score * 100)}%
+                      {fmt.pct(cluster.severity_score, 0)}
                     </span>
                   </div>
                   <small>
@@ -608,9 +602,11 @@ export const NewsIntelligencePanel: React.FC<NewsIntelligencePanelProps> = ({
                         {t('news.corroboratedBadge')}
                       </span>
                     )}
-                    {locale === 'tr'
-                      ? `${cluster.distinct_sources} kaynak · 24s ${cluster.article_count_24h} · 72s ${cluster.article_count_72h}`
-                      : `${cluster.distinct_sources} sources · ${cluster.article_count_24h} in 24h · ${cluster.article_count_72h} in 72h`}
+                    {t('news.clusterMeta', {
+                      sources: fmt.int(cluster.distinct_sources),
+                      h24: fmt.int(cluster.article_count_24h),
+                      h72: fmt.int(cluster.article_count_72h),
+                    })}
                   </small>
                 </li>
                 );

@@ -1,4 +1,5 @@
 import { SectionHeader } from '../../components/ui/SectionHeader';
+import { usePreferences } from '../../contexts/PreferencesContext';
 import type { LongTermEnsembleComponents, LongTermOutlookResponse } from '../../types';
 import {
   fmtIsoDate,
@@ -39,6 +40,7 @@ function buildWeightSegments(components?: LongTermEnsembleComponents): WeightSeg
 }
 
 export function StructuralCommitteeCard({ data }: { data?: LongTermOutlookResponse | null }) {
+  const { readyLocale, t, fmt } = usePreferences();
   if (!data || data.status !== 'ok' || !data.available_horizons?.length) return null;
 
   const horizons = orderHorizons(data.available_horizons).filter((key) => Boolean(data.horizons?.[key]));
@@ -58,7 +60,7 @@ export function StructuralCommitteeCard({ data }: { data?: LongTermOutlookRespon
     return (
       <span key={label} className={`cm-ev-pill ${enabled ? 'cm-ev-pill--good' : 'cm-ev-pill--warn'}`}>
         <span className={`cm-ev-dot ${enabled ? 'cm-ev-dot--good' : 'cm-ev-dot--warn'}`} aria-hidden="true" />
-        {label}: {enabled ? 'On' : 'Off'}
+        {label}: {enabled ? t('common.on') : t('common.off')}
       </span>
     );
   };
@@ -66,11 +68,11 @@ export function StructuralCommitteeCard({ data }: { data?: LongTermOutlookRespon
   return (
     <section>
       <SectionHeader
-        eyebrow="STRUCTURAL / 20D · 60D · 120D"
-        title="Long-term committee engine"
+        eyebrow={t('evidence.committeeEyebrow')}
+        title={t('evidence.committeeTitle')}
         description={
           <>
-            Separate monthly-to-semiannual ensemble weights and purged walk-forward diagnostics. Kept distinct from the 5D TFT-ASRO strategy above.
+            {t('evidence.committeeDesc')}
             {data.model_version && (
               <span className="cm-ev-pill cm-mono ml-2">{data.model_version}</span>
             )}
@@ -86,25 +88,26 @@ export function StructuralCommitteeCard({ data }: { data?: LongTermOutlookRespon
             const validation = data.validation?.[key];
             const segments = buildWeightSegments(components);
             const totalWeight = segments.reduce((sum, seg) => sum + seg.weight, 0);
-            const weeksLabel = horizonWeeksText(key);
+            const weeksLabel = horizonWeeksText(key, readyLocale, t);
             const annLabel = horizonAnnualisationText(key);
+            const displayKey = key.replace('D', t('chart.daySuffix'));
 
             return (
               <article key={key} className="cm-ev-committee-cell">
                 <div className="flex items-center justify-between gap-2">
                   <div>
                     <h3 className="text-sm font-semibold text-[var(--cm-text)] cm-tabular m-0">
-                      {key} <span className="font-normal text-[var(--cm-muted)]">/ {weeksLabel}</span>
+                      {displayKey} <span className="font-normal text-[var(--cm-muted)]">/ {weeksLabel}</span>
                     </h3>
                     {annLabel && (
                       <p className="text-[11px] text-[var(--cm-muted)] cm-tabular m-0">
-                        Horizon risk scaling {annLabel}
+                        {t('evidence.horizonScaling', { ann: annLabel })}
                       </p>
                     )}
                   </div>
                   {typeof validation?.quality_gate_passed === 'boolean' && (
                     <span className={`cm-ev-pill ${validation.quality_gate_passed ? 'cm-ev-pill--good' : 'cm-ev-pill--bad'}`}>
-                      {validation.quality_gate_passed ? 'Passed' : 'Failed'}
+                      {validation.quality_gate_passed ? t('common.passed') : t('common.failed')}
                     </span>
                   )}
                 </div>
@@ -114,16 +117,19 @@ export function StructuralCommitteeCard({ data }: { data?: LongTermOutlookRespon
                     <div
                       className="cm-ev-stack-bar"
                       role="img"
-                      aria-label={`${key} committee weights: ${segments
-                        .map((seg) => `${seg.label} ${((seg.weight / totalWeight) * 100).toFixed(0)}%`)
-                        .join(', ')}`}
+                      aria-label={t('evidence.committeeBarAria', {
+                        key: displayKey,
+                        summary: segments
+                          .map((seg) => `${seg.label} ${fmt.pct(seg.weight / totalWeight, 0)}`)
+                          .join(', '),
+                      })}
                     >
                       {segments.map((seg) => (
                         <span
                           key={seg.key}
                           className={seg.className}
                           style={{ width: `${((seg.weight / totalWeight) * 100).toFixed(2)}%` }}
-                          title={`${seg.label}: ${((seg.weight / totalWeight) * 100).toFixed(1)}%`}
+                          title={`${seg.label}: ${fmt.pct(seg.weight / totalWeight, 1)}`}
                         />
                       ))}
                     </div>
@@ -135,7 +141,7 @@ export function StructuralCommitteeCard({ data }: { data?: LongTermOutlookRespon
                             <span className="truncate">{seg.label}</span>
                           </span>
                           <span className="text-[var(--cm-text)] font-medium">
-                            {((seg.weight / totalWeight) * 100).toFixed(0)}%
+                            {fmt.pct(seg.weight / totalWeight, 0)}
                           </span>
                         </li>
                       ))}
@@ -146,12 +152,12 @@ export function StructuralCommitteeCard({ data }: { data?: LongTermOutlookRespon
                 <div className="flex flex-wrap gap-1.5">
                   {typeof components?.cqr_applied === 'boolean' && (
                     <span className={`cm-ev-pill ${components.cqr_applied ? 'cm-ev-pill--forecast' : ''}`}>
-                      CQR: {components.cqr_applied ? 'Active' : 'Raw'}
+                      CQR: {components.cqr_applied ? t('evidence.cqrActive') : t('evidence.cqrRaw')}
                     </span>
                   )}
                   {isFiniteNum(components?.consensus_agreement) && (
                     <span className="cm-ev-pill cm-tabular">
-                      Consensus: {fmtPct(components.consensus_agreement, 0)}
+                      {t('evidence.consensus', { pct: fmtPct(components.consensus_agreement, 0, readyLocale) })}
                     </span>
                   )}
                 </div>
@@ -159,22 +165,22 @@ export function StructuralCommitteeCard({ data }: { data?: LongTermOutlookRespon
                 {validation && (
                   <dl className="grid grid-cols-2 gap-x-3 gap-y-2.5 pt-3 mt-auto border-t border-[var(--cm-border-subtle)] text-[11px] cm-tabular m-0">
                     <div>
-                      <dt className="text-[var(--cm-muted)]">Gate Score</dt>
+                      <dt className="text-[var(--cm-muted)]">{t('evidence.gateScore')}</dt>
                       <dd className="m-0 font-medium text-[var(--cm-text)]">
-                        {isFiniteNum(validation.quality_gate_score) ? fmtNum(validation.quality_gate_score, 2) : '—'}
+                        {isFiniteNum(validation.quality_gate_score) ? fmtNum(validation.quality_gate_score, 2, readyLocale) : '—'}
                       </dd>
                     </div>
                     <div>
                       <dt className="text-[var(--cm-muted)]">NoOv DA</dt>
-                      <dd className="m-0 font-medium text-[var(--cm-text)]">{fmtPct(validation.non_overlapping_da, 1)}</dd>
+                      <dd className="m-0 font-medium text-[var(--cm-text)]">{fmtPct(validation.non_overlapping_da, 1, readyLocale)}</dd>
                     </div>
                     <div>
                       <dt className="text-[var(--cm-muted)]">NoOv Sharpe</dt>
-                      <dd className="m-0 font-medium text-[var(--cm-text)]">{fmtNum(validation.non_overlapping_sharpe, 2)}</dd>
+                      <dd className="m-0 font-medium text-[var(--cm-text)]">{fmtNum(validation.non_overlapping_sharpe, 2, readyLocale)}</dd>
                     </div>
                     <div>
                       <dt className="text-[var(--cm-muted)]">PI80</dt>
-                      <dd className="m-0 font-medium text-[var(--cm-text)]">{fmtPct(validation.pi80_coverage, 1)}</dd>
+                      <dd className="m-0 font-medium text-[var(--cm-text)]">{fmtPct(validation.pi80_coverage, 1, readyLocale)}</dd>
                     </div>
                   </dl>
                 )}
@@ -187,25 +193,25 @@ export function StructuralCommitteeCard({ data }: { data?: LongTermOutlookRespon
           <footer className="cm-ev-band-foot">
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1 cm-tabular">
               <span>
-                Window:{' '}
+                {t('evidence.window')}{' '}
                 <strong className="cm-mono text-[var(--cm-text)] font-medium">
                   {fmtIsoDate(dw.start_date)} → {fmtIsoDate(dw.end_date)}
                 </strong>
               </span>
               <span>
-                Weekly bars: <strong className="text-[var(--cm-text)] font-medium">{fmtInt(dw.weekly_bars)}</strong>
+                {t('evidence.weeklyBars')} <strong className="text-[var(--cm-text)] font-medium">{fmtInt(dw.weekly_bars, readyLocale)}</strong>
               </span>
               <span>
-                Coverage:{' '}
+                {t('evidence.coverage')}{' '}
                 <strong className="text-[var(--cm-text)] font-medium">
-                  {isFiniteNum(dw.years_covered) ? `${dw.years_covered.toFixed(1)} yrs` : '—'}
+                  {isFiniteNum(dw.years_covered) ? t('evidence.years', { y: fmt.num(dw.years_covered, 1) }) : '—'}
                 </strong>
               </span>
             </div>
             <div className="flex flex-wrap items-center gap-1.5">
-              {feedFlag('FRED Macro', dw.fred_macro_enabled)}
-              {feedFlag('LME Physical', dw.physical_data_enabled)}
-              {feedFlag('CFTC COT', dw.cot_positioning_enabled)}
+              {feedFlag(t('evidence.feedFred'), dw.fred_macro_enabled)}
+              {feedFlag(t('evidence.feedLme'), dw.physical_data_enabled)}
+              {feedFlag(t('evidence.feedCot'), dw.cot_positioning_enabled)}
             </div>
           </footer>
         )}

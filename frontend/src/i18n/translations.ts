@@ -1,544 +1,95 @@
-export type Locale = 'en' | 'tr';
+import { EN_MESSAGES, type TranslationCatalog, type TranslationKey } from './locales/en';
+import { loadCuprumLocale, registerCuprumTrPack } from './cuprumRegistry';
+import type { Locale, TranslationParams } from './types';
 
-export const TRANSLATIONS = {
-  en: {
-    // Tabs
-    'tab.desk': '5D Desk',
-    'tab.macro': 'Fundamentals & Macro',
-    'tab.news': 'News & Catalysts',
-    'tab.map': 'Market Map',
-    'tabs.aria': 'Workspace desk tabs',
+export { loadCuprumLocale };
+export type { Locale, TranslationCatalog, TranslationKey, TranslationParams };
 
-    // Header
-    'header.search': 'Search signals, horizons, news…',
-    'header.searchAria': 'Search signals, horizons, news',
-    'header.searchTitle': 'Search or run command (/ or Ctrl+K)',
-    'header.live': 'LIVE',
-    'header.settled': 'SETTLED',
-    'header.pending': 'PENDING',
-    'header.stress': 'Market Stress',
-    'header.stressAria': 'Market stress summary',
-    'header.stressCalm': 'Calm',
-    'header.stressElevated': 'Elevated',
-    'header.stressHigh': 'High Stress',
-    'header.refreshAria': 'Refresh overview',
-    'header.refreshTitle': 'Refresh workspace telemetry',
-    'header.themeAria': 'Switch visual theme',
-    'header.themeMenu': 'Theme',
-    'header.langAria': 'Switch language',
-    'header.metalsTickerAria': 'Live metals and commodities ticker',
-    'header.refPrefix': 'Ref',
+const CATALOGS: Partial<Record<Locale, Partial<TranslationCatalog>>> = {
+  en: EN_MESSAGES,
+};
 
-    // Theme labels
-    'theme.obsidian': 'Obsidian',
-    'theme.forge': 'Warm Forge',
-    'theme.slate': 'Midnight Slate',
-    'theme.paper': 'Paper Light',
+const IN_FLIGHT_LOADS = new Map<Locale, Promise<void>>();
+const LISTENERS = new Set<() => void>();
+let catalogVersion = 0;
 
-    // 5D Ticket
-    'ticket.title': '5-Day Decision Ticket',
-    'ticket.horizonDays': '5 Trading Days',
-    'ticket.pending': 'Pending',
-    'ticket.forecastUnavailable': 'Forecast Unavailable',
-    'ticket.historicalAvail': 'Historical prices remain available while the forecast refreshes.',
-    'ticket.delayed': 'Delayed',
-    'ticket.from': 'from',
-    'ticket.anomaly': 'Unusual model output detected. Review model validation before relying on this forecast.',
-    'ticket.range80': '80% Risk Envelope',
-    'ticket.bullCorridor': 'Bull Target Zone',
-    'ticket.bearCorridor': 'Bear Target Zone',
-    'ticket.holdCorridor': 'Hold Zone (Q25–Q75)',
-    'ticket.downsideQ10': 'Downside (Q10)',
-    'ticket.upsideQ90': 'Upside (Q90)',
-    'ticket.scenarios': '5-Day Scenarios',
-    'ticket.activeSetup': 'Active Setup',
-    'ticket.bull': 'Bull',
-    'ticket.flat': 'Flat',
-    'ticket.bear': 'Bear',
-    'ticket.bullish': 'Bullish',
-    'ticket.bearish': 'Bearish',
-    'ticket.rangeBound': 'Range-Bound',
-    'ticket.target': 'Target',
-    'ticket.typicalSwing': 'Typical Swing',
-    'ticket.invalidation': 'Invalidation',
-    'ticket.excursionBand': 'Excursion Band',
-    'ticket.riskReward': 'Risk / Reward',
-    'ticket.upDown': 'Up / Down',
-    'ticket.stop': 'Stop',
-    'ticket.quantBreakdown': 'Quantitative Breakdown',
-    'ticket.mfeMae': 'MFE / MAE (5D)',
-    'ticket.condBullBear': 'Conditional Bull / Bear',
-    'ticket.uncondEr': 'Unconditional E[r]',
-    'ticket.coneSkew': 'Cone Skew',
-    'ticket.t1Impulse': 'T+1 Impulse',
-    'ticket.stressRatio': 'Stress Ratio',
-    'ticket.riskBudget': 'Risk Budget',
-    'ticket.normal': 'normal',
-    'ticket.swing5d': '5D swing',
-    'ticket.size': 'size',
-    'ticket.volPctile': 'Vol %ile',
-    'ticket.shockPctile': 'Shock %ile',
-    'ticket.surgeProb': 'Surge Prob',
-    'ticket.tailRisk': 'Tail Risk',
-    'ticket.activeCatalyst': 'Active Catalyst',
-    'ticket.newsCatalyst': 'News Catalyst',
-    'ticket.sources24h': 'sources / 24h',
-    'ticket.reports72h': 'reports / 72h',
-    'ticket.crowdedRisk': 'Crowded Headline Risk',
-    'ticket.narrativeAlert': 'Narrative Volatility Alert',
-    'ticket.noForecast': 'No weekly forecast available',
-    'ticket.forecastLoadErr': 'Weekly forecast could not be loaded',
-    'ticket.refreshHint': 'Use Refresh to check for the latest forecast.',
-    'ticket.gatePassed': 'Quality Gate Passed',
-    'ticket.gatePartial': '5D Gate Met · Partial',
-    'ticket.gateBreach': 'Gate Breach',
-    'ticket.gatePending': 'Telemetry Pending',
-    'ticket.gateUnavailable': 'Unavailable',
-    'ticket.fullModelReport': 'Full model report →',
-    'ticket.techDetails': 'Technical details',
-    'ticket.maeVsNaive': 'MAE vs Naive',
-    'ticket.signalBalance': 'Signal Balance',
-    'ticket.varianceRatio': 'Variance Ratio',
-    'ticket.dailySharpeDiag': 'Daily Sharpe (diag.)',
-    'ticket.biasBullish': '+ BULLISH BIAS',
-    'ticket.biasBullishTilt': '+ BULLISH TILT',
-    'ticket.biasBearish': '- BEARISH BIAS',
-    'ticket.biasBearishTilt': '- BEARISH TILT',
-    'ticket.biasRangeBound': 'RANGE-BOUND',
-    'ticket.biasHoldZone': 'HOLD ZONE',
-    'ticket.biasBullishSetup': '+ BULLISH SETUP',
-    'ticket.biasBearishSetup': '- BEARISH SETUP',
-    'ticket.medianDrift': 'Median',
+function notifyListeners() {
+  catalogVersion += 1;
+  LISTENERS.forEach((listener) => listener());
+}
 
-    // Research brief
-    'brief.eyebrow': 'Desk Synthesis & Catalyst Radar',
-    'brief.title': 'Desk Research Brief',
-    'brief.compact': 'Compact',
-    'brief.expand': 'Expand',
-    'brief.quietRadar': 'No corroborated exogenous copper shocks in the last',
-    'brief.askDrivers': "What's driving copper?",
-    'brief.askLongTerm': 'Longer 1M–6M tide',
-    'brief.askCatalyst': 'Any supply shocks?',
-    'brief.askWorry': 'Should I worry?',
+export function getCatalogVersion(): number {
+  return catalogVersion;
+}
 
-    // Skeleton
-    'skeleton.loadingOverview': 'Loading copper market overview',
-    'skeleton.srOverview': 'Opening your market view. Retrieving prices, market context and available forecasts.',
-    'skeleton.loadingMap': 'Loading intelligence map...',
+export function subscribeLocaleLoad(listener: () => void): () => void {
+  LISTENERS.add(listener);
+  return () => {
+    LISTENERS.delete(listener);
+  };
+}
 
-    // Command palette
-    'cmdk.placeholder': 'Search signals, horizons, themes, or jump to route…',
-    'cmdk.groupNav': 'Navigation',
-    'cmdk.groupTabs': 'Desk Tabs',
-    'cmdk.groupTools': 'Chart & Tools',
-    'cmdk.groupAppearance': 'Theme & Language',
-    'cmdk.empty': 'No matching commands.',
-    'cmdk.ariaDialog': 'Command palette',
-    'cmdk.ariaFilter': 'Filter commands',
-    'cmdk.ariaClose': 'Close command palette',
-    'cmdk.ariaList': 'Commands',
-    'cmdk.navigate': 'Navigate',
-    'cmdk.select': 'Select',
-    'cmdk.close': 'Close',
-    'cmdk.refresh': 'Refresh Telemetry',
-    'cmdk.toggleCuprum': 'Toggle Cuprum Companion',
-    'cmdk.chartData': 'View Chart Data Table',
-    'cmdk.switchEnglish': 'Language: English (EN)',
-    'cmdk.switchTurkish': 'Language: Türkçe (TR)',
-    'cmdk.changelog': 'System: Changelog',
-    'radar.numbers': 'Numbers',
-    'radar.seeAllChecks': 'See all checks',
-    'radar.hideChecks': 'Hide extra checks',
-    'radar.noMetrics': 'Detailed indicator numbers are pending the next long-term refresh.',
-    'focus.askCuprum': 'Ask Cuprum',
-    'focus.askCuprumDate': 'Ask Cuprum about this date',
-    'focus.ribbonAria': 'Proportional encoder focus breakdown',
-    'system.tabStatus': 'Status',
-    'system.tabChangelog': 'Changelog',
+export function registerLocaleCatalog(locale: Locale, catalog: TranslationCatalog): void {
+  if (CATALOGS[locale] === catalog) return;
+  CATALOGS[locale] = catalog;
+  notifyListeners();
+}
 
-    // Shell / Navigation
-    'nav.desk': 'Desk',
-    'nav.models': 'Models',
-    'nav.validation': 'Validation',
-    'nav.system': 'System',
-    'nav.workspaceAria': 'Workspace',
-    'nav.skip': 'Skip to workspace',
-    'nav.cuprum': 'Cuprum',
-    'nav.sound': 'Sound',
-    'nav.muted': 'Muted',
-    'nav.footerMeta': 'CopperMind / Terra Rara · COMEX HG=F Research Desk',
-    'nav.footerAbout': 'About the platform',
+export function isLocaleLoaded(locale: Locale): boolean {
+  return locale === 'en' || Boolean(CATALOGS[locale]);
+}
 
-    // Price Chart
-    'chart.historyWindow': 'History window',
-    'chart.forecastMedian': 'Forecast median',
-    'chart.riskCone': '80% Risk Cone',
-    'chart.stop': 'Stop',
-    'chart.horizon5d': '5D Horizon',
-    'chart.lastClose': 'Last Close',
-    'chart.nextDay': 'Next Day',
-    'chart.bullZone': 'Bull Zone',
-    'chart.bearZone': 'Bear Zone',
-    'chart.holdZone': 'Hold Zone (Q25–Q75)',
-    'chart.range80': '80% Range',
-    'chart.viewData': 'View chart data',
-    'chart.noteDirectional': 'Showing the active one-sided target corridor and opposite-side Stop. Toggle 80% Risk Cone for the full Q10–Q90 range.',
-    'chart.noteHold': 'Showing the calm Hold Zone (Q25–Q75). Toggle 80% Risk Cone for the full Q10–Q90 range.',
-    'chart.errTitle': 'Price history could not be loaded',
-    'chart.emptyTitle': 'No chart data available',
-    'chart.noForecast': '5D forecast unavailable',
-    'chart.histOnly': 'Historical closes only',
-    'chart.asOf': 'As of',
-    'chart.colDate': 'Date',
-    'chart.colObserved': 'Observed',
-    'chart.colMedian': 'Forecast median',
-    'chart.colCumRet': 'Cum. return',
+/**
+ * Dynamically imports the requested locale catalog chunk once, caching the
+ * result in memory so EN users never download Turkish copy.
+ */
+export function loadLocale(locale: Locale): Promise<void> {
+  if (isLocaleLoaded(locale)) return Promise.resolve();
+  const existing = IN_FLIGHT_LOADS.get(locale);
+  if (existing) return existing;
 
-    // Long-Term Outlook
-    'lt.h20': '1 Month (20D)',
-    'lt.h60': '1 Quarter (60D)',
-    'lt.h120': '6 Months (120D)',
-    'lt.loadingTitle': 'Loading 1M / 1Q long-term outlook',
-    'lt.errorTitle': 'Long-term outlook could not be loaded',
-    'lt.emptyTitle': 'Long-term outlook snapshot pending',
+  const task = (async () => {
+    if (locale === 'tr') {
+      const [trMod, cuprumMod] = await Promise.all([
+        import('./locales/tr'),
+        import('./locales/cuprum-tr'),
+      ]);
+      registerCuprumTrPack(cuprumMod.CUPRUM_TR_PACK);
+      registerLocaleCatalog('tr', trMod.TR_MESSAGES);
+    }
+  })().finally(() => {
+    IN_FLIGHT_LOADS.delete(locale);
+  });
 
-    // News
-    'news.sentiment7d': '7d Sentiment Index',
-    'news.activeClusters': 'Active Catalyst Clusters',
-    'news.noClusters': 'No corroborated shock clusters in current window.',
-    'news.corroboratedBadge': 'Corroborated',
-    'news.loadingHeadlines': 'Loading headlines',
-    'news.errorHeadlines': 'News could not be loaded',
-    'news.emptyHeadlines': 'No matching headlines',
-    'news.showAll': 'Show all headlines',
-    'news.loadMore': 'Load more',
-    'news.loadingMore': 'Loading',
+  IN_FLIGHT_LOADS.set(locale, task);
+  return task;
+}
 
-    // Heatmap
-    'heatmap.eyebrow': 'MARKET MAP',
-    'heatmap.title': 'Heatmap',
-    'heatmap.aria': 'Market map',
-    'heatmap.fullscreenAria': 'Fullscreen market map',
-    'heatmap.controlsAria': 'Market map controls',
-    'heatmap.collapseSidebar': 'Collapse sidebar',
-    'heatmap.expandSidebar': 'Expand sidebar',
-    'heatmap.openFullscreen': 'Open fullscreen',
-    'heatmap.exitFullscreen': 'Exit fullscreen',
-    'heatmap.sectors': 'sectors',
-    'heatmap.instruments': 'instruments',
-    'heatmap.loadingSnapshot': 'Loading snapshot…',
-    'heatmap.noSnapshot': 'No available snapshot',
-    'heatmap.refreshError': 'Snapshot refresh failed. Showing the last available data.',
-    'heatmap.view': 'View',
-    'heatmap.mapViewAria': 'Map view',
-    'heatmap.market': 'Market',
-    'heatmap.themes': 'Themes',
-    'heatmap.universe': 'Universe',
-    'heatmap.filterCategories': 'Filter categories…',
-    'heatmap.filterTopLevel': 'Filter top-level category',
-    'heatmap.allCategories': 'All categories',
-    'heatmap.categoriesPending': 'Categories appear with the next available snapshot.',
-    'heatmap.tileSize': 'Tile size',
-    'heatmap.cellSizingAria': 'Cell sizing',
-    'heatmap.weight': 'Weight',
-    'heatmap.change': 'Change',
-    'heatmap.snapshotStatusAria': 'Snapshot status',
-    'heatmap.preparing': 'Preparing snapshot',
-    'heatmap.unavailable': 'Snapshot unavailable',
-    'heatmap.refreshing': 'Refreshing snapshot',
-    'heatmap.older': 'Older snapshot',
-    'heatmap.available': 'Available snapshot',
-    'heatmap.nextCheck': 'Next check',
-    'heatmap.timingUnavailable': 'Refresh timing unavailable',
-    'heatmap.delayed': 'Quotes delayed',
-    'heatmap.hintZoom': 'Wheel or pinch to zoom',
-    'heatmap.hintPan': 'drag to pan',
-    'heatmap.hintInspect': 'tap or click to inspect',
-    'heatmap.hintDrill': 'double-click to drill in',
+export function preloadLocale(locale: Locale): void {
+  if (isLocaleLoaded(locale)) return;
+  void loadLocale(locale).catch(() => undefined);
+}
 
-    // Models & Validation headers
-    'models.eyebrow': '02 / MODEL INTELLIGENCE',
-    'models.title': 'TFT-ASRO Model',
-    'models.desc': 'Weekly strategy, daily diagnostics and the evidence behind each forecast.',
-    'models.gateLabel': 'Quality gate',
-    'models.passed': 'Passed',
-    'models.failed': 'Failed',
-    'validation.eyebrow': '03 / THE EVIDENCE',
-    'validation.title': 'Walk-Forward Validation',
-    'validation.desc': 'Out-of-sample backtest results and baseline comparisons.',
-    'validation.verdict': 'Verdict',
-  },
-  tr: {
-    // Tabs
-    'tab.desk': '5G Masa',
-    'tab.macro': 'Temel & Makro',
-    'tab.news': 'Haber & Katalizör',
-    'tab.map': 'Piyasa Haritası',
-    'tabs.aria': 'Çalışma masası sekmeleri',
+const INTERPOLATION_RE = /\{(\w+)\}/g;
 
-    // Header
-    'header.search': 'Sinyal, vade, haber veya komut ara…',
-    'header.searchAria': 'Sinyal, vade, haber ara',
-    'header.searchTitle': 'Ara veya komut çalıştır (/ veya Ctrl+K)',
-    'header.live': 'CANLI',
-    'header.settled': 'KAPANIŞ',
-    'header.pending': 'BEKLİYOR',
-    'header.stress': 'Piyasa Stresi',
-    'header.stressAria': 'Piyasa stresi özeti',
-    'header.stressCalm': 'Sakin',
-    'header.stressElevated': 'Yüksek',
-    'header.stressHigh': 'Yüksek Stres',
-    'header.refreshAria': 'Görünümü yenile',
-    'header.refreshTitle': 'Telemetriyi yenile',
-    'header.themeAria': 'Tema değiştir',
-    'header.themeMenu': 'Tema',
-    'header.langAria': 'Dil değiştir',
-    'header.metalsTickerAria': 'Canlı metal ve emtia fiyat bandı',
-    'header.refPrefix': 'Ref',
+export function interpolate(template: string, params?: TranslationParams): string {
+  if (!params) return template;
+  return template.replace(INTERPOLATION_RE, (match, name: string) => {
+    const value = params[name];
+    return value === undefined ? match : String(value);
+  });
+}
 
-    // Theme labels
-    'theme.obsidian': 'Obsidiyen',
-    'theme.forge': 'Sıcak Ocak',
-    'theme.slate': 'Gece Arduvazı',
-    'theme.paper': 'Açık Kâğıt',
+export function translate(
+  locale: Locale,
+  key: TranslationKey,
+  params?: TranslationParams,
+): string {
+  const dict = CATALOGS[locale];
+  const raw = (dict && dict[key]) ?? EN_MESSAGES[key] ?? key;
+  return params ? interpolate(raw, params) : raw;
+}
 
-    // 5D Ticket
-    'ticket.title': '5 Günlük Karar Bileti',
-    'ticket.horizonDays': '5 İş Günü',
-    'ticket.pending': 'Bekliyor',
-    'ticket.forecastUnavailable': 'Tahmin Kullanılamıyor',
-    'ticket.historicalAvail': 'Tahmin yenilenirken geçmiş fiyatlar görüntülenmeye devam eder.',
-    'ticket.delayed': 'Gecikmeli',
-    'ticket.from': 'taban',
-    'ticket.anomaly': 'Olağandışı model çıktısı algılandı. Karar almadan önce doğrulama sayfasını inceleyin.',
-    'ticket.range80': '%80 Risk Zarfı',
-    'ticket.bullCorridor': 'Boğa Hedef Bölgesi',
-    'ticket.bearCorridor': 'Ayı Hedef Bölgesi',
-    'ticket.holdCorridor': 'Bekleme Bölgesi (Q25–Q75)',
-    'ticket.downsideQ10': 'Alt Sınır (Q10)',
-    'ticket.upsideQ90': 'Üst Sınır (Q90)',
-    'ticket.scenarios': '5 Günlük Senaryolar',
-    'ticket.activeSetup': 'Aktif Kurulum',
-    'ticket.bull': 'Boğa',
-    'ticket.flat': 'Yatay',
-    'ticket.bear': 'Ayı',
-    'ticket.bullish': 'Yükseliş',
-    'ticket.bearish': 'Düşüş',
-    'ticket.rangeBound': 'Yatay Bant',
-    'ticket.target': 'Hedef',
-    'ticket.typicalSwing': 'Tipik Salınım',
-    'ticket.invalidation': 'İptal',
-    'ticket.excursionBand': 'Hareket Bandı',
-    'ticket.riskReward': 'Risk / Ödül',
-    'ticket.upDown': 'Yukarı / Aşağı',
-    'ticket.stop': 'Stop',
-    'ticket.quantBreakdown': 'Kantitatif Detaylar',
-    'ticket.mfeMae': 'MFE / MAE (5G)',
-    'ticket.condBullBear': 'Koşullu Boğa / Ayı',
-    'ticket.uncondEr': 'Koşulsuz E[r]',
-    'ticket.coneSkew': 'Koni Çarpıklığı',
-    'ticket.t1Impulse': 'T+1 İvme',
-    'ticket.stressRatio': 'Stres Oranı',
-    'ticket.riskBudget': 'Risk Bütçesi',
-    'ticket.normal': 'normal',
-    'ticket.swing5d': '5G salınım',
-    'ticket.size': 'pozisyon',
-    'ticket.volPctile': 'Vol Yüzdelik',
-    'ticket.shockPctile': 'Şok Yüzdelik',
-    'ticket.surgeProb': 'Sıçrama Olasılığı',
-    'ticket.tailRisk': 'Kuyruk Riski',
-    'ticket.activeCatalyst': 'Aktif Katalizör',
-    'ticket.newsCatalyst': 'Haber Katalizörü',
-    'ticket.sources24h': 'kaynak / 24s',
-    'ticket.reports72h': 'haber / 72s',
-    'ticket.crowdedRisk': 'Yoğun Başlık Riski',
-    'ticket.narrativeAlert': 'Anlatı Volatilite Uyarısı',
-    'ticket.noForecast': 'Haftalık tahmin bulunmuyor',
-    'ticket.forecastLoadErr': 'Haftalık tahmin yüklenemedi',
-    'ticket.refreshHint': 'Son tahmini kontrol etmek için Yenile butonunu kullanın.',
-    'ticket.gatePassed': 'Kalite Kapısı Geçti',
-    'ticket.gatePartial': '5G Kapısı Tamam · Kısmi',
-    'ticket.gateBreach': 'Kapı İhlali',
-    'ticket.gatePending': 'Telemetri Bekleniyor',
-    'ticket.gateUnavailable': 'Kullanılamıyor',
-    'ticket.fullModelReport': 'Tam model raporu →',
-    'ticket.techDetails': 'Teknik detaylar',
-    'ticket.maeVsNaive': 'MAE / Naive',
-    'ticket.signalBalance': 'Sinyal Dengesi',
-    'ticket.varianceRatio': 'Varyans Oranı',
-    'ticket.dailySharpeDiag': 'Günlük Sharpe (diag.)',
-    'ticket.biasBullish': '+ BOĞA EĞİLİMİ',
-    'ticket.biasBullishTilt': '+ HAFİF BOĞA',
-    'ticket.biasBearish': '- AYI EĞİLİMİ',
-    'ticket.biasBearishTilt': '- HAFİF AYI',
-    'ticket.biasRangeBound': 'YATAY BANT',
-    'ticket.biasHoldZone': 'BEKLEME BÖLGESİ',
-    'ticket.biasBullishSetup': '+ BOĞA KURULUMU',
-    'ticket.biasBearishSetup': '- AYI KURULUMU',
-    'ticket.medianDrift': 'Medyan',
-
-    // Research brief
-    'brief.eyebrow': 'Masa Sentezi & Katalizör Radarı',
-    'brief.title': 'Masa Araştırma Özeti',
-    'brief.compact': 'Daralt',
-    'brief.expand': 'Genişlet',
-    'brief.quietRadar': 'Son zaman penceresinde doğrulanmış dış bakır şoku yok:',
-    'brief.askDrivers': 'Bakırı ne sürüklüyor?',
-    'brief.askLongTerm': '1A–6A ana eğilim',
-    'brief.askCatalyst': 'Arz şoku var mı?',
-    'brief.askWorry': 'Endişelenmeli miyim?',
-
-    // Skeleton
-    'skeleton.loadingOverview': 'Bakır piyasa özeti yükleniyor',
-    'skeleton.srOverview': 'Piyasa görünümü açılıyor. Fiyatlar, bağlam ve mevcut tahminler alınıyor.',
-    'skeleton.loadingMap': 'Piyasa haritası yükleniyor...',
-
-    // Command palette
-    'cmdk.placeholder': 'Sinyal, vade, tema ara veya sayfaya atla…',
-    'cmdk.groupNav': 'Sayfalar',
-    'cmdk.groupTabs': 'Masa Sekmeleri',
-    'cmdk.groupTools': 'Grafik & Araçlar',
-    'cmdk.groupAppearance': 'Tema & Dil',
-    'cmdk.empty': 'Eşleşen komut yok.',
-    'cmdk.ariaDialog': 'Komut paleti',
-    'cmdk.ariaFilter': 'Komutları filtrele',
-    'cmdk.ariaClose': 'Komut paletini kapat',
-    'cmdk.ariaList': 'Komutlar',
-    'cmdk.navigate': 'Gezin',
-    'cmdk.select': 'Seç',
-    'cmdk.close': 'Kapat',
-    'cmdk.refresh': 'Telemetriyi Yenile',
-    'cmdk.toggleCuprum': 'Cuprum Asistanı Aç/Kapat',
-    'cmdk.chartData': 'Grafik Veri Tablosu',
-    'cmdk.switchEnglish': 'Dil: English (EN)',
-    'cmdk.switchTurkish': 'Dil: Türkçe (TR)',
-    'cmdk.changelog': 'Sistem: Sürüm Notları',
-    'radar.numbers': 'Sayılar',
-    'radar.seeAllChecks': 'Tüm kontrolleri gör',
-    'radar.hideChecks': 'Ek kontrolleri gizle',
-    'radar.noMetrics': 'Ayrıntılı gösterge sayıları bir sonraki uzun vade yenilemesinde görünecek.',
-    'focus.askCuprum': "Cuprum'a Sor",
-    'focus.askCuprumDate': 'Bu tarihi Cuprum’a sor',
-    'focus.ribbonAria': 'Oransal encoder odak dağılımı',
-    'system.tabStatus': 'Durum',
-    'system.tabChangelog': 'Sürüm Notları',
-
-    // Shell / Navigation
-    'nav.desk': 'Masa',
-    'nav.models': 'Modeller',
-    'nav.validation': 'Doğrulama',
-    'nav.system': 'Sistem',
-    'nav.workspaceAria': 'Çalışma alanı',
-    'nav.skip': 'Çalışma alanına geç',
-    'nav.cuprum': 'Cuprum',
-    'nav.sound': 'Ses',
-    'nav.muted': 'Sessiz',
-    'nav.footerMeta': 'CopperMind / Terra Rara · COMEX HG=F Araştırma Masası',
-    'nav.footerAbout': 'Platform hakkında',
-
-    // Price Chart
-    'chart.historyWindow': 'Geçmiş pencere',
-    'chart.forecastMedian': 'Tahmin medyanı',
-    'chart.riskCone': '%80 Risk Konisi',
-    'chart.stop': 'Stop',
-    'chart.horizon5d': '5G Vade',
-    'chart.lastClose': 'Son Kapanış',
-    'chart.nextDay': 'Ertesi Gün',
-    'chart.bullZone': 'Boğa Bölgesi',
-    'chart.bearZone': 'Ayı Bölgesi',
-    'chart.holdZone': 'Bekleme Bölgesi (Q25–Q75)',
-    'chart.range80': '%80 Aralık',
-    'chart.viewData': 'Grafik verilerini gör',
-    'chart.noteDirectional': 'Aktif tek yönlü hedef koridoru ve karşı tarafta Stop gösteriliyor. Tam Q10–Q90 aralığı için %80 Risk Konisi’ni açın.',
-    'chart.noteHold': 'Sakin Bekleme Bölgesi (Q25–Q75) gösteriliyor. Tam Q10–Q90 aralığı için %80 Risk Konisi’ni açın.',
-    'chart.errTitle': 'Fiyat geçmişi yüklenemedi',
-    'chart.emptyTitle': 'Grafik verisi bulunmuyor',
-    'chart.noForecast': '5G tahmin kullanılamıyor',
-    'chart.histOnly': 'Yalnızca geçmiş kapanışlar',
-    'chart.asOf': 'Tarih:',
-    'chart.colDate': 'Tarih',
-    'chart.colObserved': 'Gerçekleşen',
-    'chart.colMedian': 'Tahmin medyanı',
-    'chart.colCumRet': 'Küm. getiri',
-
-    // Long-Term Outlook
-    'lt.h20': '1 Ay (20G)',
-    'lt.h60': '1 Çeyrek (60G)',
-    'lt.h120': '6 Ay (120G)',
-    'lt.loadingTitle': '1A / 1Ç uzun vade görünümü yükleniyor',
-    'lt.errorTitle': 'Uzun vade görünümü yüklenemedi',
-    'lt.emptyTitle': 'Uzun vade görünümü bekleniyor',
-
-    // News
-    'news.sentiment7d': '7G Duyarlılık Endeksi',
-    'news.activeClusters': 'Aktif Katalizör Kümeleri',
-    'news.noClusters': 'Mevcut pencerede doğrulanmış şok kümesi yok.',
-    'news.corroboratedBadge': 'Doğrulandı',
-    'news.loadingHeadlines': 'Başlıklar yükleniyor',
-    'news.errorHeadlines': 'Haberler yüklenemedi',
-    'news.emptyHeadlines': 'Eşleşen başlık yok',
-    'news.showAll': 'Tüm başlıkları göster',
-    'news.loadMore': 'Daha fazla yükle',
-    'news.loadingMore': 'Yükleniyor',
-
-    // Heatmap
-    'heatmap.eyebrow': 'PİYASA HARİTASI',
-    'heatmap.title': 'Isı Haritası',
-    'heatmap.aria': 'Piyasa haritası',
-    'heatmap.fullscreenAria': 'Tam ekran piyasa haritası',
-    'heatmap.controlsAria': 'Piyasa haritası kontrolleri',
-    'heatmap.collapseSidebar': 'Kenar çubuğunu daralt',
-    'heatmap.expandSidebar': 'Kenar çubuğunu genişlet',
-    'heatmap.openFullscreen': 'Tam ekran aç',
-    'heatmap.exitFullscreen': 'Tam ekrandan çık',
-    'heatmap.sectors': 'sektör',
-    'heatmap.instruments': 'enstrüman',
-    'heatmap.loadingSnapshot': 'Anlık görüntü yükleniyor…',
-    'heatmap.noSnapshot': 'Anlık görüntü yok',
-    'heatmap.refreshError': 'Yenileme başarısız. Son mevcut veri gösteriliyor.',
-    'heatmap.view': 'Görünüm',
-    'heatmap.mapViewAria': 'Harita görünümü',
-    'heatmap.market': 'Piyasa',
-    'heatmap.themes': 'Temalar',
-    'heatmap.universe': 'Evren',
-    'heatmap.filterCategories': 'Kategori filtrele…',
-    'heatmap.filterTopLevel': 'Üst kategori filtresi',
-    'heatmap.allCategories': 'Tüm kategoriler',
-    'heatmap.categoriesPending': 'Kategoriler sonraki güncellemede görünecek.',
-    'heatmap.tileSize': 'Karo boyutu',
-    'heatmap.cellSizingAria': 'Hücre boyutlandırma',
-    'heatmap.weight': 'Ağırlık',
-    'heatmap.change': 'Değişim',
-    'heatmap.snapshotStatusAria': 'Anlık görüntü durumu',
-    'heatmap.preparing': 'Hazırlanıyor',
-    'heatmap.unavailable': 'Kullanılamıyor',
-    'heatmap.refreshing': 'Yenileniyor',
-    'heatmap.older': 'Eski görüntü',
-    'heatmap.available': 'Hazır',
-    'heatmap.nextCheck': 'Sonraki kontrol',
-    'heatmap.timingUnavailable': 'Zamanlama yok',
-    'heatmap.delayed': 'Gecikme',
-    'heatmap.hintZoom': 'Yakınlaştırmak için kaydır',
-    'heatmap.hintPan': 'gezmek için sürükle',
-    'heatmap.hintInspect': 'incelemek için tıkla',
-    'heatmap.hintDrill': 'derine inmek için çift tıkla',
-
-    // Models & Validation headers
-    'models.eyebrow': '02 / MODEL ZEKÂSI',
-    'models.title': 'TFT-ASRO Modeli',
-    'models.desc': 'Haftalık strateji, günlük teşhisler ve her tahminin arkasındaki kanıtlar.',
-    'models.gateLabel': 'Kalite kapısı',
-    'models.passed': 'Geçti',
-    'models.failed': 'Başarısız',
-    'validation.eyebrow': '03 / KANITLAR',
-    'validation.title': 'İleriye Dönük Doğrulama',
-    'validation.desc': 'Örneklem dışı geriye dönük test sonuçları ve kıyaslamalar.',
-    'validation.verdict': 'Karar',
-  },
-} as const;
-
-export type TranslationKey = keyof typeof TRANSLATIONS.en;
-
-export function translate(locale: Locale, key: TranslationKey): string {
-  return TRANSLATIONS[locale][key] ?? TRANSLATIONS.en[key];
+export function hasTranslationKey(key: string): key is TranslationKey {
+  return key in EN_MESSAGES;
 }

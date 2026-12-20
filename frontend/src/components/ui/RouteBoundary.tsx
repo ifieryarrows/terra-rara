@@ -1,4 +1,6 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react';
+import { translate } from '../../i18n/translations';
+import { detectInitialLocale } from '../../contexts/PreferencesContext';
 
 type RouteBoundaryProps = { children: ReactNode; resetKey?: string };
 type RouteBoundaryState = { failed: boolean; resetKey?: string };
@@ -24,7 +26,17 @@ export class RouteBoundary extends Component<RouteBoundaryProps, RouteBoundarySt
   }
 
   render() {
-    if (this.state.failed) return <div className="cm-route-loading" role="alert"><h1>This view could not be loaded.</h1><p>Reload to retrieve the current version.</p><a href={window.location.href}>Reload this page</a><a href="/dashboard">Open dashboard</a></div>;
+    if (this.state.failed) {
+      const locale = detectInitialLocale();
+      return (
+        <div className="cm-route-loading" role="alert">
+          <h1>{translate(locale, 'error.boundary.title')}</h1>
+          <p>{translate(locale, 'error.boundary.desc')}</p>
+          <a href={window.location.href}>{translate(locale, 'error.boundary.reload')}</a>
+          <a href="/dashboard">{translate(locale, 'error.boundary.openDashboard')}</a>
+        </div>
+      );
+    }
     return this.props.children;
   }
 }

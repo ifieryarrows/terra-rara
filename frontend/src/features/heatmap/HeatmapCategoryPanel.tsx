@@ -4,6 +4,7 @@ import type { HeatmapData } from './heatmap-layout';
 import { Sparkline } from './Sparkline';
 import { useHeatmapCategoryContext } from '../../hooks/useQueries';
 import { usePreferences } from '../../contexts/PreferencesContext';
+import { localizeHeatmapGroup, localizeSentimentLabel } from '../../i18n/domain';
 import { computePointerPanelPosition, HEATMAP_PANEL_DEFAULT_HEIGHT, HEATMAP_PANEL_WIDTH } from './heatmap-utils';
 
 const ROW_HEIGHT = 25;
@@ -24,11 +25,20 @@ const PeerRow = memo(function PeerRow({
   rowHeight,
   virtualized,
 }: PeerRowProps) {
+  const { t, fmt } = usePreferences();
   const change = item.changePercent || 0;
+  const priceText = item.price == null ? '—' : fmt.num(item.price, item.price < 10 ? 3 : 2, { useGrouping: false });
+  const priceAria = item.price == null ? t('heatmap.priceUnavailable') : priceText;
   return (
     <div
       data-testid="peer-row"
-      aria-label={`${item.name}, ${item.shortName || 'peer'}, ${item.price ?? 'price unavailable'}, ${change >= 0 ? 'plus' : 'minus'} ${Math.abs(change).toFixed(2)} percent`}
+      aria-label={t('heatmap.peerAria', {
+        name: item.name,
+        shortName: item.shortName || t('heatmap.peerFallback'),
+        price: priceAria,
+        dir: change >= 0 ? t('heatmap.dirPlus') : t('heatmap.dirMinus'),
+        pct: fmt.num(Math.abs(change), 2, { useGrouping: false }),
+      })}
       className={`grid grid-cols-[minmax(0,1fr)_64px_52px_54px] items-center gap-1.5 border-b border-white/[0.05] px-2.5 hover:bg-white/[0.055] ${rowIndex % 2 ? 'bg-white/[0.025]' : 'bg-transparent'}`}
       style={{
         height: rowHeight,
@@ -37,8 +47,10 @@ const PeerRow = memo(function PeerRow({
     >
       <strong className="truncate text-[11px] font-semibold text-slate-100">{item.name}</strong>
       <Sparkline values={item.sparkline} positive={change >= 0} width={64} height={15} />
-      <span className="text-right font-mono text-[10.5px] tabular-nums text-slate-300">{item.price == null ? '—' : item.price.toFixed(item.price < 10 ? 3 : 2)}</span>
-      <span className={`text-right font-mono text-[10.5px] font-semibold tabular-nums ${change > 0 ? 'text-emerald-400' : change < 0 ? 'text-rose-400' : 'text-slate-500'}`}>{change > 0 ? '+' : ''}{change.toFixed(2)}%</span>
+      <span className="text-right font-mono text-[10.5px] tabular-nums text-slate-300">{priceText}</span>
+      <span className={`text-right font-mono text-[10.5px] font-semibold tabular-nums ${change > 0 ? 'text-emerald-400' : change < 0 ? 'text-rose-400' : 'text-slate-500'}`}>
+        {fmt.pct(change, 2, { signed: true, isRatio: false })}
+      </span>
     </div>
   );
 });
@@ -74,8 +86,7 @@ const HeatmapCategoryPanel = memo(forwardRef<HeatmapCategoryPanelHandle, Props>(
   onPointerEnter,
   onPointerLeave,
 }, ref) {
-  const { locale } = usePreferences();
-  const tr = locale === 'tr';
+  const { readyLocale, t, fmt } = usePreferences();
   const [scrollTop, setScrollTop] = useState(0);
   const scrollFrame = useRef<number | null>(null);
   const positionFrame = useRef<number | null>(null);
@@ -90,7 +101,7 @@ const HeatmapCategoryPanel = memo(forwardRef<HeatmapCategoryPanelHandle, Props>(
   const leavesByIndustry = useMemo(() => {
     const groups = new Map<string, HeatmapData[]>();
     sorted.forEach((item) => {
-      const industry = (item.industry || item.subgroup || '').trim().toLocaleLowerCase();
+      const industry = (item.industry || item.subgroup || '').trim().toLocaleLowerCase('en-US');
       if (!industry) return;
       const group = groups.get(industry) || [];
       group.push(item);
@@ -100,12 +111,12 @@ const HeatmapCategoryPanel = memo(forwardRef<HeatmapCategoryPanelHandle, Props>(
   }, [sorted]);
   const peers = useMemo(() => {
     if (!activeLeaf) return sorted;
-    const industry = (activeLeaf.industry || activeLeaf.subgroup || '').trim().toLocaleLowerCase();
-    const sector = (activeLeaf.sector || activeLeaf.group || '').trim().toLocaleLowerCase();
+    const industry = (activeLeaf.industry || activeLeaf.subgroup || '').trim().toLocaleLowerCase('en-US');
+    const sector = (activeLeaf.sector || activeLeaf.group || '').trim().toLocaleLowerCase('en-US');
     const industryLeaves = industry ? leavesByIndustry.get(industry) : undefined;
     const scopedLeaves = industryLeaves && sector
       ? industryLeaves.filter((item) => {
-        const itemSector = (item.sector || item.group || '').trim().toLocaleLowerCase();
+        const itemSector = (item.sector || item.group || '').trim().toLocaleLowerCase('en-US');
         return !itemSector || itemSector === sector;
       })
       : industryLeaves;
@@ -117,12 +128,15 @@ const HeatmapCategoryPanel = memo(forwardRef<HeatmapCategoryPanelHandle, Props>(
   }, [activeLeaf, leavesByIndustry, sorted]);
   const sectorName = activeLeaf?.sector || activeLeaf?.group;
   const industryName = activeLeaf?.industry || activeLeaf?.subgroup || categoryName;
+  const localizedSector = sectorName ? localizeHeatmapGroup(sectorName, readyLocale, t) : '';
+  const localizedIndustry = localizeHeatmapGroup(industryName, readyLocale, t);
+  const localizedCategoryName = localizeHeatmapGroup(categoryName, readyLocale, t);
   const heading = activeLeaf && sectorName && sectorName !== industryName
-    ? `${sectorName} - ${industryName}`
-    : industryName;
+    ? `${localizedSector} - ${localizedIndustry}`
+    : localizedIndustry;
   const { data: context } = useHeatmapCategoryContext(categoryId, view, true);
   const contextMatchesIndustry = !activeLeaf
-    || (context?.categoryName || '').trim().toLocaleLowerCase() === (industryName || '').trim().toLocaleLowerCase();
+    || (context?.categoryName || '').trim().toLocaleLowerCase('en-US') === (industryName || '').trim().toLocaleLowerCase('en-US');
   const stockNews = activeLeaf
     ? context?.stockNews?.[activeLeaf.name] || context?.stockNews?.[activeLeaf.name.toUpperCase()]
     : undefined;
@@ -233,9 +247,9 @@ const HeatmapCategoryPanel = memo(forwardRef<HeatmapCategoryPanelHandle, Props>(
       className="flex flex-col overflow-hidden rounded-lg border border-copper-400/40 bg-slate-950 text-slate-100 shadow-2xl"
       onPointerEnter={onPointerEnter}
       onPointerLeave={onPointerLeave}
-      aria-label={`${categoryName} category details`}
+      aria-label={t('heatmap.categoryDetailsAria', { name: localizedCategoryName })}
     >
-      <header className={`flex items-center justify-between gap-2 border-b border-white/10 ${isSheet ? 'min-h-7 px-2.5 py-0.5' : 'min-h-7 px-2.5 py-1'}`} title={pinned ? 'Pinned category' : undefined}>
+      <header className={`flex items-center justify-between gap-2 border-b border-white/10 ${isSheet ? 'min-h-7 px-2.5 py-0.5' : 'min-h-7 px-2.5 py-1'}`} title={pinned ? t('heatmap.pinnedCategory') : undefined}>
         <div className="min-w-0 flex-1">
           <h3 className="truncate text-[11px] font-semibold tracking-wide text-slate-200">{heading}</h3>
         </div>
@@ -245,16 +259,16 @@ const HeatmapCategoryPanel = memo(forwardRef<HeatmapCategoryPanelHandle, Props>(
               <button
                 type="button"
                 onClick={onDrillDown}
-                aria-label={`Drill into ${categoryName}`}
+                aria-label={t('heatmap.drillIntoAria', { name: localizedCategoryName })}
                 className="rounded border border-copper-400/35 bg-copper-500/10 px-1.5 py-0.5 text-[10px] font-medium text-copper-300 transition hover:border-copper-400/60 hover:bg-copper-500/20 hover:text-white"
               >
-                {tr ? 'Odaklan →' : 'Focus →'}
+                {t('heatmap.focusBtn')}
               </button>
             )}
             <button
               type="button"
               onClick={onClose}
-              aria-label="Close category details"
+              aria-label={t('heatmap.closeDetailsAria')}
               className={`inline-grid place-items-center rounded leading-none text-slate-400 transition hover:bg-white/10 hover:text-white ${isSheet ? 'h-7 w-7 text-sm' : 'h-5 w-5 text-xs'}`}
             >
               ×
@@ -272,9 +286,9 @@ const HeatmapCategoryPanel = memo(forwardRef<HeatmapCategoryPanelHandle, Props>(
             className="block border-b border-white/10 bg-white/[0.025] px-2.5 py-1 hover:bg-white/[0.045]"
           >
             <div className="flex items-center gap-2 text-[9px] leading-none text-slate-500">
-              <span>{visibleNews.publishedAt ? new Date(visibleNews.publishedAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : 'Recent'}</span>
+              <span>{visibleNews.publishedAt ? fmt.localDate(visibleNews.publishedAt) : t('common.recent')}</span>
               {visibleNews.publisher && <span className="truncate text-slate-600">· {visibleNews.publisher}</span>}
-              {visibleNews.sentiment && <span className="ml-auto shrink-0 text-copper-300">{visibleNews.sentiment}</span>}
+              {visibleNews.sentiment && <span className="ml-auto shrink-0 text-copper-300">{localizeSentimentLabel(visibleNews.sentiment, readyLocale, t)}</span>}
             </div>
             <p className="mt-0.5 line-clamp-1 text-[10.5px] leading-[1.25] text-slate-300">{visibleNews.summary || visibleNews.title}</p>
           </a>
@@ -292,16 +306,16 @@ const HeatmapCategoryPanel = memo(forwardRef<HeatmapCategoryPanelHandle, Props>(
               className="block h-full bg-white/[0.025] px-2.5 py-1 hover:bg-white/[0.045]"
             >
               <div className="flex items-center gap-1.5 text-[9px] leading-none text-slate-500">
-                <span>{visibleNews.publishedAt ? new Date(visibleNews.publishedAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : 'Recent'}</span>
+                <span>{visibleNews.publishedAt ? fmt.localDate(visibleNews.publishedAt) : t('common.recent')}</span>
                 {visibleNews.publisher && <span className="truncate text-slate-600">· {visibleNews.publisher}</span>}
-                {visibleNews.sentiment && <span className="ml-auto shrink-0 text-copper-300">{visibleNews.sentiment}</span>}
+                {visibleNews.sentiment && <span className="ml-auto shrink-0 text-copper-300">{localizeSentimentLabel(visibleNews.sentiment, readyLocale, t)}</span>}
               </div>
               <p className="mt-0.5 line-clamp-2 text-[10.5px] leading-[1.25] text-slate-300">{visibleNews.summary || visibleNews.title}</p>
             </a>
           ) : context ? (
             <div className="flex h-full items-center gap-1.5 bg-white/[0.018] px-2.5 text-[10px] text-slate-500" role="status">
               <span aria-hidden="true" className="text-copper-400">✧</span>
-              <span className="truncate">{tr ? `${activeLeaf ? activeLeaf.name : categoryName} için güncel haber yok.` : `No recent news is available for ${activeLeaf ? activeLeaf.name : categoryName}.`}</span>
+              <span className="truncate">{t('heatmap.noRecentNews', { name: activeLeaf ? activeLeaf.name : localizedCategoryName })}</span>
             </div>
           ) : (
             <div aria-hidden="true" className="flex h-full flex-col justify-center gap-1.5 bg-white/[0.018] px-2.5 py-1">
@@ -316,12 +330,12 @@ const HeatmapCategoryPanel = memo(forwardRef<HeatmapCategoryPanelHandle, Props>(
         <div className={`grid grid-cols-[minmax(0,1fr)_64px_52px_54px] items-center gap-1.5 border-b border-white/10 bg-white/[0.045] px-2.5 ${isSheet ? 'py-1' : 'py-1.5'}`} data-testid="selected-stock">
           <div className="min-w-0">
             <strong className={`block truncate font-bold leading-none tracking-wide text-white ${isSheet ? 'text-xs' : 'text-[13px]'}`}>{activeLeaf.name}</strong>
-            <span className="mt-0.5 block truncate text-[9px] leading-none text-slate-400" title={activeLeaf.shortName || activeLeaf.instrumentType || 'Instrument'}>{activeLeaf.shortName || activeLeaf.instrumentType || 'Instrument'}</span>
+            <span className="mt-0.5 block truncate text-[9px] leading-none text-slate-400" title={activeLeaf.shortName || activeLeaf.instrumentType || t('heatmap.instrument')}>{activeLeaf.shortName || activeLeaf.instrumentType || t('heatmap.instrument')}</span>
           </div>
           <Sparkline values={activeLeaf.sparkline} positive={(activeLeaf.changePercent || 0) >= 0} width={64} height={isSheet ? 16 : 20} />
-          <div className="text-right font-mono text-xs tabular-nums text-slate-100">{activeLeaf.price == null ? '—' : activeLeaf.price.toFixed(activeLeaf.price < 10 ? 3 : 2)}</div>
+          <div className="text-right font-mono text-xs tabular-nums text-slate-100">{activeLeaf.price == null ? '—' : fmt.num(activeLeaf.price, activeLeaf.price < 10 ? 3 : 2, { useGrouping: false })}</div>
           <div className={`text-right font-mono text-xs font-bold tabular-nums ${(activeLeaf.changePercent || 0) > 0 ? 'text-emerald-400' : (activeLeaf.changePercent || 0) < 0 ? 'text-rose-400' : 'text-slate-400'}`}>
-            {(activeLeaf.changePercent || 0) > 0 ? '+' : ''}{(activeLeaf.changePercent || 0).toFixed(2)}%
+            {fmt.pct(activeLeaf.changePercent || 0, 2, { signed: true, isRatio: false })}
           </div>
         </div>
       )}
@@ -338,7 +352,7 @@ const HeatmapCategoryPanel = memo(forwardRef<HeatmapCategoryPanelHandle, Props>(
         }}
       >
         {peers.length === 0 ? (
-          <p className="px-2.5 py-2 text-[10px] text-slate-500">{tr ? 'Bu kategoride başka benzer şirket yok.' : 'No additional peers in this category.'}</p>
+          <p className="px-2.5 py-2 text-[10px] text-slate-500">{t('heatmap.noPeers')}</p>
         ) : (
           <div className="relative" style={{ height: virtualized ? peers.length * rowHeight : 'auto' }}>
             {visible.map((item, index) => (

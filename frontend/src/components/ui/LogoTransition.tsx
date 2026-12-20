@@ -3,6 +3,7 @@ import { Link, useLocation, useNavigate, type LinkProps } from 'react-router-dom
 import { useReducedMotion } from 'framer-motion';
 import { BrandMark } from './BrandMark';
 import { playObservatoryDisperse, playObservatoryTransition } from '../../utils/cosmicVision';
+import { usePreferences } from '../../contexts/PreferencesContext';
 
 const preloadAtmosphere = () => import('./TerraAtmosphere');
 const TransitionAtmosphere = lazy(() => preloadAtmosphere().then(module => ({ default: module.TerraAtmosphere })));
@@ -183,6 +184,7 @@ function get2dContext(canvas: HTMLCanvasElement): CanvasRenderingContext2D | nul
 }
 
 export function LogoTransitionProvider({ children }: { children: ReactNode }) {
+  const { t } = usePreferences();
   const navigate = useNavigate();
   const { pathname, key } = useLocation();
   const reducedMotionPreference = useReducedMotion();
@@ -443,7 +445,7 @@ export function LogoTransitionProvider({ children }: { children: ReactNode }) {
 
   return <TransitionContext.Provider value={startTransition}>
     {children}
-    {active && <div className={`cm-logo-transition cm-logo-transition--${phase}${targetKind === 'dashboard' ? ' cm-logo-transition--persist-galaxy' : ''}${reducedMotion ? ' cm-logo-transition--reduced' : ''}`} role="status" aria-live="polite" aria-label="Opening CopperMind workspace">
+    {active && <div className={`cm-logo-transition cm-logo-transition--${phase}${targetKind === 'dashboard' ? ' cm-logo-transition--persist-galaxy' : ''}${reducedMotion ? ' cm-logo-transition--reduced' : ''}`} role="status" aria-live="polite" aria-label={t('common.openingWorkspace')}>
       {targetKind === 'dashboard' && phase !== 'scatter' && phase !== 'assemble'
         ? <Suspense fallback={null}><TransitionAtmosphere className="cm-terra-atmosphere--transition"/></Suspense>
         : null}

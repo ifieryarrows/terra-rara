@@ -11,6 +11,7 @@ import {
 import clsx from 'clsx';
 import type { CuprumChoice } from '../utils/cuprumDialogue';
 import { playCuprumSpeakBlip, playCuprumTap } from '../utils/cosmicVision';
+import { usePreferences } from '../contexts/PreferencesContext';
 
 const useIsomorphicLayoutEffect =
   typeof window !== 'undefined' ? useLayoutEffect : useEffect;
@@ -187,6 +188,7 @@ export const CuprumSpeechBubble = forwardRef<HTMLDivElement, CuprumSpeechBubbleP
     },
     ref,
   ) {
+    const { t } = usePreferences();
     const rawSpeech = speech.trim();
     const stageMatch = rawSpeech.match(/^\s*\*\((.*?)\)\*\s*|^\s*\*(.*?)\*\s*/);
     const text = stageMatch ? rawSpeech.slice(stageMatch[0].length).trim() : rawSpeech;
@@ -395,7 +397,7 @@ export const CuprumSpeechBubble = forwardRef<HTMLDivElement, CuprumSpeechBubbleP
         ref={ref}
         id="cuprum-bubble"
         role="region"
-        aria-label={mode === 'dialogue' ? 'Cuprum conversation' : 'Cuprum is speaking'}
+        aria-label={mode === 'dialogue' ? t('cuprum.bubbleDialogueAria') : t('cuprum.bubbleIdleAria')}
         tabIndex={-1}
         className={clsx(
           'cm-cuprum-bubble',
@@ -433,7 +435,7 @@ export const CuprumSpeechBubble = forwardRef<HTMLDivElement, CuprumSpeechBubbleP
               type="button"
               className="cm-cuprum-dismiss"
               data-cm-click-sound="off"
-              aria-label="Close conversation"
+              aria-label={t('cuprum.closeConvAria')}
               onClick={(event) => {
                 event.stopPropagation();
                 void playCuprumTap({ volume: 0.36 }).catch(() => {});
@@ -457,7 +459,7 @@ export const CuprumSpeechBubble = forwardRef<HTMLDivElement, CuprumSpeechBubbleP
           </p>
 
           {mode === 'dialogue' && choices && choices.length > 0 && (
-            <div className="cm-cuprum-choices" role="group" aria-label="Your reply">
+            <div className="cm-cuprum-choices" role="group" aria-label={t('cuprum.replyGroupAria')}>
               {choices.map((choice, index) => (
                 <button
                   key={choice.id}

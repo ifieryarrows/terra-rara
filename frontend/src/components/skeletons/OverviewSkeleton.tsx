@@ -37,7 +37,7 @@ export function OverviewSkeleton() {
         <div className="cm-entity-row-1">
           <div className="cm-entity-identity">
             <div className="cm-entity-title-group">
-              <span className="cm-entity-title cm-display-serif">COMEX Copper</span>
+              <span className="cm-entity-title cm-display-serif">{t('header.entityTitle')}</span>
               <span className="cm-entity-ticker">HG=F · USD/lb</span>
             </div>
             <div className="cm-entity-spot">

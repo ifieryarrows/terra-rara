@@ -141,11 +141,11 @@ describe('dashboard upgrades', () => {
     });
     expect(screen.getAllByText('Gold').length).toBeGreaterThanOrEqual(1);
 
-    // Switch EN -> TR
+    // Switch EN -> TR (async lazy-loaded TR chunk)
     fireEvent.click(screen.getByRole('button', { name: 'Switch language' }));
     expect(document.documentElement.lang).toBe('tr');
-    expect(screen.getByRole('tab', { name: '5G Masa' })).toBeInTheDocument();
-    expect(screen.getByText('5 Günlük Karar Bileti')).toBeInTheDocument();
+    expect(await screen.findByRole('tab', { name: '5G Masa' })).toBeInTheDocument();
+    expect(await screen.findByText('5 Günlük Karar Bileti')).toBeInTheDocument();
 
     // Switch Theme obsidian -> paper
     fireEvent.click(screen.getByRole('button', { name: 'Tema değiştir' }));

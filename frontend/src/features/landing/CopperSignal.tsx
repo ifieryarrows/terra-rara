@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef } from 'react';
 import { motion, useMotionValue, useReducedMotion, useSpring, useTransform, type MotionValue } from 'framer-motion';
 import { BrandMark } from '../../components/ui/BrandMark';
+import { usePreferences } from '../../contexts/PreferencesContext';
 
 const cardinalTicks = [
   { x1: 210, y1: 24, x2: 210, y2: 36 },
@@ -12,6 +13,7 @@ const cardinalTicks = [
 const TILT_SPRING = { stiffness: 120, damping: 20, mass: 0.65 };
 
 export function CopperSignal({ progress }: { progress?: MotionValue<number> }) {
+  const { t } = usePreferences();
   const id = useId().replace(/:/g, '');
   const stageRef = useRef<HTMLDivElement>(null);
   const reducedMotion = useReducedMotion();
@@ -99,7 +101,7 @@ export function CopperSignal({ progress }: { progress?: MotionValue<number> }) {
   return (
     <figure
       className="cm-copper-signal"
-      aria-label="Terra Rara Venus 3D emblem at the center of CopperMind market intelligence"
+      aria-label={t('landing.emblemAria')}
     >
       <div className="cm-signal-stage" ref={stageRef}>
         <motion.div
@@ -189,7 +191,7 @@ export function CopperSignal({ progress }: { progress?: MotionValue<number> }) {
         </motion.div>
       </div>
       <figcaption className="cm-signal-caption">
-        VENUS CYPRIUM · HG=F OBSERVATORY
+        {t('landing.emblemCaption')}
       </figcaption>
     </figure>
   );

@@ -58,9 +58,10 @@ function prefetchWorkspaceRoutes() {
 }
 
 function WorkspacePageSkeleton() {
+  const { t } = usePreferences();
   return (
-    <div className="cm-workspace-page-skeleton" role="status" aria-busy="true" aria-label="Loading page">
-      <span className="sr-only">Loading page.</span>
+    <div className="cm-workspace-page-skeleton" role="status" aria-busy="true" aria-label={t('common.loadingPage')}>
+      <span className="sr-only">{t('common.loadingPageSr')}</span>
       <div className="cm-state-skeleton" aria-hidden="true"><span /><span /><span /></div>
     </div>
   );
@@ -107,8 +108,8 @@ const RailSoundButton = memo(function RailSoundButton() {
       data-cm-click-sound="off"
       onClick={handleToggleSound}
       aria-pressed={soundOn}
-      aria-label={soundOn ? 'Mute observatory ambient sound' : 'Enable observatory ambient sound'}
-      title={soundOn ? 'Sound on' : 'Sound muted'}
+      aria-label={soundOn ? t('nav.soundMuteAria') : t('nav.soundEnableAria')}
+      title={soundOn ? t('nav.soundOnTitle') : t('nav.soundMutedTitle')}
     >
       {soundOn ? <Volume2 size={15} aria-hidden="true" /> : <VolumeX size={15} aria-hidden="true" />}
       <span className="cm-rail-util-label">{soundOn ? t('nav.sound') : t('nav.muted')}</span>
@@ -241,11 +242,11 @@ function AppShellContent() {
     <div className="cm-workspace cm-workspace--rail">
       <a className="cm-skip" href="#main-content">{t('nav.skip')}</a>
 
-      <aside className="cm-rail" aria-label="Primary navigation">
+      <aside className="cm-rail" aria-label={t('nav.primaryAria')}>
         <Link
           to="/"
           className="cm-rail-brand"
-          aria-label="CopperMind Terra Rara home"
+          aria-label={t('nav.brandHomeAria')}
           title="CopperMind Terra Rara"
         >
           <BrandMark size={26} variant="primary" />
@@ -259,8 +260,8 @@ function AppShellContent() {
             className={clsx('cm-rail-util cm-rail-util--cuprum', cuprumOpen && 'is-active')}
             onClick={handleToggleCuprum}
             aria-pressed={cuprumOpen}
-            aria-label="Toggle Cuprum companion"
-            title={cuprumOpen ? 'Close Cuprum companion' : 'Open Cuprum companion'}
+            aria-label={t('nav.cuprumToggleAria')}
+            title={cuprumOpen ? t('nav.cuprumCloseTitle') : t('nav.cuprumOpenTitle')}
           >
             <span className="cm-rail-cuprum-icon" aria-hidden="true">
               <Sparkles size={15} />
@@ -273,8 +274,8 @@ function AppShellContent() {
             type="button"
             className="cm-rail-util cm-rail-util--cmdk"
             onClick={handleOpenPalette}
-            aria-label="Open command palette"
-            title="Command palette (Ctrl+K or /)"
+            aria-label={t('nav.paletteAria')}
+            title={t('nav.paletteTitle')}
           >
             <Search size={15} aria-hidden="true" />
             <kbd className="cm-rail-kbd">⌘K</kbd>

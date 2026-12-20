@@ -11,6 +11,9 @@ import {
   stopLandingVoyageAudio,
   updateLandingVoyageScroll,
 } from './landingVoyageAudio';
+import { usePreferences } from '../../contexts/PreferencesContext';
+import type { LocaleFormatters } from '../../i18n/format';
+import type { TranslationKey } from '../../i18n/locales/en';
 
 export type CosmicHudProps = {
   progress: MotionValue<number>;
@@ -19,14 +22,14 @@ export type CosmicHudProps = {
 
 const RETICLE_STOPS = [0, 0.24, 0.43, 0.66, 0.79, 0.86, 0.97] as const;
 
-const MAJOR_STOPS = [
-  { label: 'VENUS · 2D', topPct: 6 },
-  { label: 'LIGHT-YEARS', topPct: 26 },
-  { label: 'LIGHT-MIN', topPct: 48 },
-  { label: '0.72 AU', topPct: 68 },
-  { label: 'VENUS FLYBY', topPct: 79 },
-  { label: 'MILKY WAY', topPct: 92 },
-] as const;
+const MAJOR_STOPS: readonly { labelKey: TranslationKey; topPct: number }[] = [
+  { labelKey: 'hud.stopVenus2d', topPct: 6 },
+  { labelKey: 'hud.stopLightYears', topPct: 26 },
+  { labelKey: 'hud.stopLightMin', topPct: 48 },
+  { labelKey: 'hud.stopAu', topPct: 68 },
+  { labelKey: 'hud.stopFlyby', topPct: 79 },
+  { labelKey: 'hud.stopMilkyWay', topPct: 92 },
+];
 
 const TICKS = Array.from({ length: 41 }, (_, i) => i);
 
@@ -41,74 +44,79 @@ const TICKS = Array.from({ length: 41 }, (_, i) => i);
  * p = 0.86 -> 26 THOUSAND LY (Milky Way Barred Spiral Core emergence)
  * p = 1.00 -> 105 THOUSAND LY (Full Milky Way Galactic Observatory scale)
  */
-function formatCosmicScale(p: number): { num: string; unit: string } {
+function formatCosmicScale(
+  p: number,
+  t: (key: TranslationKey) => string,
+  fmt: LocaleFormatters,
+): { num: string; unit: string } {
   if (p < 0.18) {
-    const t = Math.max(0, p / 0.18);
-    const val = 26 - t * 8;
-    const str = val.toFixed(1);
+    const tt = Math.max(0, p / 0.18);
+    const val = 26 - tt * 8;
+    const isInt = Math.abs(val - Math.round(val)) < 0.05;
     return {
-      num: str.endsWith('.0') ? str.slice(0, -2) : str,
-      unit: 'THOUSAND LY',
+      num: isInt ? fmt.int(Math.round(val)) : fmt.num(val, 1),
+      unit: t('hud.unitThousandLy'),
     };
   }
   if (p < 0.39) {
-    const t = (p - 0.18) / (0.39 - 0.18);
-    const val = 18 - t * 13.8;
+    const tt = (p - 0.18) / (0.39 - 0.18);
+    const val = 18 - tt * 13.8;
     return {
-      num: val.toFixed(1),
-      unit: 'LIGHT-YEARS',
+      num: fmt.num(val, 1),
+      unit: t('hud.unitLightYears'),
     };
   }
   if (p < 0.59) {
-    const t = (p - 0.39) / (0.59 - 0.39);
-    const val = 14.2 - t * 8.2;
+    const tt = (p - 0.39) / (0.59 - 0.39);
+    const val = 14.2 - tt * 8.2;
     return {
-      num: val.toFixed(1),
-      unit: 'LIGHT-MIN',
+      num: fmt.num(val, 1),
+      unit: t('hud.unitLightMin'),
     };
   }
   if (p < 0.74) {
-    const t = (p - 0.59) / (0.74 - 0.59);
-    const val = 5.73 * Math.pow(0.72 / 5.73, t);
+    const tt = (p - 0.59) / (0.74 - 0.59);
+    const val = 5.73 * Math.pow(0.72 / 5.73, tt);
     return {
-      num: val.toFixed(2),
-      unit: 'AU',
+      num: fmt.num(val, 2),
+      unit: t('hud.unitAu'),
     };
   }
   if (p < 0.80) {
-    const t = (p - 0.74) / (0.80 - 0.74);
-    const val = 0.72 * Math.pow(0.001 / 0.72, t);
+    const tt = (p - 0.74) / (0.80 - 0.74);
+    const val = 0.72 * Math.pow(0.001 / 0.72, tt);
     return {
-      num: val >= 0.05 ? val.toFixed(2) : val.toFixed(3),
-      unit: 'AU',
+      num: fmt.num(val, val >= 0.05 ? 2 : 3),
+      unit: t('hud.unitAu'),
     };
   }
   if (p <= 0.835) {
-    const t = (p - 0.80) / (0.835 - 0.80);
-    const km = Math.round(149598 * Math.pow(12104 / 149598, t));
+    const tt = (p - 0.80) / (0.835 - 0.80);
+    const km = Math.round(149598 * Math.pow(12104 / 149598, tt));
     return {
-      num: km.toLocaleString('en-US'),
-      unit: 'KM',
+      num: fmt.int(km),
+      unit: t('hud.unitKm'),
     };
   }
   if (p < 0.86) {
-    const t = (p - 0.835) / (0.86 - 0.835);
-    const kly = 0.2 + (26 - 0.2) * (t * t * (3 - 2 * t));
+    const tt = (p - 0.835) / (0.86 - 0.835);
+    const kly = 0.2 + (26 - 0.2) * (tt * tt * (3 - 2 * tt));
     return {
-      num: kly < 10 ? kly.toFixed(1) : String(Math.round(kly)),
-      unit: 'THOUSAND LY',
+      num: kly < 10 ? fmt.num(kly, 1) : fmt.int(Math.round(kly)),
+      unit: t('hud.unitThousandLy'),
     };
   }
-  const t = Math.min(1, Math.max(0, (p - 0.86) / 0.14));
-  const eased = 1 - Math.pow(1 - t, 2);
+  const tt = Math.min(1, Math.max(0, (p - 0.86) / 0.14));
+  const eased = 1 - Math.pow(1 - tt, 2);
   const kly = Math.round(26 + (105 - 26) * eased);
   return {
-    num: kly.toLocaleString('en-US'),
-    unit: 'THOUSAND LY',
+    num: fmt.int(kly),
+    unit: t('hud.unitThousandLy'),
   };
 }
 
 export function CosmicHud({ progress, onStepToProgress }: CosmicHudProps) {
+  const { t, fmt } = usePreferences();
   const [soundActive, toggleSound] = useObservatorySfx();
   const voyageStartedRef = useRef(false);
 
@@ -179,7 +187,7 @@ export function CosmicHud({ progress, onStepToProgress }: CosmicHudProps) {
     const lastStopOpacities = MAJOR_STOPS.map(() => '');
 
     const updateScale = (p: number) => {
-      const { num, unit } = formatCosmicScale(p);
+      const { num, unit } = formatCosmicScale(p, t, fmt);
       if (num !== lastNum && rulerNumberRef.current) {
         rulerNumberRef.current.textContent = num;
         lastNum = num;
@@ -210,7 +218,7 @@ export function CosmicHud({ progress, onStepToProgress }: CosmicHudProps) {
     return () => {
       unsubscribe();
     };
-  }, [progress]);
+  }, [progress, t, fmt]);
 
   const handleReticleClick = () => {
     void playObservatoryChime();
@@ -220,12 +228,12 @@ export function CosmicHud({ progress, onStepToProgress }: CosmicHudProps) {
   };
 
   return (
-    <div className="cm-cosmic-hud-container" aria-label="Observatory Cosmic HUD">
+    <div className="cm-cosmic-hud-container" aria-label={t('hud.aria')}>
       {/* 1. Minimal Top-Right Ambient Audio Control */}
       <div
         className="cm-cosmic-hud-top"
         role="toolbar"
-        aria-label="Observatory sensory controls"
+        aria-label={t('hud.controlsAria')}
       >
         <button
           type="button"
@@ -246,14 +254,14 @@ export function CosmicHud({ progress, onStepToProgress }: CosmicHudProps) {
             }
           }}
           aria-pressed={soundActive}
-          aria-label={`Observatory sound effects ${soundActive ? 'on' : 'off'}`}
+          aria-label={soundActive ? t('hud.soundAriaOn') : t('hud.soundAriaOff')}
         >
           {soundActive ? (
             <Volume2 size={13} aria-hidden="true" />
           ) : (
             <VolumeX size={13} aria-hidden="true" />
           )}
-          <span>SOUND: {soundActive ? 'ON' : 'OFF'}</span>
+          <span>{soundActive ? t('hud.soundOn') : t('hud.soundOff')}</span>
         </button>
       </div>
 
@@ -266,14 +274,14 @@ export function CosmicHud({ progress, onStepToProgress }: CosmicHudProps) {
         <div className="cm-cosmic-ruler-rail-wrap">
           {MAJOR_STOPS.map((stop, i) => (
             <span
-              key={stop.label}
+              key={stop.labelKey}
               ref={el => {
                 stopRefs.current[i] = el;
               }}
               className="cm-cosmic-ruler-stop"
               style={{ top: `${stop.topPct}%` }}
             >
-              {stop.label}
+              {t(stop.labelKey)}
             </span>
           ))}
 
@@ -297,8 +305,8 @@ export function CosmicHud({ progress, onStepToProgress }: CosmicHudProps) {
               >
                 <div className="cm-cosmic-ruler-notch-group">
                   <div className="cm-cosmic-ruler-readout">
-                    <span ref={rulerNumberRef} className="cm-cosmic-ruler-num">26</span>
-                    <span ref={rulerUnitRef} className="cm-cosmic-ruler-unit">THOUSAND LY</span>
+                    <span ref={rulerNumberRef} className="cm-cosmic-ruler-num">{fmt.int(26)}</span>
+                    <span ref={rulerUnitRef} className="cm-cosmic-ruler-unit">{t('hud.unitThousandLy')}</span>
                   </div>
                   <span className="cm-cosmic-ruler-notch" />
                 </div>
@@ -317,7 +325,7 @@ export function CosmicHud({ progress, onStepToProgress }: CosmicHudProps) {
           type="button"
           className="cm-cosmic-reticle"
           onClick={handleReticleClick}
-          aria-label="Advance to next observatory milestone"
+          aria-label={t('hud.advanceAria')}
         >
           <svg className="cm-cosmic-reticle-rings" viewBox="0 0 64 64" fill="none" aria-hidden="true">
             <circle cx="32" cy="32" r="28" stroke="currentColor" strokeWidth="1" strokeDasharray="3 3" opacity="0.38" />

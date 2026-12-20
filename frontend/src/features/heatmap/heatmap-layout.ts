@@ -4,6 +4,11 @@ import {
   treemapResquarify,
   type HierarchyRectangularNode,
 } from 'd3-hierarchy';
+import {
+  formatPercent,
+  formatPrice as formatLocalePrice,
+  type Locale,
+} from '../../i18n/format';
 
 export interface HeatmapData {
   id?: string;
@@ -252,15 +257,15 @@ export function estimateTextWidthEm(text: string, trackingEm = 0): number {
   return Math.max(0, width);
 }
 
-export function formatTileChange(change: number | undefined): string {
+export function formatTileChange(change: number | undefined, locale: Locale = 'en'): string {
   const value = Number.isFinite(change) ? (change as number) : 0;
-  return `${value > 0 ? '+' : ''}${value.toFixed(2)}%`;
+  return formatPercent(locale, value, 2, { signed: true, isRatio: false });
 }
 
-export function formatTilePrice(price: number | null | undefined): string | null {
+export function formatTilePrice(price: number | null | undefined, locale: Locale = 'en'): string | null {
   if (price == null || !Number.isFinite(price)) return null;
   const digits = Math.abs(price) < 1 ? 4 : 2;
-  return `$${price.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits })}`;
+  return formatLocalePrice(locale, price, digits);
 }
 
 function cellPadding(width: number, height: number): number {

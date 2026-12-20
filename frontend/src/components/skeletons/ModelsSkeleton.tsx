@@ -1,17 +1,19 @@
 import type { ReactNode } from 'react';
 import '../../design/evidence.css';
+import { usePreferences } from '../../contexts/PreferencesContext';
 import { PageHeader } from '../ui/PageHeader';
 import { SectionHeader } from '../ui/SectionHeader';
 import { SkeletonBone } from './SkeletonBone';
 
 export function ModelsSkeleton({ header }: { header?: ReactNode }) {
+  const { t } = usePreferences();
   const fallbackHeader = (
     <PageHeader
-      eyebrow="02 / MODEL INTELLIGENCE"
-      title="TFT-ASRO Model"
+      eyebrow={t('models.eyebrow')}
+      title={t('models.title')}
       description={
         <>
-          Weekly strategy, daily diagnostics and the evidence behind each forecast.
+          {t('models.desc')}
           <span className="block mt-1">
             <SkeletonBone className="w-64 h-3.5 inline-block" />
           </span>
@@ -27,9 +29,9 @@ export function ModelsSkeleton({ header }: { header?: ReactNode }) {
       role="status"
       aria-busy="true"
       aria-live="polite"
-      aria-label="Loading model intelligence"
+      aria-label={t('skeleton.loadingModels')}
     >
-      <span className="sr-only">Retrieving the available checkpoint and validation metrics.</span>
+      <span className="sr-only">{t('skeleton.srModels')}</span>
       {header ?? fallbackHeader}
 
       {/* Model Card intro & Checkpoint Spec Sheet placeholder */}
@@ -60,19 +62,19 @@ export function ModelsSkeleton({ header }: { header?: ReactNode }) {
       {/* Primary Horizon (5D) Blocking Gate Cards + Secondary Stability Strip (8 cards) */}
       <section>
         <SectionHeader
-          eyebrow="PRIMARY / 5 TRADING DAYS"
-          title="Weekly strategy"
-          description="Read the five-day cumulative forecast first. Weekly risk ratios use √52 annualization."
+          eyebrow={t('models.primaryEyebrow')}
+          title={t('models.primaryTitle')}
+          description={t('models.primaryDescShort')}
         />
         <div className="cm-ev-frame" aria-hidden="true">
           <div className="cm-ev-hairline-grid cm-ev-hairline-grid--cols-3">
             {[
-              'Weekly Directional Accuracy',
-              'Weekly Sharpe Ratio',
-              'Weekly PI80 Coverage',
-              'Weekly Magnitude Ratio',
-              'Weekly MAE vs Naive',
-              'Weekly Sign Balance',
+              t('models.weeklyDa'),
+              t('models.weeklySharpe'),
+              t('models.weeklyPi80'),
+              t('models.weeklyMr'),
+              t('models.weeklyMae'),
+              t('models.weeklySignBalance'),
             ].map((label, idx) => (
               <div key={idx} className="cm-metric">
                 <p className="cm-metric-label">{label}</p>
@@ -88,7 +90,7 @@ export function ModelsSkeleton({ header }: { header?: ReactNode }) {
           </div>
           <div className="cm-ev-band">
             <div className="cm-metric-grid cm-ev-hairline-grid cm-ev-hairline-grid--cols-2">
-              {['Weekly Sortino Ratio', 'Weekly Tail Capture'].map((label, idx) => (
+              {[t('models.weeklySortino'), t('models.weeklyTail')].map((label, idx) => (
                 <div key={idx} className="cm-metric">
                   <p className="cm-metric-label">{label}</p>
                   <p className="cm-metric-value">
@@ -107,23 +109,23 @@ export function ModelsSkeleton({ header }: { header?: ReactNode }) {
       {/* Single-Step Diagnostics (T+1) — closed by default to avoid CLS */}
       <details className="cm-data-disclosure cm-diagnostics">
         <summary>
-          <span>Daily diagnostics <small>T+1 · single-step evidence</small></span>
+          <span>{t('models.dailySummaryTitle')} <small>{t('models.dailySummaryMeta')}</small></span>
           <span aria-hidden="true">+</span>
         </summary>
         <p className="cm-section-description mb-3">
-          These metrics describe the daily path. Daily risk ratios use √252 annualization; evaluate them separately from the weekly strategy above.
+          {t('models.dailyDescShort')}
         </p>
         <div className="cm-ev-frame" aria-hidden="true">
           <div className="cm-metric-grid cm-ev-hairline-grid cm-ev-hairline-grid--cols-4">
             {[
-              'Daily Directional Accuracy',
-              'Daily Sharpe Ratio',
-              'Daily Sortino Ratio',
-              'Variance Ratio',
+              t('models.dailyDa'),
+              t('models.dailySharpe'),
+              t('models.dailySortino'),
+              t('models.vr'),
               'MAE',
               'RMSE',
-              'Daily Tail Capture',
-              'Pred σ / Actual σ',
+              t('models.dailyTail'),
+              t('models.predActualStd'),
             ].map((label, idx) => (
               <div key={idx} className="cm-metric">
                 <p className="cm-metric-label">{label}</p>
@@ -142,8 +144,8 @@ export function ModelsSkeleton({ header }: { header?: ReactNode }) {
       {/* Feature Importance Placeholder */}
       <section>
         <SectionHeader
-          title="Model inputs"
-          description="Relative feature importance from the published model. Importance describes model use, not a causal effect on price."
+          title={t('evidence.inputsTitle')}
+          description={t('evidence.inputsDesc')}
         />
         <div className="cm-ev-frame" aria-hidden="true">
           {[95, 78, 62, 45, 30].map((pct, idx) => (
@@ -164,7 +166,7 @@ export function ModelsSkeleton({ header }: { header?: ReactNode }) {
       </section>
 
       <details className="cm-data-disclosure">
-        <summary>Training configuration</summary>
+        <summary>{t('models.trainingConfig')}</summary>
       </details>
     </div>
   );

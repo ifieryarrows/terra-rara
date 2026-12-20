@@ -2,6 +2,7 @@ import { memo, useState } from 'react';
 import clsx from 'clsx';
 import { Sparkles } from 'lucide-react';
 import { usePreferences } from '../../contexts/PreferencesContext';
+import { hasTranslationKey } from '../../i18n/translations';
 import { CHANGELOG_ENTRIES } from './changelogData';
 
 /** Four-point star glyph matching Anthropic-inspired starlit obsidian dots. */
@@ -24,7 +25,7 @@ function StarDot({ active }: { active: boolean }) {
 }
 
 export const ChangelogTimeline = memo(function ChangelogTimeline() {
-  const { locale } = usePreferences();
+  const { readyLocale, t } = usePreferences();
   const [activeId, setActiveId] = useState<string>(CHANGELOG_ENTRIES[0].id);
 
   const handleSelectEntry = (id: string) => {
@@ -65,14 +66,18 @@ export const ChangelogTimeline = memo(function ChangelogTimeline() {
                 <div className="cm-cl-meta cm-tabular">
                   <time dateTime={entry.date}>{entry.date}</time>
                   <span className="cm-cl-ver cm-mono">{entry.version}</span>
-                  <span className="cm-cl-cat">{entry.category}</span>
+                  <span className="cm-cl-cat">
+                    {hasTranslationKey(`changelog.cat.${entry.category}`)
+                      ? t(`changelog.cat.${entry.category}`)
+                      : entry.category}
+                  </span>
                 </div>
 
-                <h2 className="cm-cl-title cm-display-serif">{entry.title[locale]}</h2>
-                <p className="cm-cl-summary">{entry.summary[locale]}</p>
+                <h2 className="cm-cl-title cm-display-serif">{entry.title[readyLocale]}</h2>
+                <p className="cm-cl-summary">{entry.summary[readyLocale]}</p>
 
                 <ul className="cm-cl-bullets">
-                  {entry.bullets[locale].map((item, idx) => (
+                  {entry.bullets[readyLocale].map((item, idx) => (
                     <li key={idx}>
                       <span>{item.text}</span>
                       {item.code && <code className="cm-cl-code cm-mono">{item.code}</code>}
@@ -86,10 +91,10 @@ export const ChangelogTimeline = memo(function ChangelogTimeline() {
       </div>
 
       {/* Anthropic-style sticky right-hand date index */}
-      <aside className="cm-cl-toc" aria-label={locale === 'tr' ? 'Sürüm tarihleri' : 'Release dates'}>
+      <aside className="cm-cl-toc" aria-label={t('changelog.datesAria')}>
         <div className="cm-cl-toc__head">
           <Sparkles size={12} aria-hidden="true" />
-          <span>{locale === 'tr' ? 'Sürüm Geçmişi' : 'Release Log'}</span>
+          <span>{t('changelog.heading')}</span>
         </div>
         <nav>
           {CHANGELOG_ENTRIES.map((entry) => {

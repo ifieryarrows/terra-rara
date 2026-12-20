@@ -11,25 +11,40 @@ import { ParticleWorld, type ParticleQuality } from './ParticleWorld';
 import { CosmicHud } from './CosmicHud';
 import { createCinematicSceneStepper, isMacPlatform, type CinematicSceneGeometry } from './cinematic-scroll';
 import { useCinematicEntryReveal } from './cinematic-entry';
+import { usePreferences } from '../../contexts/PreferencesContext';
+import type { TranslationKey } from '../../i18n/locales/en';
 import './cinematic.css';
 
-const beats = [
+interface CinematicBeatDef {
+  id: 'market' | 'news' | 'forecast';
+  number: string;
+  labelKey: TranslationKey;
+  title1Key: TranslationKey;
+  title2Key: TranslationKey;
+  textKey: TranslationKey;
+  tagKeys: readonly TranslationKey[];
+  linkKey: TranslationKey;
+  to: string;
+  center: number;
+}
+
+const beats: readonly CinematicBeatDef[] = [
   {
-    id: 'market', number: '01', label: 'FUNDAMENTALS & MACRO', title: <>Start with the<br/>bigger picture.</>,
-    text: 'Five physical and macro pillars—LME scarcity, China demand, USD, and cross-asset flow—anchor the structural cycle.',
-    tags: ['5-Pillar Copper Radar', '20D / 60D / 120D Committee'], link: 'Explore fundamentals & macro', to: '/dashboard?tab=macro', center: .25,
+    id: 'market', number: '01', labelKey: 'landing.beat1.label', title1Key: 'landing.beat1.title1', title2Key: 'landing.beat1.title2',
+    textKey: 'landing.beat1.text',
+    tagKeys: ['landing.beat1.tag1', 'landing.beat1.tag2'], linkKey: 'landing.beat1.link', to: '/dashboard?tab=macro', center: .25,
   },
   {
-    id: 'news', number: '02', label: 'NEWS & CATALYSTS', title: <>See the signal<br/>behind the story.</>,
-    text: 'Watch a headline become tone, impact and rationale.',
-    tags: ['Tone scoring', 'LLM rationale', 'Cuprum brief'], link: 'Read news & catalysts', to: '/dashboard?tab=news', center: .5,
+    id: 'news', number: '02', labelKey: 'landing.beat2.label', title1Key: 'landing.beat2.title1', title2Key: 'landing.beat2.title2',
+    textKey: 'landing.beat2.text',
+    tagKeys: ['landing.beat2.tag1', 'landing.beat2.tag2', 'landing.beat2.tag3'], linkKey: 'landing.beat2.link', to: '/dashboard?tab=news', center: .5,
   },
   {
-    id: 'forecast', number: '03', label: '5D TACTICAL DESK', title: <>See the range.<br/>Keep the uncertainty.</>,
-    text: 'See the forecast range alongside the last close.',
-    tags: ['5D Asymmetric CQR', 'Tactical v8 · HAR-YZ'], link: 'Examine 5D desk', to: '/dashboard', center: .75,
+    id: 'forecast', number: '03', labelKey: 'landing.beat3.label', title1Key: 'landing.beat3.title1', title2Key: 'landing.beat3.title2',
+    textKey: 'landing.beat3.text',
+    tagKeys: ['landing.beat3.tag1', 'landing.beat3.tag2'], linkKey: 'landing.beat3.link', to: '/dashboard', center: .75,
   },
-] as const;
+];
 
 const ANCHOR_PROGRESS: Record<string, number> = {
   '#market': .24,
@@ -88,6 +103,7 @@ function DashboardComposition({ progress }: { progress: MotionValue<number> }) {
 }
 
 function HeroCopy({ progress, onNavigateAnchor }: { progress: MotionValue<number>; onNavigateAnchor: (event: MouseEvent<HTMLAnchorElement>) => void }) {
+  const { t } = usePreferences();
   const opacity = useTransform(progress, [0, .08, .165], [1, 1, 0]);
   const y = useTransform(progress, [0, .165], [0, -40]);
   const visibility = useTransform(opacity, value => value > .003 ? 'visible' : 'hidden');
@@ -95,16 +111,17 @@ function HeroCopy({ progress, onNavigateAnchor }: { progress: MotionValue<number
   const blockRef = useActiveVisibilityClass<HTMLDivElement>(visibility, 'cm-cinematic-copy-block--active');
   return <article className="cm-cinematic-beat cm-cinematic-hero" aria-labelledby="hero-title">
     <motion.div ref={blockRef} className="cm-cinematic-copy-block" style={{ opacity, y, visibility, pointerEvents }}>
-      <p className="cm-eyebrow cm-brand-eyebrow" data-cm-route-reveal="copy"><BrandMark size={18} variant="small"/>COPPER INTELLIGENCE / TERRA RARA</p>
-      <h1 id="hero-title" className="cm-display-serif" data-cm-route-reveal="copy">Read the market.<br/><span>See the structure.</span></h1>
-      <p className="cm-hero-description" data-cm-route-reveal="copy">Behind every copper price, a bigger picture. Market context, news intelligence, and 5-day quantile forecasts in one workspace.</p>
-      <div className="cm-hero-actions" data-cm-route-reveal="surface"><EnterWorkspaceLink className="cm-button">Enter CopperMind <ArrowUpRight size={17} aria-hidden="true"/></EnterWorkspaceLink><a href="#market" onClick={onNavigateAnchor} className="cm-discover">Follow the signal <ArrowDown size={16} aria-hidden="true"/></a></div>
-      <nav className="cm-hero-capabilities" aria-label="Explore the platform" data-cm-route-reveal="surface"><a href="#market" onClick={onNavigateAnchor}>Market</a><a href="#news" onClick={onNavigateAnchor}>News</a><a href="#forecast" onClick={onNavigateAnchor}>Forecasts</a><Link to="/validation">Validation</Link></nav>
+      <p className="cm-eyebrow cm-brand-eyebrow" data-cm-route-reveal="copy"><BrandMark size={18} variant="small"/>{t('landing.eyebrow')}</p>
+      <h1 id="hero-title" className="cm-display-serif" data-cm-route-reveal="copy">{t('landing.heroTitle1')}<br/><span>{t('landing.heroTitle2')}</span></h1>
+      <p className="cm-hero-description" data-cm-route-reveal="copy">{t('landing.heroDesc')}</p>
+      <div className="cm-hero-actions" data-cm-route-reveal="surface"><EnterWorkspaceLink className="cm-button">{t('landing.enterCta')} <ArrowUpRight size={17} aria-hidden="true"/></EnterWorkspaceLink><a href="#market" onClick={onNavigateAnchor} className="cm-discover">{t('landing.followSignal')} <ArrowDown size={16} aria-hidden="true"/></a></div>
+      <nav className="cm-hero-capabilities" aria-label={t('landing.exploreNavAria')} data-cm-route-reveal="surface"><a href="#market" onClick={onNavigateAnchor}>{t('landing.navMarket')}</a><a href="#news" onClick={onNavigateAnchor}>{t('landing.navNews')}</a><a href="#forecast" onClick={onNavigateAnchor}>{t('landing.navForecasts')}</a><Link to="/validation">{t('landing.navValidation')}</Link></nav>
     </motion.div>
   </article>;
 }
 
-function StoryCopy({ progress, beat }: { progress: MotionValue<number>; beat: typeof beats[number] }) {
+function StoryCopy({ progress, beat }: { progress: MotionValue<number>; beat: CinematicBeatDef }) {
+  const { t } = usePreferences();
   const shortNewsWindow = beat.id === 'news';
   const shortForecastWindow = beat.id === 'forecast';
   const start = shortNewsWindow ? .39 : shortForecastWindow ? .60 : .16;
@@ -122,18 +139,19 @@ function StoryCopy({ progress, beat }: { progress: MotionValue<number>; beat: ty
   const blockRef = useActiveVisibilityClass<HTMLDivElement>(visibility, 'cm-cinematic-copy-block--active');
   return <article id={beat.id} className={`cm-cinematic-beat cm-cinematic-beat--${beat.id}`} aria-labelledby={`${beat.id}-title`}>
     <motion.div ref={blockRef} className="cm-cinematic-copy-block" style={{ opacity, y, visibility, pointerEvents }}>
-      <p className="cm-eyebrow"><span>{beat.number}</span> / {beat.label}</p>
-      <motion.h2 id={`${beat.id}-title`} className="cm-display-serif" style={{ opacity: titleOpacity, y: titleY }}>{beat.title}</motion.h2>
+      <p className="cm-eyebrow"><span>{beat.number}</span> / {t(beat.labelKey)}</p>
+      <motion.h2 id={`${beat.id}-title`} className="cm-display-serif" style={{ opacity: titleOpacity, y: titleY }}>{t(beat.title1Key)}<br/>{t(beat.title2Key)}</motion.h2>
       <motion.div style={{ opacity: detailOpacity, y: detailY }}>
-        <p className="cm-story-description">{beat.text}</p>
-        <ul className="cm-story-tags">{beat.tags.map(tag => <li key={tag}>{tag}</li>)}</ul>
-        <Link to={beat.to} className="cm-story-link">{beat.link}<ArrowUpRight size={16} aria-hidden="true"/></Link>
+        <p className="cm-story-description">{t(beat.textKey)}</p>
+        <ul className="cm-story-tags">{beat.tagKeys.map(tagKey => <li key={tagKey}>{t(tagKey)}</li>)}</ul>
+        <Link to={beat.to} className="cm-story-link">{t(beat.linkKey)}<ArrowUpRight size={16} aria-hidden="true"/></Link>
       </motion.div>
     </motion.div>
   </article>;
 }
 
 function StickyWorld({ progress, releaseProgress, quality }: { progress: MotionValue<number>; releaseProgress: MotionValue<number>; quality: ParticleQuality }) {
+  const { t } = usePreferences();
   const signalOpacity = useTransform(progress, [0, .09, .18], [1, .82, 0]);
   const signalScale = useTransform(progress, [0, .14, .19], [1, 1.02, 1.06]);
   const signalY = useTransform(progress, [0, .19], [0, -18]);
@@ -142,11 +160,11 @@ function StickyWorld({ progress, releaseProgress, quality }: { progress: MotionV
   return <div className="cm-cinematic-sticky">
     <TerraAtmosphere progress={progress} interactive/>
     <div className="cm-background-typography" aria-hidden="true">
-      <BackgroundWord progress={progress} word="SIGNAL" range={[0, .025, .13, .21]}/>
-      <BackgroundWord progress={progress} word="MARKET" range={[.14, .22, .34, .43]} reverse/>
-      <BackgroundWord progress={progress} word="CONTEXT" range={[.36, .42, .56, .59]}/>
-      <BackgroundWord progress={progress} word="FORECAST" range={[.60, .64, .69, .745]} reverse/>
-      <BackgroundWord progress={progress} word="OBSERVATORY" range={[.86, .90, .95, .995]} finale/>
+      <BackgroundWord progress={progress} word={t('landing.bgWord1')} range={[0, .025, .13, .21]}/>
+      <BackgroundWord progress={progress} word={t('landing.bgWord2')} range={[.14, .22, .34, .43]} reverse/>
+      <BackgroundWord progress={progress} word={t('landing.bgWord3')} range={[.36, .42, .56, .59]}/>
+      <BackgroundWord progress={progress} word={t('landing.bgWord4')} range={[.60, .64, .69, .745]} reverse/>
+      <BackgroundWord progress={progress} word={t('landing.bgWord5')} range={[.86, .90, .95, .995]} finale/>
     </div>
     <ParticleWorld progress={progress} releaseProgress={entryRevealProgressOrFallback(releaseProgress)} quality={quality}/>
     <motion.div className="cm-cinematic-symbol" style={{ opacity: signalOpacity, visibility: signalVisibility, scale: signalScale, y: signalY }} aria-hidden="true"><div data-cm-route-reveal="surface" className="cm-cinematic-symbol-reveal"><CopperSignal progress={signalPath}/></div></motion.div>
@@ -160,6 +178,7 @@ function entryRevealProgressOrFallback(value: MotionValue<number>) {
 }
 
 export function CinematicLanding({ quality = 'high', entry }: { quality?: ParticleQuality; entry?: CinematicEntryRenderer }) {
+  const { t } = usePreferences();
   const ref = useRef<HTMLElement>(null);
   const geometryRef = useRef<CinematicSceneGeometry | null>(null);
   const isMac = isMacPlatform();
@@ -231,7 +250,7 @@ export function CinematicLanding({ quality = 'high', entry }: { quality?: Partic
       sceneStepper.dispose();
     };
   }, [measureGeometry, isMac]);
-  return <section ref={ref} id="research" className={`cm-cinematic cm-story cm-story--enhanced${isMac ? ' cm-cinematic--mac' : ''}`} aria-label="A connected copper research journey">
+  return <section ref={ref} id="research" className={`cm-cinematic cm-story cm-story--enhanced${isMac ? ' cm-cinematic--mac' : ''}`} aria-label={t('landing.journeyAria')}>
     <StickyWorld progress={scrollYProgress} releaseProgress={entryRevealProgress} quality={quality}/>
     <div className="cm-cinematic-copy">
       <HeroCopy progress={scrollYProgress} onNavigateAnchor={handleNavigateAnchor}/>

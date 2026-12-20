@@ -4,6 +4,13 @@ import clsx from 'clsx';
 import { AlertTriangle, ShieldCheck } from 'lucide-react';
 import { ViewState } from '../../components/ui/ViewState';
 import { usePreferences } from '../../contexts/PreferencesContext';
+import {
+  localizeConeWarningMessage,
+  localizeEventType,
+  localizeExhaustionMessage,
+  localizeRiskLevel,
+  localizeStance,
+} from '../../i18n/domain';
 import { resolveEffective5DCorridor } from '../forecast/chart-data';
 import { evaluateClientQualityGate } from '../forecast/ModelReliability';
 import { Tactical5DScenarioCard } from './Tactical5DScenarioCard';
@@ -18,12 +25,6 @@ import type {
 
 function finite(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value);
-}
-
-function formatSignedPct(value: number | null | undefined, digits = 2): string {
-  if (!finite(value)) return '—';
-  const pct = value * 100;
-  return `${pct >= 0 ? '+' : ''}${pct.toFixed(digits)}%`;
 }
 
 export interface Tactical5DTicketProps {
@@ -85,7 +86,9 @@ export const Tactical5DTicket = memo(function Tactical5DTicket({
   tftQualityGate,
   reliabilityUnavailable,
 }: Tactical5DTicketProps) {
-  const { t } = usePreferences();
+  const { readyLocale, t, fmt } = usePreferences();
+  const formatSignedPct = (value: number | null | undefined, digits = 2) =>
+    finite(value) ? fmt.pct(value, digits, { signed: true }) : '—';
   const m = mergedTftMetrics ?? {};
   const evaluation = evaluateClientQualityGate(m, tftQualityGate);
   const { thresholds } = evaluation;
@@ -167,7 +170,7 @@ export const Tactical5DTicket = memo(function Tactical5DTicket({
           'cm-ticket-surface',
           tftSignalDir === 'BULLISH' ? 'cm-ticket-surface--bull' : tftSignalDir === 'BEARISH' ? 'cm-ticket-surface--bear' : '',
         )}
-        aria-label="Weekly Outlook"
+        aria-label={t('ticket.weeklyAria')}
         data-cm-route-reveal="surface"
       >
         <div className="cm-ticket-surface__head">
@@ -213,10 +216,10 @@ export const Tactical5DTicket = memo(function Tactical5DTicket({
                 )}
                 {tftBaselineIsStale && (
                   <span
-                    title={`The forecast baseline close is ${tftStalenessDays} calendar days old.`}
+                    title={t('ticket.delayedTitle', { days: fmt.int(tftStalenessDays) })}
                     className="cm-stale-flag"
                   >
-                    {t('ticket.delayed')} {tftStalenessDays}d
+                    {t('ticket.delayed')} {fmt.int(tftStalenessDays)}{fmt.lower(t('chart.daySuffix'))}
                   </span>
                 )}
               </div>
@@ -224,15 +227,15 @@ export const Tactical5DTicket = memo(function Tactical5DTicket({
               <div className="cm-ticket-range-line cm-tabular">
                 {showCorridorAsPrimary && corridor ? (
                   <strong className="cm-ticket-price-range">
-                    ${corridor.zone_low_price!.toFixed(2)} – ${corridor.zone_high_price!.toFixed(2)}
+                    {fmt.price(corridor.zone_low_price!, 2)} – {fmt.price(corridor.zone_high_price!, 2)}
                   </strong>
                 ) : tftQ10Price != null && tftQ90Price != null && (
                   <strong className="cm-ticket-price-range">
-                    ${tftQ10Price.toFixed(2)} – ${tftQ90Price.toFixed(2)}
+                    {fmt.price(tftQ10Price, 2)} – {fmt.price(tftQ90Price, 2)}
                   </strong>
                 )}
                 {tftReferencePrice != null && (
-                  <span className="cm-ticket-ref">{t('ticket.from')} ${tftReferencePrice.toFixed(2)}</span>
+                  <span className="cm-ticket-ref">{t('ticket.from')} {fmt.price(tftReferencePrice, 2)}</span>
                 )}
               </div>
 
@@ -258,9 +261,9 @@ export const Tactical5DTicket = memo(function Tactical5DTicket({
                   <strong>
                     {formatSignedPct(corridor.zone_low_return, 1)} → {formatSignedPct(corridor.zone_high_return, 1)}
                     {corridorActive && finite(corridor.invalidation_price)
-                      ? ` · ${t('ticket.stop')} $${corridor.invalidation_price.toFixed(2)}`
+                      ? ` · ${t('ticket.stop')} ${fmt.price(corridor.invalidation_price, 2)}`
                       : !corridorActive && finite(corridor.zone_low_price) && finite(corridor.zone_high_price)
-                        ? ` ($${corridor.zone_low_price.toFixed(2)}–$${corridor.zone_high_price.toFixed(2)})`
+                        ? ` (${fmt.price(corridor.zone_low_price, 2)}–${fmt.price(corridor.zone_high_price, 2)})`
                         : ''}
                   </strong>
                 </div>
@@ -293,13 +296,13 @@ export const Tactical5DTicket = memo(function Tactical5DTicket({
                         <span
                           className="cm-quantile-zero-tick"
                           style={{ left: `${qZeroMarkerPct}%` }}
-                          title="0.00% flat baseline"
+                          title={t('ticket.zeroBaselineTitle')}
                         />
                       )}
                       <span
                         className="cm-quantile-median-dot"
                         style={{ left: `${qMedianMarkerPct}%` }}
-                        title={tftReturn != null ? `Median ${formatSignedPct(tftReturn)}` : undefined}
+                        title={tftReturn != null ? t('ticket.medianTitle', { pct: formatSignedPct(tftReturn) }) : undefined}
                       />
                     </div>
                   </div>
@@ -330,16 +333,16 @@ export const Tactical5DTicket = memo(function Tactical5DTicket({
                     </span>
                     <span className="cm-tabular cm-stress-compact__meta">
                       {[
-                        volStress.har_vol5_pct != null ? `±${volStress.har_vol5_pct.toFixed(1)}% ${t('ticket.swing5d')}` : null,
-                        finite(volStress.stress_ratio) ? `${volStress.stress_ratio.toFixed(2)}× ${t('ticket.normal')}` : null,
-                        finite(volStress.risk_budget_mult) ? `${volStress.risk_budget_mult.toFixed(2)}× ${t('ticket.size')}` : null,
+                        volStress.har_vol5_pct != null ? `±${fmt.pct(volStress.har_vol5_pct, 1, { isRatio: false })} ${t('ticket.swing5d')}` : null,
+                        finite(volStress.stress_ratio) ? `${fmt.mult(volStress.stress_ratio, 2)} ${t('ticket.normal')}` : null,
+                        finite(volStress.risk_budget_mult) ? `${fmt.mult(volStress.risk_budget_mult, 2)} ${t('ticket.size')}` : null,
                       ].filter(Boolean).join(' · ')}
                     </span>
                   </div>
                 </div>
               ) : (
                 <div className="cm-stress-compact__main">
-                  <span>{t('header.stress')}: <strong>{tftAnalysis.risk_level ?? '—'}</strong></span>
+                  <span>{t('header.stress')}: <strong>{localizeRiskLevel(tftAnalysis.risk_level, readyLocale, t)}</strong></span>
                 </div>
               )}
 
@@ -355,31 +358,49 @@ export const Tactical5DTicket = memo(function Tactical5DTicket({
                     <AlertTriangle size={13} className="shrink-0 mt-0.5" aria-hidden="true" />
                   )}
                   <span>
-                    {catalystRadar.dominant_cluster ? (
-                      <>
-                        <strong>
-                          {catalystRadar.cone_override_warning ? t('ticket.activeCatalyst') : t('ticket.newsCatalyst')} · {catalystRadar.dominant_cluster.label}
-                        </strong>{' '}
-                        ({catalystRadar.cone_override_warning
-                          ? `${catalystRadar.dominant_cluster.distinct_sources} ${t('ticket.sources24h')}`
-                          : `${catalystRadar.dominant_cluster.article_count_72h} ${t('ticket.reports72h')}`})
-                        {catalystRadar.cone_warning_message ? ` — ${catalystRadar.cone_warning_message}` : ''}
-                        {catalystRadar.exhaustion_warning && (
+                    {(() => {
+                      const localizedWarn = localizeConeWarningMessage(
+                        catalystRadar.cone_warning_message,
+                        catalystRadar.dominant_cluster,
+                        readyLocale,
+                        t,
+                      );
+                      const localizedExh = localizeExhaustionMessage(
+                        catalystRadar.exhaustion_message,
+                        readyLocale,
+                        t,
+                      );
+                      if (catalystRadar.dominant_cluster) {
+                        const dc = catalystRadar.dominant_cluster;
+                        const dcLabel = dc.event_type ? localizeEventType(dc.event_type, readyLocale, t) : dc.label;
+                        return (
                           <>
-                            {' · '}
-                            <strong>{t('ticket.crowdedRisk')}</strong>
-                            {catalystRadar.exhaustion_message && !catalystRadar.cone_warning_message?.includes('exhaustion')
-                              ? ` — ${catalystRadar.exhaustion_message}`
-                              : ''}
+                            <strong>
+                              {catalystRadar.cone_override_warning ? t('ticket.activeCatalyst') : t('ticket.newsCatalyst')} · {dcLabel}
+                            </strong>{' '}
+                            ({catalystRadar.cone_override_warning
+                              ? `${fmt.int(dc.distinct_sources)} ${t('ticket.sources24h')}`
+                              : `${fmt.int(dc.article_count_72h)} ${t('ticket.reports72h')}`})
+                            {localizedWarn ? ` — ${localizedWarn}` : ''}
+                            {catalystRadar.exhaustion_warning && (
+                              <>
+                                {' · '}
+                                <strong>{t('ticket.crowdedRisk')}</strong>
+                                {localizedExh && !catalystRadar.cone_warning_message?.includes('exhaustion')
+                                  ? ` — ${localizedExh}`
+                                  : ''}
+                              </>
+                            )}
                           </>
-                        )}
-                      </>
-                    ) : (
-                      <>
-                        <strong>{t('ticket.narrativeAlert')}</strong>
-                        {catalystRadar.cone_warning_message ? ` — ${catalystRadar.cone_warning_message}` : ''}
-                      </>
-                    )}
+                        );
+                      }
+                      return (
+                        <>
+                          <strong>{t('ticket.narrativeAlert')}</strong>
+                          {localizedWarn ? ` — ${localizedWarn}` : ''}
+                        </>
+                      );
+                    })()}
                   </span>
                 </div>
               )}
@@ -418,8 +439,10 @@ export const Tactical5DTicket = memo(function Tactical5DTicket({
                       <div className="cm-ticket-kv__row">
                         <dt>{t('ticket.coneSkew')}</dt>
                         <dd className="cm-tabular">
-                          {finite(coneSkewRatio) ? `${coneSkewRatio.toFixed(2)}×` : '—'}
-                          {finite(tactical5d?.skew_tilt) ? ` · tilt ${tactical5d!.skew_tilt! >= 0 ? '+' : ''}${tactical5d!.skew_tilt!.toFixed(2)}` : ''}
+                          {finite(coneSkewRatio) ? fmt.mult(coneSkewRatio, 2) : '—'}
+                          {finite(tactical5d?.skew_tilt)
+                            ? t('ticket.tiltSuffix', { value: fmt.num(tactical5d!.skew_tilt!, 2, { signed: true }) })
+                            : ''}
                         </dd>
                       </div>
                     )}
@@ -427,7 +450,7 @@ export const Tactical5DTicket = memo(function Tactical5DTicket({
                       <div className="cm-ticket-kv__row">
                         <dt>{t('ticket.t1Impulse')}</dt>
                         <dd className={clsx('cm-tabular', t1Impulse === 'BULLISH' ? 'cm-tone-good' : t1Impulse === 'BEARISH' ? 'cm-tone-bad' : 'cm-tone-neutral')}>
-                          {t1Impulse ?? 'NEUTRAL'}
+                          {localizeStance(t1Impulse ?? 'NEUTRAL', readyLocale, t)}
                           {finite(t1Return) ? ` ${formatSignedPct(t1Return, 2)}` : ''}
                         </dd>
                       </div>
@@ -444,28 +467,28 @@ export const Tactical5DTicket = memo(function Tactical5DTicket({
                       {finite(volStress.vol_percentile) && (
                         <span>
                           <small>{t('ticket.volPctile')}</small>
-                          <b>{Math.round(volStress.vol_percentile)}</b>
+                          <b>{fmt.int(Math.round(volStress.vol_percentile))}</b>
                           <i><u style={{ transform: `scaleX(${Math.max(0.03, Math.min(1, volStress.vol_percentile / 100))})` }} /></i>
                         </span>
                       )}
                       {finite(volStress.shock_percentile) && (
                         <span>
                           <small>{t('ticket.shockPctile')}</small>
-                          <b>{Math.round(volStress.shock_percentile)}</b>
+                          <b>{fmt.int(Math.round(volStress.shock_percentile))}</b>
                           <i><u style={{ transform: `scaleX(${Math.max(0.03, Math.min(1, volStress.shock_percentile / 100))})` }} /></i>
                         </span>
                       )}
                       {finite(volStress.vol_surge_prob) && (
                         <span>
                           <small>{t('ticket.surgeProb')}</small>
-                          <b>{Math.round(volStress.vol_surge_prob * 100)}%</b>
+                          <b>{fmt.pct(volStress.vol_surge_prob, 0)}</b>
                           <i><u style={{ transform: `scaleX(${Math.max(0.03, Math.min(1, volStress.vol_surge_prob))})` }} /></i>
                         </span>
                       )}
                       {finite(volStress.tail_risk_score) && (
                         <span>
                           <small>{t('ticket.tailRisk')}</small>
-                          <b>{Math.round(volStress.tail_risk_score * 100)}</b>
+                          <b>{fmt.int(Math.round(volStress.tail_risk_score * 100))}</b>
                           <i><u style={{ transform: `scaleX(${Math.max(0.03, Math.min(1, volStress.tail_risk_score))})` }} /></i>
                         </span>
                       )}
@@ -485,7 +508,7 @@ export const Tactical5DTicket = memo(function Tactical5DTicket({
         )}
 
         {/* Quality Gate Footer */}
-        <div id="model-reliability" className="cm-ticket-health" aria-label="Model Reliability">
+        <div id="model-reliability" className="cm-ticket-health" aria-label={t('ticket.reliabilityAria')}>
           <div className="cm-ticket-health__top">
             <span className="cm-ticket-health__gate">
               <ShieldCheck size={13} className={gateToneClass} aria-hidden="true" />
@@ -499,16 +522,16 @@ export const Tactical5DTicket = memo(function Tactical5DTicket({
 
           <div className="cm-ticket-health__stats cm-tabular">
             <span>
-              <small>5D DA</small>
-              <strong>{finite(weeklyDa) ? `${(weeklyDa * 100).toFixed(1)}%` : '—'}</strong>
+              <small>{readyLocale === 'tr' ? '5G DA' : '5D DA'}</small>
+              <strong>{finite(weeklyDa) ? fmt.pct(weeklyDa, 1) : '—'}</strong>
             </span>
             <span>
-              <small>5D HAC Sharpe</small>
-              <strong>{finite(weeklySharpe) ? weeklySharpe.toFixed(2) : '—'}</strong>
+              <small>{readyLocale === 'tr' ? '5G HAC Sharpe' : '5D HAC Sharpe'}</small>
+              <strong>{finite(weeklySharpe) ? fmt.num(weeklySharpe, 2) : '—'}</strong>
             </span>
             <span>
               <small>PI80</small>
-              <strong>{finite(pi80) ? `${(pi80 * 100).toFixed(0)}%` : '—'}</strong>
+              <strong>{finite(pi80) ? fmt.pct(pi80, 0) : '—'}</strong>
             </span>
           </div>
 
@@ -517,22 +540,22 @@ export const Tactical5DTicket = memo(function Tactical5DTicket({
             <dl className="cm-ticket-kv cm-ticket-kv--tight">
               <div className="cm-ticket-kv__row">
                 <dt>{t('ticket.maeVsNaive')}</dt>
-                <dd className="cm-tabular">{finite(weeklyMaeRatio) ? `${weeklyMaeRatio.toFixed(3)} / ${thresholds.maxWeeklyMaeVsNaiveZero.toFixed(2)}` : '—'}</dd>
+                <dd className="cm-tabular">{finite(weeklyMaeRatio) ? `${fmt.num(weeklyMaeRatio, 3)} / ${fmt.num(thresholds.maxWeeklyMaeVsNaiveZero, 2)}` : '—'}</dd>
               </div>
               <div className="cm-ticket-kv__row">
                 <dt>{t('ticket.signalBalance')}</dt>
                 <dd className="cm-tabular">
-                  {finite(predPosRate) ? `${(predPosRate * 100).toFixed(0)}%` : '—'} /{' '}
-                  {finite(actualPosRate) ? `${(actualPosRate * 100).toFixed(0)}%` : '—'}
+                  {finite(predPosRate) ? fmt.pct(predPosRate, 0) : '—'} /{' '}
+                  {finite(actualPosRate) ? fmt.pct(actualPosRate, 0) : '—'}
                 </dd>
               </div>
               <div className="cm-ticket-kv__row">
                 <dt>{t('ticket.varianceRatio')}</dt>
-                <dd className="cm-tabular">{vr != null ? `VR ${vr.toFixed(2)}` : '—'}</dd>
+                <dd className="cm-tabular">{vr != null ? `VR ${fmt.num(vr, 2)}` : '—'}</dd>
               </div>
               <div className="cm-ticket-kv__row">
                 <dt>{t('ticket.dailySharpeDiag')}</dt>
-                <dd className="cm-tabular">{finite(dailySharpe) ? dailySharpe.toFixed(2) : '—'}</dd>
+                <dd className="cm-tabular">{finite(dailySharpe) ? fmt.num(dailySharpe, 2) : '—'}</dd>
               </div>
             </dl>
           </details>

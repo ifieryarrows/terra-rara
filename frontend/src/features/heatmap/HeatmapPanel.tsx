@@ -28,6 +28,7 @@ import { ViewState } from '../../components/ui/ViewState';
 import { RefreshButton } from '../../components/ui/RefreshButton';
 import { Maximize2, Minimize2, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import { usePreferences } from '../../contexts/PreferencesContext';
+import { localizeHeatmapGroup } from '../../i18n/domain';
 import './heatmap.css';
 
 const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
@@ -318,7 +319,7 @@ const HeatmapPopoverHost = memo(forwardRef<HeatmapPopoverHostHandle, HeatmapPopo
 }));
 
 export const HeatmapPanel: React.FC = () => {
-  const { t } = usePreferences();
+  const { readyLocale, t } = usePreferences();
   const [view, setView] = useState<'market' | 'themes'>('market');
   const { data: rawData, isError, isLoading, refetch, isFetching } = useMarketHeatmap(view);
   const [groupFilter, setGroupFilter] = useState('ALL');
@@ -609,24 +610,24 @@ export const HeatmapPanel: React.FC = () => {
         >
           {isError && hasContent && (
             <p className="cm-news-updating pointer-events-none" role="status">
-              Map refresh failed. The previous snapshot remains visible.
+              {t('heatmap.refreshFailedInline')}
             </p>
           )}
           {isError && !hasContent ? (
-            <ViewState kind="error" title="Market map could not be loaded" description="Check again to retrieve an available snapshot." action={<RefreshButton onClick={() => refetch()} busy={isFetching} label="Retry market map"/>} compact/>
+            <ViewState kind="error" title={t('heatmap.loadErrorTitle')} description={t('heatmap.loadErrorDesc')} action={<RefreshButton onClick={() => refetch()} busy={isFetching} label={t('heatmap.retry')}/>} compact/>
           ) : !hasContent ? (
             <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-sm text-slate-500">
               {(isLoading || meta.refresh_in_progress) && <span className="h-6 w-6 animate-spin rounded-full border-2 border-slate-700 border-t-copper-400" />}
-              <span>{isLoading || meta.refresh_in_progress ? 'Preparing the market snapshot…' : 'No instruments match this filter.'}</span>
+              <span>{isLoading || meta.refresh_in_progress ? t('heatmap.preparingSnapshot') : t('heatmap.noFilterMatch')}</span>
             </div>
           ) : (
             <>
               {focusedPath.length > 0 && (
                 <nav
-                  aria-label="Heatmap drill-down path"
+                  aria-label={t('heatmap.breadcrumbAria')}
                   className="absolute left-3 top-3 z-20 flex max-w-[calc(100%-1.5rem)] items-center gap-1 overflow-x-auto rounded-md border border-slate-700/80 bg-slate-950/90 px-2 py-1 text-xs text-slate-300 shadow backdrop-blur"
                 >
-                  <button type="button" className="shrink-0 hover:text-white" onClick={() => setFocusedPath([])}>Market</button>
+                  <button type="button" className="shrink-0 hover:text-white" onClick={() => setFocusedPath([])}>{t('heatmap.market')}</button>
                   {focusedPath.map((entry, index) => (
                     <React.Fragment key={entry.id}>
                       <span aria-hidden="true" className="text-slate-600">/</span>
@@ -636,7 +637,7 @@ export const HeatmapPanel: React.FC = () => {
                         aria-current={index === focusedPath.length - 1 ? 'page' : undefined}
                         onClick={() => setFocusedPath((current) => current.slice(0, index + 1))}
                       >
-                        {entry.name}
+                        {localizeHeatmapGroup(entry.name, readyLocale, t)}
                       </button>
                     </React.Fragment>
                   ))}
@@ -679,7 +680,7 @@ export const HeatmapPanel: React.FC = () => {
         </div>
         <footer className="cm-heatmap-footer">
           <span>{t('heatmap.hintZoom')} <i/> {t('heatmap.hintPan')} <i/> {t('heatmap.hintInspect')} <i/> {t('heatmap.hintDrill')}</span>
-          <a href="https://www.logo.dev" target="_blank" rel="noopener">Logos by Logo.dev</a>
+          <a href="https://www.logo.dev" target="_blank" rel="noopener">{t('heatmap.logosBy')}</a>
         </footer>
       </div>
     </section>

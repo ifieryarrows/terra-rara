@@ -2,7 +2,6 @@ import { memo, useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import clsx from 'clsx';
 import { Palette, RefreshCw, Search } from 'lucide-react';
 import { THEME_OPTIONS, usePreferences } from '../../contexts/PreferencesContext';
-import { formatQuoteDelta } from '../../utils/quote';
 import { MetalsTickerStrip } from './MetalsTickerStrip';
 import type { DeskTabKey } from './deskCommands';
 import type { TranslationKey } from '../../i18n/translations';
@@ -57,7 +56,8 @@ export const DeskCommandBar = memo(function DeskCommandBar({
   isRefreshing,
   onRefresh,
 }: DeskCommandBarProps) {
-  const { theme, locale, setTheme, setLocale, t } = usePreferences();
+  const { theme, locale, readyLocale, setTheme, setLocale, prefetchLocale, t, fmt } = usePreferences();
+  const nextLocale = locale === 'en' ? 'tr' : 'en';
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const [themeOpen, setThemeOpen] = useState(false);
   const themeMenuRef = useRef<HTMLDivElement>(null);
@@ -107,13 +107,13 @@ export const DeskCommandBar = memo(function DeskCommandBar({
       <div className="cm-entity-row-1">
         <div className="cm-entity-identity">
           <div className="cm-entity-title-group">
-            <h1 className="cm-entity-title cm-display-serif">COMEX Copper</h1>
+            <h1 className="cm-entity-title cm-display-serif">{t('header.entityTitle')}</h1>
             <span className="cm-entity-ticker">{symbol} · USD/lb</span>
           </div>
 
-          <div className="cm-entity-spot cm-tabular" aria-label="COMEX Copper spot quote">
+          <div className="cm-entity-spot cm-tabular" aria-label={t('header.spotQuoteAria')}>
             <strong className="cm-entity-price">
-              {quotePrice != null ? `$${quotePrice.toFixed(4)}` : '—'}
+              {quotePrice != null ? fmt.price(quotePrice, 4) : '—'}
             </strong>
             {quoteChange ? (
               <span
@@ -129,7 +129,7 @@ export const DeskCommandBar = memo(function DeskCommandBar({
                 <span aria-hidden="true">
                   {quoteChange.tone === 'positive' ? '▲' : quoteChange.tone === 'negative' ? '▼' : '■'}
                 </span>{' '}
-                {formatQuoteDelta(quoteChange.percent)}%
+                {fmt.pct(quoteChange.percent, 2, { signed: true, isRatio: false })}
               </span>
             ) : null}
             <span
@@ -137,7 +137,7 @@ export const DeskCommandBar = memo(function DeskCommandBar({
                 'cm-entity-beacon',
                 livePrice != null ? 'is-live' : 'is-settled',
               )}
-              title={livePrice != null ? 'Live futures quote' : 'Last settled close'}
+              title={livePrice != null ? t('header.liveQuoteTitle') : t('header.settledCloseTitle')}
             >
               <i aria-hidden="true" />
               {statusLabel}
@@ -187,11 +187,13 @@ export const DeskCommandBar = memo(function DeskCommandBar({
           <button
             type="button"
             className="cm-pref-lang"
-            onClick={() => setLocale(locale === 'en' ? 'tr' : 'en')}
+            onClick={() => setLocale(nextLocale)}
+            onMouseEnter={() => prefetchLocale(nextLocale)}
+            onFocus={() => prefetchLocale(nextLocale)}
             aria-label={t('header.langAria')}
-            title={locale === 'en' ? 'Türkçe görünüm' : 'Switch to English'}
+            title={locale === 'en' ? t('common.switchToTr') : t('common.switchToEn')}
           >
-            {locale.toUpperCase()}
+            {fmt.upper(readyLocale)}
           </button>
 
           <div ref={themeMenuRef} className="cm-theme-menu">

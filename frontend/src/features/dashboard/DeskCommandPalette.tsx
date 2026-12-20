@@ -47,7 +47,7 @@ export function DeskCommandPalette({
   onDeskCommand,
   onToggleCuprum,
 }: DeskCommandPaletteProps) {
-  const { theme, locale, setTheme, setLocale, t } = usePreferences();
+  const { theme, locale, setTheme, setLocale, t, fmt } = usePreferences();
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -57,30 +57,31 @@ export function DeskCommandPalette({
   const prevFocusRef = useRef<HTMLElement | null>(null);
 
   const actions = useMemo<PaletteAction[]>(() => {
+    const activeLabel = t('common.active');
     const list: PaletteAction[] = [
-      { id: 'nav-desk', groupKey: 'cmdk.groupNav', label: locale === 'tr' ? 'Masa Özeti' : 'Desk Overview', hint: '/dashboard', keywords: 'desk dashboard home copper overview masa', icon: LayoutDashboard, run: () => onNavigate('/dashboard') },
-      { id: 'nav-models', groupKey: 'cmdk.groupNav', label: locale === 'tr' ? 'Model İstihbaratı' : 'Model Intelligence', hint: '/models', keywords: 'models tft architecture quality gate modeller', icon: Brain, run: () => onNavigate('/models') },
-      { id: 'nav-validation', groupKey: 'cmdk.groupNav', label: locale === 'tr' ? 'Walk-Forward Doğrulama' : 'Walk-Forward Validation', hint: '/validation', keywords: 'validation backtest theta sharpe replay dogrulama', icon: CheckCircle, run: () => onNavigate('/validation') },
-      { id: 'nav-system', groupKey: 'cmdk.groupNav', label: locale === 'tr' ? 'Sistem Durumu' : 'System Status', hint: '/system', keywords: 'system health pipeline database freshness sistem', icon: Server, run: () => onNavigate('/system') },
-      { id: 'nav-changelog', groupKey: 'cmdk.groupNav', label: t('cmdk.changelog'), hint: '/system?view=changelog', keywords: 'changelog release notes updates surum notlari yenilikler', icon: Sparkles, run: () => onNavigate('/system?view=changelog') },
-      { id: 'nav-landing', groupKey: 'cmdk.groupNav', label: locale === 'tr' ? 'Platform Tanıtımı' : 'Platform Showcase', hint: '/', keywords: 'landing home terra rara about', icon: Compass, run: () => onNavigate('/') },
-      { id: 'tab-desk', groupKey: 'cmdk.groupTabs', label: `${locale === 'tr' ? 'Sekme: ' : 'Tab: '}${t('tab.desk')}`, hint: 'TFT-ASRO Cone', keywords: '5d desk forecast tactical cone weekly brief masa', icon: Activity, run: () => onDeskCommand({ type: 'tab', value: 'desk' }) },
-      { id: 'tab-macro', groupKey: 'cmdk.groupTabs', label: `${locale === 'tr' ? 'Sekme: ' : 'Tab: '}${t('tab.macro')}`, hint: '20D/60D/120D', keywords: 'fundamentals macro radar scorecard lme cot china 20d 60d 120d xai attention vsn temel', icon: Layers, run: () => onDeskCommand({ type: 'tab', value: 'macro' }) },
-      { id: 'tab-news', groupKey: 'cmdk.groupTabs', label: `${locale === 'tr' ? 'Sekme: ' : 'Tab: '}${t('tab.news')}`, hint: 'Wire & Radar', keywords: 'news wire headlines sentiment catalyst finbert haber', icon: Newspaper, run: () => onDeskCommand({ type: 'tab', value: 'news' }) },
-      { id: 'tab-map', groupKey: 'cmdk.groupTabs', label: `${locale === 'tr' ? 'Sekme: ' : 'Tab: '}${t('tab.map')}`, hint: 'Heatmap', keywords: 'heatmap map ecosystem copper miners equities harita', icon: Globe, run: () => onDeskCommand({ type: 'tab', value: 'map' }) },
-      { id: 'win-30', groupKey: 'cmdk.groupTools', label: locale === 'tr' ? 'Grafik Penceresi: 30G' : 'Chart Window: 30D', hint: '30 closes', keywords: 'chart 30d window range', icon: Activity, run: () => onDeskCommand({ type: 'window', value: 30 }) },
-      { id: 'win-90', groupKey: 'cmdk.groupTools', label: locale === 'tr' ? 'Grafik Penceresi: 90G' : 'Chart Window: 90D', hint: '90 closes', keywords: 'chart 90d window range', icon: Activity, run: () => onDeskCommand({ type: 'window', value: 90 }) },
-      { id: 'win-180', groupKey: 'cmdk.groupTools', label: locale === 'tr' ? 'Grafik Penceresi: 180G' : 'Chart Window: 180D', hint: '180 closes', keywords: 'chart 180d window range', icon: Activity, run: () => onDeskCommand({ type: 'window', value: 180 }) },
-      { id: 'tool-data', groupKey: 'cmdk.groupTools', label: t('cmdk.chartData'), hint: 'Disclosure', keywords: 'table data csv numbers export', icon: Table2, run: () => onDeskCommand({ type: 'chart-data' }) },
-      { id: 'tool-refresh', groupKey: 'cmdk.groupTools', label: t('cmdk.refresh'), hint: 'Re-fetch all', keywords: 'refresh sync reload telemetry yenile', icon: RefreshCw, run: () => onDeskCommand({ type: 'refresh' }) },
+      { id: 'nav-desk', groupKey: 'cmdk.groupNav', label: t('cmdk.navDesk'), hint: '/dashboard', keywords: 'desk dashboard home copper overview masa', icon: LayoutDashboard, run: () => onNavigate('/dashboard') },
+      { id: 'nav-models', groupKey: 'cmdk.groupNav', label: t('cmdk.navModels'), hint: '/models', keywords: 'models tft architecture quality gate modeller', icon: Brain, run: () => onNavigate('/models') },
+      { id: 'nav-validation', groupKey: 'cmdk.groupNav', label: t('cmdk.navValidation'), hint: '/validation', keywords: 'validation backtest theta sharpe replay dogrulama doğrulama', icon: CheckCircle, run: () => onNavigate('/validation') },
+      { id: 'nav-system', groupKey: 'cmdk.groupNav', label: t('cmdk.navSystem'), hint: '/system', keywords: 'system health pipeline database freshness sistem', icon: Server, run: () => onNavigate('/system') },
+      { id: 'nav-changelog', groupKey: 'cmdk.groupNav', label: t('cmdk.changelog'), hint: '/system?view=changelog', keywords: 'changelog release notes updates surum notlari yenilikler sürüm', icon: Sparkles, run: () => onNavigate('/system?view=changelog') },
+      { id: 'nav-landing', groupKey: 'cmdk.groupNav', label: t('cmdk.navLanding'), hint: '/', keywords: 'landing home terra rara about tanıtım tanitim', icon: Compass, run: () => onNavigate('/') },
+      { id: 'tab-desk', groupKey: 'cmdk.groupTabs', label: t('cmdk.tabPrefix', { label: t('tab.desk') }), hint: t('cmdk.tabHintDesk'), keywords: '5d desk forecast tactical cone weekly brief masa 5g', icon: Activity, run: () => onDeskCommand({ type: 'tab', value: 'desk' }) },
+      { id: 'tab-macro', groupKey: 'cmdk.groupTabs', label: t('cmdk.tabPrefix', { label: t('tab.macro') }), hint: t('cmdk.tabHintMacro'), keywords: 'fundamentals macro radar scorecard lme cot china 20d 60d 120d xai attention vsn temel', icon: Layers, run: () => onDeskCommand({ type: 'tab', value: 'macro' }) },
+      { id: 'tab-news', groupKey: 'cmdk.groupTabs', label: t('cmdk.tabPrefix', { label: t('tab.news') }), hint: t('cmdk.tabHintNews'), keywords: 'news wire headlines sentiment catalyst finbert haber', icon: Newspaper, run: () => onDeskCommand({ type: 'tab', value: 'news' }) },
+      { id: 'tab-map', groupKey: 'cmdk.groupTabs', label: t('cmdk.tabPrefix', { label: t('tab.map') }), hint: t('cmdk.tabHintMap'), keywords: 'heatmap map ecosystem copper miners equities harita', icon: Globe, run: () => onDeskCommand({ type: 'tab', value: 'map' }) },
+      { id: 'win-30', groupKey: 'cmdk.groupTools', label: t('cmdk.win30'), hint: t('cmdk.closesHint', { n: fmt.int(30) }), keywords: 'chart 30d window range 30g grafik', icon: Activity, run: () => onDeskCommand({ type: 'window', value: 30 }) },
+      { id: 'win-90', groupKey: 'cmdk.groupTools', label: t('cmdk.win90'), hint: t('cmdk.closesHint', { n: fmt.int(90) }), keywords: 'chart 90d window range 90g grafik', icon: Activity, run: () => onDeskCommand({ type: 'window', value: 90 }) },
+      { id: 'win-180', groupKey: 'cmdk.groupTools', label: t('cmdk.win180'), hint: t('cmdk.closesHint', { n: fmt.int(180) }), keywords: 'chart 180d window range 180g grafik', icon: Activity, run: () => onDeskCommand({ type: 'window', value: 180 }) },
+      { id: 'tool-data', groupKey: 'cmdk.groupTools', label: t('cmdk.chartData'), hint: t('cmdk.disclosureHint'), keywords: 'table data csv numbers export tablo veri', icon: Table2, run: () => onDeskCommand({ type: 'chart-data' }) },
+      { id: 'tool-refresh', groupKey: 'cmdk.groupTools', label: t('cmdk.refresh'), hint: t('cmdk.refetchHint'), keywords: 'refresh sync reload telemetry yenile', icon: RefreshCw, run: () => onDeskCommand({ type: 'refresh' }) },
     ];
     if (onToggleCuprum) {
       list.push({
         id: 'tool-cuprum',
         groupKey: 'cmdk.groupTools',
         label: t('cmdk.toggleCuprum'),
-        hint: 'Forge dock',
-        keywords: 'cuprum companion pet forge toggle assistant',
+        hint: t('cmdk.cuprumHint'),
+        keywords: 'cuprum companion pet forge toggle assistant yoldaş yoldas',
         icon: Sparkles,
         run: onToggleCuprum,
       });
@@ -90,7 +91,7 @@ export function DeskCommandPalette({
         id: `theme-${opt.id}`,
         groupKey: 'cmdk.groupAppearance',
         label: `${t('header.themeMenu')}: ${t(opt.labelKey)}`,
-        hint: theme === opt.id ? 'Active' : opt.id,
+        hint: theme === opt.id ? activeLabel : opt.id,
         keywords: `theme color mode dark light tema renk ${opt.id} ${t(opt.labelKey)}`,
         icon: Palette,
         run: () => setTheme(opt.id),
@@ -101,7 +102,7 @@ export function DeskCommandPalette({
         id: 'lang-en',
         groupKey: 'cmdk.groupAppearance',
         label: t('cmdk.switchEnglish'),
-        hint: locale === 'en' ? 'Active' : 'EN',
+        hint: locale === 'en' ? activeLabel : 'EN',
         keywords: 'language english en dil ingilizce',
         icon: Languages,
         run: () => setLocale('en'),
@@ -110,22 +111,22 @@ export function DeskCommandPalette({
         id: 'lang-tr',
         groupKey: 'cmdk.groupAppearance',
         label: t('cmdk.switchTurkish'),
-        hint: locale === 'tr' ? 'Active' : 'TR',
+        hint: locale === 'tr' ? activeLabel : 'TR',
         keywords: 'language turkish tr dil turkce türkçe',
         icon: Languages,
         run: () => setLocale('tr'),
       },
     );
     return list;
-  }, [locale, onDeskCommand, onNavigate, onToggleCuprum, setLocale, setTheme, t, theme]);
+  }, [fmt, locale, onDeskCommand, onNavigate, onToggleCuprum, setLocale, setTheme, t, theme]);
 
   const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
+    const q = fmt.lower(query.trim());
     if (!q) return actions;
     return actions.filter((a) =>
-      `${a.label} ${a.hint ?? ''} ${t(a.groupKey)} ${a.keywords}`.toLowerCase().includes(q),
+      fmt.lower(`${a.label} ${a.hint ?? ''} ${t(a.groupKey)} ${a.keywords}`).includes(q),
     );
-  }, [actions, query, t]);
+  }, [actions, fmt, query, t]);
 
   useEffect(() => {
     if (!open) return;

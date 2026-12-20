@@ -16,6 +16,7 @@ import { LongTermValidationSection } from '../features/validation/LongTermValida
 import { ThresholdGauge, type GaugeStatus } from '../features/evidence/ThresholdGauge';
 import { fmtInt, fmtNum, fmtPct, fmtTimestamp, isFiniteNum } from '../features/evidence/evidence-format';
 import { usePreferences } from '../contexts/PreferencesContext';
+import { localizeGaugeStatus, localizeVerdict } from '../i18n/domain';
 import { useBacktestReport, useLongTermOutlook } from '../hooks/useQueries';
 import { DEFAULT_COPPER_SYMBOL } from '../config/instruments';
 
@@ -32,8 +33,7 @@ function verdictToneClass(verdict?: string | null): string {
 }
 
 export const ValidationPage = () => {
-  const { locale, t } = usePreferences();
-  const tr = locale === 'tr';
+  const { readyLocale, t, fmt } = usePreferences();
   const { data, isLoading, isError, refetch, isFetching } = useBacktestReport();
   const longTerm = useLongTermOutlook(DEFAULT_COPPER_SYMBOL);
   const [windowFilter, setWindowFilter] = useState<WindowFilter>('all');
@@ -46,7 +46,7 @@ export const ValidationPage = () => {
         <>
           {t('validation.desc')}
           {data?.report_date && (
-            <span className="block">Report generated {fmtTimestamp(data.report_date)}</span>
+            <span className="block">{t('validation.generated', { date: fmtTimestamp(data.report_date, readyLocale) })}</span>
           )}
         </>
       }
@@ -54,7 +54,7 @@ export const ValidationPage = () => {
         <>
           {data?.verdict && (
             <span className={`cm-filter-chip ${verdictToneClass(data.verdict)}`}>
-              {t('validation.verdict')}: {data.verdict}
+              {t('validation.verdict')}: {localizeVerdict(data.verdict, readyLocale)}
             </span>
           )}
           <RefreshButton onClick={() => refetch()} busy={isFetching} />
@@ -93,12 +93,8 @@ export const ValidationPage = () => {
         {header}
         <ViewState
           kind={isRealError ? 'error' : 'empty'}
-          title={isRealError ? 'The validation report could not be loaded' : 'No backtest report available yet'}
-          description={
-            isRealError
-              ? 'Check again to retrieve the report. Other research views remain available.'
-              : 'Published out-of-sample results and baseline comparisons will appear here when a report is available.'
-          }
+          title={isRealError ? t('validation.errTitle') : t('validation.emptyTitle')}
+          description={isRealError ? t('validation.errDesc') : t('validation.emptyDesc')}
         />
       </div>
     );
@@ -139,16 +135,16 @@ export const ValidationPage = () => {
       {header}
 
       {hasProvenance && (
-        <div className="cm-ev-provenance cm-tabular" aria-label={tr ? 'Rapor kaynağı' : 'Report provenance'}>
+        <div className="cm-ev-provenance cm-tabular" aria-label={t('validation.provenanceAria')}>
           {isFiniteNum(nWindows) && (
-            <span className="cm-ev-provenance__item">{tr ? 'Pencere' : 'Windows'}: {fmtInt(nWindows)}</span>
+            <span className="cm-ev-provenance__item">{t('validation.windows')}: {fmtInt(nWindows, readyLocale)}</span>
           )}
           {isFiniteNum(totalSamples) && (
-            <span className="cm-ev-provenance__item">{tr ? 'Örneklem' : 'Samples'}: {fmtInt(totalSamples)}</span>
+            <span className="cm-ev-provenance__item">{t('validation.samples')}: {fmtInt(totalSamples, readyLocale)}</span>
           )}
           {data.report_date && (
             <span className="cm-ev-provenance__item cm-ev-provenance__item--accent cm-mono">
-              {tr ? 'Yayın' : 'Published'}: {fmtTimestamp(data.report_date)}
+              {t('validation.published')}: {fmtTimestamp(data.report_date, readyLocale)}
             </span>
           )}
         </div>
@@ -156,18 +152,16 @@ export const ValidationPage = () => {
 
       <section>
         <SectionHeader
-          eyebrow={tr ? 'ÖRNEKLEM DIŞI KANITLAR' : 'OUT-OF-SAMPLE EVIDENCE'}
-          title={tr ? 'Doğrulama özeti' : 'Validation at a glance'}
-          description={tr
-            ? 'Önce toplu sonuçları okuyun, ardından baz model ve tekil pencereleri karşılaştırın.'
-            : 'Read aggregate results first, then compare the baseline and individual windows. Metrics retain the horizon and aggregation of the published report.'}
+          eyebrow={t('validation.glanceEyebrow')}
+          title={t('validation.glanceTitle')}
+          description={t('validation.glanceDesc')}
         />
         <div className="cm-ev-frame">
           <div className="cm-metric-grid cm-ev-hairline-grid cm-ev-hairline-grid--cols-3">
             <div className="cm-metric" data-cm-route-reveal="surface">
-              <p className="cm-metric-label">{tr ? 'Yön Doğruluğu' : 'Directional Accuracy'}</p>
+              <p className="cm-metric-label">{t('validation.da')}</p>
               <p className={`cm-metric-value cm-tabular cm-tone-${isFiniteNum(da) ? (da >= 0.52 ? 'good' : 'bad') : 'neutral'}`}>
-                {fmtPct(da)}
+                {fmtPct(da, 2, readyLocale)}
               </p>
               <ThresholdGauge
                 value={da}
@@ -175,16 +169,16 @@ export const ValidationPage = () => {
                 min={0.52}
                 tick={0.5}
                 status={daStatus}
-                lowLabel="30%"
-                highLabel="70%"
-                ariaLabel={`Directional accuracy status ${daStatus}`}
+                lowLabel={fmt.pct(0.3, 0)}
+                highLabel={fmt.pct(0.7, 0)}
+                ariaLabel={t('validation.daAria', { status: localizeGaugeStatus(daStatus, readyLocale) })}
               />
             </div>
 
             <div className="cm-metric" data-cm-route-reveal="surface">
-              <p className="cm-metric-label">{tr ? 'Sharpe Oranı' : 'Sharpe Ratio'}</p>
+              <p className="cm-metric-label">{t('validation.sharpe')}</p>
               <p className={`cm-metric-value cm-tabular cm-tone-${isFiniteNum(sharpe) ? (sharpe >= 0 ? 'good' : 'bad') : 'neutral'}`}>
-                {fmtNum(sharpe, 3)}
+                {fmtNum(sharpe, 3, readyLocale)}
               </p>
               <ThresholdGauge
                 value={sharpe}
@@ -192,15 +186,15 @@ export const ValidationPage = () => {
                 min={0}
                 tick={0}
                 status={sharpeStatus}
-                lowLabel="-1.5"
-                highLabel="+2.0"
-                ariaLabel={`Sharpe ratio status ${sharpeStatus}`}
+                lowLabel={fmt.num(-1.5, 1)}
+                highLabel={fmt.num(2.0, 1, { signed: true })}
+                ariaLabel={t('validation.sharpeAria', { status: localizeGaugeStatus(sharpeStatus, readyLocale) })}
               />
             </div>
 
             <div className="cm-metric" data-cm-route-reveal="surface">
-              <p className="cm-metric-label">{tr ? 'Varyans Oranı' : 'Variance Ratio'}</p>
-              <p className="cm-metric-value cm-tabular cm-tone-neutral">{fmtNum(vr, 3)}</p>
+              <p className="cm-metric-label">{t('validation.vr')}</p>
+              <p className="cm-metric-value cm-tabular cm-tone-neutral">{fmtNum(vr, 3, readyLocale)}</p>
               <ThresholdGauge
                 value={vr}
                 domain={[0, 3.0]}
@@ -208,33 +202,33 @@ export const ValidationPage = () => {
                 max={2.5}
                 tick={1.0}
                 status={vrStatus}
-                lowLabel="0.0"
-                highLabel="3.0"
-                ariaLabel={`Variance ratio status ${vrStatus}`}
+                lowLabel={fmt.num(0.0, 1)}
+                highLabel={fmt.num(3.0, 1)}
+                ariaLabel={t('validation.vrAria', { status: localizeGaugeStatus(vrStatus, readyLocale) })}
               />
             </div>
 
             <div className="cm-metric" data-cm-route-reveal="surface">
               <p className="cm-metric-label">MAE</p>
-              <p className="cm-metric-value cm-tabular cm-tone-neutral">{fmtNum(mae, 4)}</p>
-              <p className="cm-metric-hint">{tr ? 'Ortalama mutlak tahmin hatası; düşük iyidir' : 'Average absolute prediction error; lower is better'}</p>
+              <p className="cm-metric-value cm-tabular cm-tone-neutral">{fmtNum(mae, 4, readyLocale)}</p>
+              <p className="cm-metric-hint">{t('validation.maeHint')}</p>
             </div>
 
             <div className="cm-metric" data-cm-route-reveal="surface">
               <p className="cm-metric-label">RMSE</p>
-              <p className="cm-metric-value cm-tabular cm-tone-neutral">{fmtNum(rmse, 4)}</p>
-              <p className="cm-metric-hint">{tr ? 'Büyük sapmaları daha ağır cezalandıran hata ölçütü' : 'Error measure that weighs larger misses more heavily'}</p>
+              <p className="cm-metric-value cm-tabular cm-tone-neutral">{fmtNum(rmse, 4, readyLocale)}</p>
+              <p className="cm-metric-hint">{t('validation.rmseHint')}</p>
             </div>
 
             {isFiniteNum(maeVsNaive) && (
               <div className="cm-metric" data-cm-route-reveal="surface">
-                <p className="cm-metric-label">{tr ? 'MAE / Naive' : 'MAE vs Naive'}</p>
+                <p className="cm-metric-label">{t('validation.maeNaive')}</p>
                 <p
                   className={`cm-metric-value cm-tabular cm-tone-${
                     maeVsNaive <= 1.0 ? 'good' : maeVsNaive <= 1.12 ? 'neutral' : 'bad'
                   }`}
                 >
-                  {fmtNum(maeVsNaive, 3)}
+                  {fmtNum(maeVsNaive, 3, readyLocale)}
                 </p>
                 <ThresholdGauge
                   value={maeVsNaive}
@@ -242,11 +236,11 @@ export const ValidationPage = () => {
                   max={1.12}
                   tick={1.0}
                   status={maeNaiveStatus}
-                  lowLabel="0.80"
-                  highLabel="1.25"
-                  ariaLabel={`MAE vs naive zero status ${maeNaiveStatus}`}
+                  lowLabel={fmt.num(0.8, 2)}
+                  highLabel={fmt.num(1.25, 2)}
+                  ariaLabel={t('validation.maeNaiveAria', { status: localizeGaugeStatus(maeNaiveStatus, readyLocale) })}
                 />
-                <p className="cm-metric-hint">Zero-baseline error ratio · lower is better</p>
+                <p className="cm-metric-hint">{t('validation.maeNaiveHint')}</p>
               </div>
             )}
           </div>
@@ -258,8 +252,8 @@ export const ValidationPage = () => {
       {normalizedWindows.length > 0 && (
         <section>
           <SectionHeader
-            title={`Window-by-window results (${normalizedWindows.length})`}
-            description="Look for consistency across evaluation windows. The table scrolls horizontally on smaller screens."
+            title={t('validation.windowTitle', { count: normalizedWindows.length })}
+            description={t('validation.windowDesc')}
           />
           <div className="cm-ev-frame">
             <WindowConsistencyStrip
@@ -268,15 +262,15 @@ export const ValidationPage = () => {
               onFilterChange={setWindowFilter}
             />
             {filteredWindows.length > 0 ? (
-              <DataTable caption="Out-of-sample results by validation window. MAE is average absolute error; RMSE weighs large errors more heavily. Variance ratio compares predicted and observed variability.">
+              <DataTable caption={t('validation.windowCaption')}>
                 <thead>
                   <tr>
-                    <th scope="col">Window</th>
-                    <th scope="col">Direction accuracy</th>
-                    <th scope="col">Sharpe</th>
+                    <th scope="col">{t('validation.colWindow')}</th>
+                    <th scope="col">{t('validation.colDa')}</th>
+                    <th scope="col">{t('validation.colSharpe')}</th>
                     <th scope="col">MAE</th>
                     <th scope="col">RMSE</th>
-                    <th scope="col">Variance ratio</th>
+                    <th scope="col">{t('validation.colVr')}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -288,7 +282,7 @@ export const ValidationPage = () => {
                           w.da !== null ? (w.da >= 0.5 ? 'cm-ev-cell--good' : 'cm-ev-cell--bad') : ''
                         }`}
                       >
-                        {fmtPct(w.da)}
+                        {fmtPct(w.da, 2, readyLocale)}
                       </td>
                       <td
                         className={`cm-tabular ${
@@ -301,18 +295,18 @@ export const ValidationPage = () => {
                             : ''
                         }`}
                       >
-                        {fmtNum(w.sharpe, 3)}
+                        {fmtNum(w.sharpe, 3, readyLocale)}
                       </td>
-                      <td className="cm-tabular">{fmtNum(w.mae, 4)}</td>
-                      <td className="cm-tabular">{fmtNum(w.rmse, 4)}</td>
-                      <td className="cm-tabular">{fmtNum(w.vr, 3)}</td>
+                      <td className="cm-tabular">{fmtNum(w.mae, 4, readyLocale)}</td>
+                      <td className="cm-tabular">{fmtNum(w.rmse, 4, readyLocale)}</td>
+                      <td className="cm-tabular">{fmtNum(w.vr, 3, readyLocale)}</td>
                     </tr>
                   ))}
                 </tbody>
               </DataTable>
             ) : (
               <p className="text-xs text-[var(--cm-muted)] px-5 py-6 m-0">
-                No windows match the active filter. Select <strong>All</strong> to view every window.
+                {t('validation.noFilterMatchBefore')}<strong>{t('window.all')}</strong>{t('validation.noFilterMatchAfter')}
               </p>
             )}
           </div>

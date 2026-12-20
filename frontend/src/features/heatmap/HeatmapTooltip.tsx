@@ -3,6 +3,8 @@ import { createPortal } from 'react-dom';
 import type { HeatmapData } from './heatmap-layout';
 import { CompanyLogo } from './CompanyLogo';
 import { Sparkline } from './Sparkline';
+import { usePreferences } from '../../contexts/PreferencesContext';
+import { localizeHeatmapGroup } from '../../i18n/domain';
 import { clampTooltipPosition } from './heatmap-utils';
 
 export interface HeatmapTooltipHandle {
@@ -12,6 +14,7 @@ export interface HeatmapTooltipHandle {
 }
 
 const HeatmapTooltip = forwardRef<HeatmapTooltipHandle>(function HeatmapTooltip(_, ref) {
+  const { readyLocale, t, fmt } = usePreferences();
   const [data, setData] = useState<HeatmapData | null>(null);
   const dataRef = useRef<HeatmapData | null>(null);
   const elementRef = useRef<HTMLDivElement>(null);
@@ -73,7 +76,7 @@ const HeatmapTooltip = forwardRef<HeatmapTooltipHandle>(function HeatmapTooltip(
           <div className="flex items-baseline justify-between gap-2">
             <strong className="text-base tracking-wide">{data.name}</strong>
             <span className={change > 0 ? 'text-emerald-400' : change < 0 ? 'text-rose-400' : 'text-slate-400'}>
-              {change > 0 ? '+' : ''}{change.toFixed(2)}%
+              {fmt.pct(change, 2, { signed: true, isRatio: false })}
             </span>
           </div>
           <p className="truncate text-xs text-slate-400">{data.shortName || data.name}</p>
@@ -82,10 +85,13 @@ const HeatmapTooltip = forwardRef<HeatmapTooltipHandle>(function HeatmapTooltip(
       <div className="mt-3 grid grid-cols-[1fr_auto] items-center gap-3 border-t border-white/10 pt-2">
         <div>
           <div className="font-mono text-lg tabular-nums">
-            {data.price == null ? '—' : `$${data.price.toFixed(data.price < 10 ? 4 : 2)}`}
+            {data.price == null ? '—' : fmt.price(data.price, data.price < 10 ? 4 : 2)}
           </div>
           <p className="mt-1 truncate text-[10px] text-slate-500">
-            {[data.sector || data.group, data.industry || data.subgroup].filter(Boolean).join(' · ')}
+            {[data.sector || data.group, data.industry || data.subgroup]
+              .filter((v): v is string => Boolean(v))
+              .map((v) => localizeHeatmapGroup(v, readyLocale, t))
+              .join(' · ')}
           </p>
         </div>
         <Sparkline values={data.sparkline} positive={change >= 0} width={80} height={28} />

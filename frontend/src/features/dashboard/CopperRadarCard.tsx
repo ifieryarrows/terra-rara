@@ -2,6 +2,7 @@ import { memo, useId, useMemo, useRef, useState } from 'react';
 import clsx from 'clsx';
 import { AlertTriangle, ChevronRight, Info, Star } from 'lucide-react';
 import { usePreferences } from '../../contexts/PreferencesContext';
+import { localizePillarLabel, localizeStance } from '../../i18n/domain';
 import { highlightQuantMetrics } from '../../utils/quantHighlight';
 import type {
   LongTermMacroPillar,
@@ -103,8 +104,7 @@ export const CopperRadarCard = memo(function CopperRadarCard({
   biasWarning = null,
   className,
 }: CopperRadarCardProps) {
-  const { locale, t } = usePreferences();
-  const tr = locale === 'tr';
+  const { readyLocale, t, fmt } = usePreferences();
   const uid = useId().replace(/:/g, '');
   const [view, setView] = useState<'radar' | 'data' | 'numbers'>('radar');
   const [activeAxisKey, setActiveAxisKey] = useState<LongTermPillarKey | null>(null);
@@ -125,19 +125,19 @@ export const CopperRadarCard = memo(function CopperRadarCard({
 
   const axes = useMemo<AxisEntry[]>(() => {
     const pillarsMap = scorecard?.pillars ?? {};
-    return CANONICAL_AXES.map(({ key, shortLabel, fallbackLabel }) => {
+    return CANONICAL_AXES.map(({ key, fallbackLabel }) => {
       const pillar = pillarsMap[key] ?? null;
       const validScore = pillar && finite(pillar.score_pct) ? clampScorePct(pillar.score_pct) : null;
       return {
         key,
-        shortLabel,
-        label: pillar?.label || fallbackLabel,
+        shortLabel: localizePillarLabel(key, pillar?.label || fallbackLabel, readyLocale, t, true),
+        label: localizePillarLabel(key, pillar?.label || fallbackLabel, readyLocale, t, false),
         pillar,
         scorePct: validScore,
         summary: pillar?.summary?.trim() || null,
       };
     });
-  }, [scorecard?.pillars]);
+  }, [readyLocale, scorecard?.pillars, t]);
 
   const plottedAxes = useMemo(
     () => axes.map((axis, idx) => ({ ...axis, idx })).filter((axis) => axis.scorePct !== null),
@@ -154,7 +154,7 @@ export const CopperRadarCard = memo(function CopperRadarCard({
   }, [canRenderPolygon, plottedAxes]);
 
   const compositeScoreText = finite(scorecard?.composite_score)
-    ? `${scorecard!.composite_score >= 0 ? '+' : ''}${scorecard!.composite_score.toFixed(2)}`
+    ? fmt.num(scorecard!.composite_score, 2, { signed: true })
     : '—';
 
   const cleanOpportunities = opportunities.filter(Boolean);
@@ -183,28 +183,28 @@ export const CopperRadarCard = memo(function CopperRadarCard({
     <div className={clsx('cm-radar-card', className)} data-testid="copper-radar-card">
       <div className="cm-radar-card__head">
         <div>
-          <span className="cm-radar-card__eyebrow">{tr ? '5 Sütunlu Yapısal Skor Kartı' : '5-Pillar Structural Scorecard'}</span>
+          <span className="cm-radar-card__eyebrow">{t('radar.eyebrow')}</span>
           <div className="cm-radar-card__title-row">
-            <h3 className="cm-radar-card__title">{tr ? 'Bakır Yapısal Radarı' : 'Copper Structural Radar'}</h3>
+            <h3 className="cm-radar-card__title">{t('radar.title')}</h3>
             {scorecard && (
               <span
                 className={clsx('cm-radar-card__composite cm-tabular', stanceToneClass(scorecard.composite_stance))}
                 data-testid="copper-radar-composite"
               >
-                {stanceGlyph(scorecard.composite_stance)} {scorecard.composite_stance} · {compositeScoreText}
+                {stanceGlyph(scorecard.composite_stance)} {localizeStance(scorecard.composite_stance, readyLocale, t)} · {compositeScoreText}
               </span>
             )}
           </div>
         </div>
 
-        <div className="cm-radar-toggle" role="group" aria-label="Radar display mode">
+        <div className="cm-radar-toggle" role="group" aria-label={t('radar.modeAria')}>
           <button
             type="button"
             aria-pressed={view === 'radar'}
             className={clsx('cm-radar-toggle__btn', view === 'radar' && 'is-active')}
             onClick={() => setView('radar')}
           >
-            {tr ? 'Radar' : 'Radar'}
+            {t('radar.tabRadar')}
           </button>
           <button
             type="button"
@@ -212,7 +212,7 @@ export const CopperRadarCard = memo(function CopperRadarCard({
             className={clsx('cm-radar-toggle__btn', view === 'data' && 'is-active')}
             onClick={() => setView('data')}
           >
-            {tr ? 'Veri' : 'Data'}
+            {t('radar.tabData')}
           </button>
           <button
             type="button"
@@ -232,9 +232,11 @@ export const CopperRadarCard = memo(function CopperRadarCard({
             viewBox="0 0 380 320"
             className="cm-radar-svg"
             role="img"
-            aria-label={`5-pillar copper structural radar: ${axes
-              .map((a) => `${a.label} ${a.scorePct !== null ? `${Math.round(a.scorePct)} out of 100` : 'unavailable'}`)
-              .join(', ')}`}
+            aria-label={t('radar.svgAria', {
+              summary: axes
+                .map((a) => `${a.label} ${a.scorePct !== null ? t('radar.outOf100', { score: fmt.int(Math.round(a.scorePct)) }) : t('common.unavailable')}`)
+                .join(', '),
+            })}
           >
             <defs>
               <radialGradient id={`${uid}-copper-snow`} cx="50%" cy="50%" r="55%">
@@ -298,7 +300,7 @@ export const CopperRadarCard = memo(function CopperRadarCard({
                   r={isHighlighted ? 5.5 : 3.5}
                   tabIndex={0}
                   role="button"
-                  aria-label={`${axis.label}: ${Math.round(axis.scorePct)} out of 100`}
+                  aria-label={t('radar.vertexAria', { label: axis.label, score: fmt.int(Math.round(axis.scorePct)) })}
                   className={clsx('cm-radar-vertex', isHighlighted && 'is-highlighted')}
                   data-testid={`radar-vertex-${axis.key}`}
                   onMouseEnter={() => setActiveAxisKey(axis.key)}
@@ -365,11 +367,11 @@ export const CopperRadarCard = memo(function CopperRadarCard({
           {!canRenderPolygon && (
             <p className="cm-radar-missing-note" role="status">
               <Info size={13} aria-hidden="true" />
-              <span>{tr ? 'Yapısal poligon çizmek için en az üç makro sütun gerekiyor.' : 'Fewer than three macro pillars are available to plot the structural polygon.'}</span>
+              <span>{t('radar.missingPolygon')}</span>
             </p>
           )}
 
-          <ul className="cm-radar-summaries" aria-label="Pillar summaries">
+          <ul className="cm-radar-summaries" aria-label={t('radar.summariesAria')}>
             {axes.map((axis) => (
               <li
                 key={axis.key}
@@ -392,7 +394,7 @@ export const CopperRadarCard = memo(function CopperRadarCard({
                   </span>
                 </div>
                 <p className="cm-radar-summary-row__text">
-                  {axis.summary ?? 'Data unavailable in current snapshot.'}
+                  {axis.summary ?? t('radar.dataUnavailable')}
                 </p>
               </li>
             ))}
@@ -401,13 +403,13 @@ export const CopperRadarCard = memo(function CopperRadarCard({
       ) : view === 'data' ? (
         <div className="cm-radar-data-wrap">
           <table className="cm-hairline-table cm-radar-data-table">
-            <caption className="sr-only">Structural radar pillar scores and stances</caption>
+            <caption className="sr-only">{t('radar.tableCaption')}</caption>
             <thead>
               <tr>
-                <th scope="col">{tr ? 'Sütun' : 'Pillar'}</th>
-                <th scope="col">{tr ? 'Skor' : 'Score'}</th>
-                <th scope="col">{tr ? 'Duruş' : 'Stance'}</th>
-                <th scope="col">{tr ? 'Özet' : 'Summary'}</th>
+                <th scope="col">{t('radar.colPillar')}</th>
+                <th scope="col">{t('radar.colScore')}</th>
+                <th scope="col">{t('radar.colStance')}</th>
+                <th scope="col">{t('radar.colSummary')}</th>
               </tr>
             </thead>
             <tbody>
@@ -432,9 +434,9 @@ export const CopperRadarCard = memo(function CopperRadarCard({
                     {axis.scorePct !== null ? `${Math.round(axis.scorePct)}/100` : '—'}
                   </td>
                   <td className={axis.pillar ? stanceToneClass(axis.pillar.stance) : 'cm-tone-neutral'}>
-                    {axis.pillar ? `${stanceGlyph(axis.pillar.stance)} ${axis.pillar.stance}` : '—'}
+                    {axis.pillar ? `${stanceGlyph(axis.pillar.stance)} ${localizeStance(axis.pillar.stance, readyLocale, t)}` : '—'}
                   </td>
-                  <td>{axis.summary ?? 'Unavailable'}</td>
+                  <td>{axis.summary ?? t('common.unavailable')}</td>
                 </tr>
                 );
               })}
@@ -466,7 +468,7 @@ export const CopperRadarCard = memo(function CopperRadarCard({
                         <th scope="row">{metric.name}</th>
                         <td className="cm-tabular">{metric.formatted_value}</td>
                         <td className={clsx('text-right cm-tabular', stanceToneClass(metric.signal))}>
-                          {stanceGlyph(metric.signal)} {metric.signal}
+                          {stanceGlyph(metric.signal)} {localizeStance(metric.signal, readyLocale, t)}
                         </td>
                       </tr>
                     ))}
@@ -488,7 +490,7 @@ export const CopperRadarCard = memo(function CopperRadarCard({
         <div className="cm-radar-analysis">
           <div className="cm-radar-analysis__col cm-radar-analysis__col--rewards">
             <h4>
-              <span>{tr ? 'Avantajlar' : 'Rewards'}</span>
+              <span>{t('radar.rewards')}</span>
             </h4>
             {visibleOpportunities.length > 0 ? (
               <ul className="cm-sws-checks">
@@ -501,13 +503,13 @@ export const CopperRadarCard = memo(function CopperRadarCard({
                 ))}
               </ul>
             ) : (
-              <p className="cm-radar-analysis__empty">{tr ? 'Aktif avantaj notu bulunmuyor.' : 'No active reward notes published.'}</p>
+              <p className="cm-radar-analysis__empty">{t('radar.noRewards')}</p>
             )}
           </div>
 
           <div className="cm-radar-analysis__col cm-radar-analysis__col--risks">
             <h4>
-              <span>{tr ? 'Risk Analizi' : 'Risk Analysis'}</span>
+              <span>{t('radar.riskAnalysis')}</span>
             </h4>
             {biasWarning?.trim() && (
               <p className="cm-radar-analysis__warning" role="note">
@@ -525,7 +527,7 @@ export const CopperRadarCard = memo(function CopperRadarCard({
                 ))}
               </ul>
             ) : !biasWarning?.trim() ? (
-              <p className="cm-radar-analysis__empty">{tr ? 'Aktif risk uyarısı bulunmuyor.' : 'No active risk warnings published.'}</p>
+              <p className="cm-radar-analysis__empty">{t('radar.noRisks')}</p>
             ) : null}
           </div>
 

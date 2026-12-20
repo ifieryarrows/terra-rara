@@ -1,3 +1,5 @@
+import { usePreferences } from '../../contexts/PreferencesContext';
+import { localizeGaugeStatus } from '../../i18n/domain';
 import { clamp01, isFiniteNum } from './evidence-format';
 
 export type GaugeStatus = 'PASS' | 'WARN' | 'FAIL' | 'DIAG' | 'N/A';
@@ -48,6 +50,7 @@ export function ThresholdGauge({
   highLabel,
   ariaLabel,
 }: ThresholdGaugeProps) {
+  const { readyLocale } = usePreferences();
   const [lo, hi] = domain;
   const span = hi - lo > 0 ? hi - lo : 1;
   const toPct = (v: number) => clamp01((v - lo) / span);
@@ -94,7 +97,7 @@ export function ThresholdGauge({
       </div>
       <div className="cm-ev-gauge__meta">
         <span className="cm-tabular">{lowLabel ?? ''}</span>
-        <span className={`cm-ev-pill ${statusToPillClass[status]}`}>{status}</span>
+        <span className={`cm-ev-pill ${statusToPillClass[status]}`}>{localizeGaugeStatus(status, readyLocale)}</span>
         <span className="cm-tabular">{highLabel ?? ''}</span>
       </div>
     </div>
@@ -109,6 +112,7 @@ export interface SignBalanceGaugeProps {
 
 /** Dual bar comparing predicted vs. actual positive-week rates with [8%, 92%] collapse guards. */
 export function SignBalanceGauge({ predPosRate, actualPosRate, collapsed }: SignBalanceGaugeProps) {
+  const { readyLocale, t, fmt } = usePreferences();
   const status: GaugeStatus =
     !isFiniteNum(predPosRate) && !isFiniteNum(actualPosRate)
       ? 'N/A'
@@ -120,7 +124,7 @@ export function SignBalanceGauge({ predPosRate, actualPosRate, collapsed }: Sign
     <div
       className="cm-ev-gauge"
       role="img"
-      aria-label={`Weekly sign balance status ${status}. Guard band 8% to 92%.`}
+      aria-label={t('models.signBalanceAria', { status: localizeGaugeStatus(status, readyLocale) })}
     >
       <div className="cm-ev-gauge__track" aria-hidden="true">
         <div
@@ -141,9 +145,9 @@ export function SignBalanceGauge({ predPosRate, actualPosRate, collapsed }: Sign
         )}
       </div>
       <div className="cm-ev-gauge__meta">
-        <span className="cm-tabular">8%</span>
-        <span className={`cm-ev-pill ${statusToPillClass[status]}`}>{status}</span>
-        <span className="cm-tabular">92%</span>
+        <span className="cm-tabular">{fmt.pct(0.08, 0)}</span>
+        <span className={`cm-ev-pill ${statusToPillClass[status]}`}>{localizeGaugeStatus(status, readyLocale)}</span>
+        <span className="cm-tabular">{fmt.pct(0.92, 0)}</span>
       </div>
     </div>
   );

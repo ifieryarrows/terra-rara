@@ -1,6 +1,7 @@
 import { useId } from 'react';
 import { Link } from 'react-router-dom';
 import { usePreferences } from '../../contexts/PreferencesContext';
+import { localizeGateNote } from '../../i18n/domain';
 import type { QualityGateResponse, TFTMetrics } from '../../types';
 import { finite } from './chart-data';
 
@@ -172,8 +173,7 @@ export function ModelReliability({
   qualityGate?: QualityGateResponse | null;
   unavailable: boolean;
 }) {
-  const { locale } = usePreferences();
-  const tr = locale === 'tr';
+  const { readyLocale, t, fmt } = usePreferences();
   const uid = useId().replace(/:/g, '');
   const m: TFTMetrics = metrics ?? {};
   const evaluation = evaluateClientQualityGate(m, qualityGate);
@@ -196,24 +196,24 @@ export function ModelReliability({
   const weeklyKnown = finite(weekly);
   const weeklyPassed = weeklyKnown && weekly >= threshold;
 
-  let gateLabel = tr ? 'Kullanılamıyor' : 'Unavailable';
+  let gateLabel = t('ticket.gateUnavailable');
   let gateToneClass = 'text-[var(--cm-muted)]';
   let gateDotClass = 'bg-slate-500';
   if (!unavailable && (metrics || qualityGate)) {
     if (evaluation.passed === false) {
-      gateLabel = tr ? 'Kapı İhlali' : 'Gate Breach';
+      gateLabel = t('ticket.gateBreach');
       gateToneClass = 'cm-tone-bad';
       gateDotClass = 'bg-rose-400';
     } else if (evaluation.passed === true && !evaluation.partial) {
-      gateLabel = tr ? 'Kalite Kapısı Geçti' : 'Quality Gate Passed';
+      gateLabel = t('ticket.gatePassed');
       gateToneClass = 'cm-tone-good';
       gateDotClass = 'bg-emerald-400 shadow-[0_0_8px_rgba(106,217,174,0.75)]';
     } else if (evaluation.passed === true && evaluation.partial) {
-      gateLabel = tr ? '5G Kapısı Tamam · Kısmi' : '5D Gate Met · Partial';
+      gateLabel = t('ticket.gatePartial');
       gateToneClass = 'cm-tone-copper';
       gateDotClass = 'bg-[#e6a47a]';
     } else {
-      gateLabel = tr ? 'Telemetri Bekleniyor' : 'Telemetry Pending';
+      gateLabel = t('ticket.gatePending');
     }
   }
 
@@ -253,8 +253,8 @@ export function ModelReliability({
   const dailySharpeRatio01 = finite(dailySharpe) ? clamp01((dailySharpe + 1) / 3) : null;
   const weeklySharpeRatio01 = finite(weeklySharpe) ? clamp01((weeklySharpe + 1) / 3) : null;
   const pi80InGate = finite(pi80) && pi80 >= thresholds.pi80Low && pi80 <= thresholds.pi80High;
-  const pi80LowPct = (thresholds.pi80Low * 100).toFixed(0);
-  const pi80HighPct = (thresholds.pi80High * 100).toFixed(0);
+  const pi80LowPct = fmt.int(Math.round(thresholds.pi80Low * 100));
+  const pi80HighPct = fmt.int(Math.round(thresholds.pi80High * 100));
 
   return (
     <div className="cm-reliability space-y-3">
@@ -317,25 +317,25 @@ export function ModelReliability({
 
           <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center pt-3 text-center">
             <span className="text-[10px] font-semibold tracking-[0.2em] text-[var(--cm-muted)] uppercase">
-              {tr ? '5G Doğruluk' : '5D Accuracy'}
+              {t('reliability.5dAccuracy')}
             </span>
             <strong
               className={`mt-0.5 text-[1.65rem] leading-none font-medium tracking-tight tabular-nums ${
                 !weeklyKnown ? 'text-[var(--cm-muted)]' : weeklyPassed ? 'cm-tone-good' : 'cm-tone-bad'
               }`}
             >
-              {weeklyKnown ? `${(weekly * 100).toFixed(1)}%` : '—'}
+              {weeklyKnown ? fmt.pct(weekly, 1) : '—'}
             </strong>
           </div>
         </div>
 
         <div className="mt-1 flex flex-col items-center text-center">
-          <span className="text-xs font-medium text-[var(--cm-text)]">{tr ? '5 Günlük Yön Doğruluğu' : '5-Day Direction Accuracy'}</span>
+          <span className="text-xs font-medium text-[var(--cm-text)]">{t('reliability.5dDa')}</span>
           <span className="mt-0.5 text-[11px] text-[var(--cm-muted)]">
-            {tr ? 'Eşik' : 'Pass'} ≥ {(threshold * 100).toFixed(0)}%
+            {t('reliability.passMin', { pct: fmt.int(Math.round(threshold * 100)) })}
           </span>
         </div>
-        {!weeklyKnown && <p className="cm-chart-note">{tr ? 'Haftalık metrik kullanılamıyor' : 'Weekly metric unavailable'}</p>}
+        {!weeklyKnown && <p className="cm-chart-note">{t('reliability.weeklyUnavailable')}</p>}
       </div>
 
       {/* Primary metrics visible upfront */}
@@ -343,8 +343,8 @@ export function ModelReliability({
         {finite(weeklySharpe) && (
           <div className="cm-reliability-row">
             <div className="min-w-0 flex-1">
-              <span>{tr ? '5 Günlük Sharpe' : '5-Day Sharpe'}</span>
-              <small>{tr ? `Risk-düzeltilmiş getiri · min ${thresholds.minWeeklySharpe.toFixed(2)}` : `Risk-adjusted return · min ${thresholds.minWeeklySharpe.toFixed(2)}`}</small>
+              <span>{t('reliability.5dSharpe')}</span>
+              <small>{t('reliability.sharpeHint', { min: fmt.num(thresholds.minWeeklySharpe, 2) })}</small>
               {weeklySharpeRatio01 !== null && (
                 <div className="mt-1.5 h-1 w-full max-w-[11rem] overflow-hidden rounded-full bg-[var(--cm-border)]" aria-hidden="true">
                   <div
@@ -369,18 +369,18 @@ export function ModelReliability({
                     : 'cm-tone-bad'
               }
             >
-              {weeklySharpe.toFixed(2)}
+              {fmt.num(weeklySharpe, 2)}
             </strong>
           </div>
         )}
 
         <div className="cm-reliability-row">
           <div className="min-w-0 flex-1">
-            <span>{tr ? '%80 Bant İsabet Oranı' : '80% Band Hit Rate'}</span>
+            <span>{t('reliability.pi80Rate')}</span>
             <small>
               {finite(pi80)
-                ? `${tr ? 'Hedef' : 'Target'} ${pi80LowPct}–${pi80HighPct}%`
-                : (tr ? 'Aralık kalibrasyonu' : 'Interval calibration')}
+                ? t('reliability.targetBand', { lo: pi80LowPct, hi: pi80HighPct })
+                : t('reliability.intervalCalib')}
             </small>
             {finite(pi80) && (
               <div className="relative mt-1.5 h-1 w-full max-w-[11rem] overflow-hidden rounded-full bg-[var(--cm-border)]" aria-hidden="true">
@@ -408,9 +408,9 @@ export function ModelReliability({
             }
           >
             {finite(pi80)
-              ? `${(pi80 * 100).toFixed(0)}%`
+              ? fmt.pct(pi80, 0)
               : finite(dispersionRatio)
-                ? `VR ${dispersionRatio.toFixed(2)}`
+                ? `VR ${fmt.num(dispersionRatio, 2)}`
                 : '—'}
           </strong>
         </div>
@@ -418,13 +418,13 @@ export function ModelReliability({
 
       {/* Technical researcher diagnostics tucked cleanly into native disclosure */}
       <details className="cm-chart-table">
-        <summary>{tr ? 'Teknik detaylar' : 'Technical details'}</summary>
+        <summary>{t('reliability.techDetails')}</summary>
         <div className="mt-2 divide-y divide-[var(--cm-border)]">
           {finite(weeklyMaeRatio) && (
             <div className="cm-reliability-row">
               <div className="min-w-0 flex-1">
-                <span>{tr ? 'Haftalık MAE / Naive' : 'Weekly MAE vs Naive'}</span>
-                <small>{tr ? 'Maks' : 'Max'} {thresholds.maxWeeklyMaeVsNaiveZero.toFixed(2)}</small>
+                <span>{t('reliability.weeklyMaeNaive')}</span>
+                <small>{t('reliability.max', { max: fmt.num(thresholds.maxWeeklyMaeVsNaiveZero, 2) })}</small>
               </div>
               <strong
                 className={
@@ -435,7 +435,7 @@ export function ModelReliability({
                       : 'cm-tone-bad'
                 }
               >
-                {weeklyMaeRatio.toFixed(3)}
+                {fmt.num(weeklyMaeRatio, 3)}
               </strong>
             </div>
           )}
@@ -443,12 +443,12 @@ export function ModelReliability({
           {(finite(predPosRate) || finite(actualPosRate)) && (
             <div className="cm-reliability-row">
               <div className="min-w-0 flex-1">
-                <span>{tr ? 'Sinyal Dengesi' : 'Signal Balance'}</span>
-                <small>{tr ? 'Tahmin vs gerçekleşen yükseliş haftaları' : 'Predicted vs actual up-weeks'}</small>
+                <span>{t('reliability.signalBalance')}</span>
+                <small>{t('reliability.signalBalanceHint')}</small>
               </div>
               <strong className={signCollapsed ? 'cm-tone-bad' : 'text-[var(--cm-text)]'}>
-                {finite(predPosRate) ? `${(predPosRate * 100).toFixed(0)}%` : '—'} /{' '}
-                {finite(actualPosRate) ? `${(actualPosRate * 100).toFixed(0)}%` : '—'}
+                {finite(predPosRate) ? fmt.pct(predPosRate, 0) : '—'} /{' '}
+                {finite(actualPosRate) ? fmt.pct(actualPosRate, 0) : '—'}
               </strong>
             </div>
           )}
@@ -456,17 +456,17 @@ export function ModelReliability({
           {finite(dispersionRatio) && (
             <div className="cm-reliability-row">
               <div className="min-w-0 flex-1">
-                <span>{tr ? 'Varyans Oranı' : 'Variance Ratio'}</span>
-                <small>{tr ? 'Tahmin vs gerçekleşen yayılım' : 'Forecast vs realized spread'}</small>
+                <span>{t('reliability.varianceRatio')}</span>
+                <small>{t('reliability.varianceRatioHint')}</small>
               </div>
-              <strong className="text-[var(--cm-text)]">VR {dispersionRatio.toFixed(2)}</strong>
+              <strong className="text-[var(--cm-text)]">VR {fmt.num(dispersionRatio, 2)}</strong>
             </div>
           )}
 
           <div className="cm-reliability-row">
             <div className="min-w-0 flex-1">
-              <span>{tr ? 'Günlük Sharpe' : 'Daily Sharpe'}</span>
-              <small>{tr ? 'Ertesi gün teşhisi (engelleyici değil)' : 'Next-day diagnostic (non-blocking)'}</small>
+              <span>{t('reliability.dailySharpe')}</span>
+              <small>{t('reliability.dailySharpeHint')}</small>
               {dailySharpeRatio01 !== null && (
                 <div className="mt-1.5 h-1 w-full max-w-[11rem] overflow-hidden rounded-full bg-[var(--cm-border)]" aria-hidden="true">
                   <div
@@ -489,7 +489,7 @@ export function ModelReliability({
                       : 'text-[var(--cm-text)]'
               }
             >
-              {finite(dailySharpe) ? dailySharpe.toFixed(2) : '—'}
+              {finite(dailySharpe) ? fmt.num(dailySharpe, 2) : '—'}
             </strong>
           </div>
         </div>
@@ -497,17 +497,17 @@ export function ModelReliability({
 
       {evaluation.passed === false && evaluation.reasons.length > 0 && (
         <p className="cm-chart-note cm-tone-bad">
-          {evaluation.reasons[0]}
-          {evaluation.reasons.length > 1 ? ` (+${evaluation.reasons.length - 1} more)` : ''}
+          {localizeGateNote(evaluation.reasons[0], readyLocale)}
+          {evaluation.reasons.length > 1 ? t('reliability.moreReasons', { count: evaluation.reasons.length - 1 }) : ''}
         </p>
       )}
       {evaluation.passed === true && evaluation.warnings.length > 0 && (
         <p className="cm-chart-note cm-tone-copper">
-          {evaluation.warnings.length} {tr ? 'teşhis notu' : `diagnostic ${evaluation.warnings.length === 1 ? 'note' : 'notes'}`}
+          {t(fmt.plural(evaluation.warnings.length, { one: 'reliability.diagNoteOne', other: 'reliability.diagNoteOther' }) as 'reliability.diagNoteOne' | 'reliability.diagNoteOther', { count: evaluation.warnings.length })}
         </p>
       )}
-      {unavailable && <p className="cm-chart-note">{tr ? 'Model metrikleri yenilenemedi.' : 'Model metrics could not be refreshed.'}</p>}
-      <Link className="cm-text-link" to="/models">{tr ? 'Tam model raporu →' : 'Full model report →'}</Link>
+      {unavailable && <p className="cm-chart-note">{t('reliability.metricsErr')}</p>}
+      <Link className="cm-text-link" to="/models">{t('ticket.fullModelReport')}</Link>
     </div>
   );
 }

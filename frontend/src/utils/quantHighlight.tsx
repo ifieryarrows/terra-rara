@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 
 const QUANT_METRIC_RE =
-  /([+-]?\d+(?:\.\d+)?%|\$\d+(?:\.\d+)?|[+-]?\d+(?:\.\d+)?×|\b\d+(?:\.\d+)?\s*(?:kt|mt|bps)\b)/gi;
+  /(%[+-]?\d+(?:[.,]\d+)?|[+-]?\d+(?:[.,]\d+)?%|\$\d+(?:[.,]\d+)?|[+-]?\d+(?:[.,]\d+)?×|\b\d+(?:[.,]\d+)?\s*(?:kt|mt|bps)\b)/gi;
 
 /** Highlight quantified percentages, prices, multiples, and copper units with pure React nodes. */
 export function highlightQuantMetrics(text: string): ReactNode {

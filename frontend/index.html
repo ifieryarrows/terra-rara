@@ -8,7 +8,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="color-scheme" content="dark light" />
   <script>
-    (function(){try{var t=localStorage.getItem('cm.theme')||'obsidian';var v=['obsidian','forge','slate','paper'];if(v.indexOf(t)===-1)t='obsidian';document.documentElement.dataset.cmTheme=t;var m=document.querySelector('meta[name="color-scheme"]');if(m)m.content=t==='paper'?'light':'dark';var l=localStorage.getItem('cm.locale');if(l==='tr'||l==='en')document.documentElement.lang=l;}catch(e){}})();
+    (function(){try{var t=localStorage.getItem('cm.theme')||'obsidian';var v=['obsidian','forge','slate','paper'];if(v.indexOf(t)===-1)t='obsidian';document.documentElement.dataset.cmTheme=t;var m=document.querySelector('meta[name="color-scheme"]');if(m)m.content=t==='paper'?'light':'dark';var l=localStorage.getItem('cm.locale');if(l!=='tr'&&l!=='en'){var nl=(navigator.languages&&navigator.languages[0])||navigator.language||'en';l=nl.toLowerCase().indexOf('tr')===0?'tr':'en';}document.documentElement.lang=l;}catch(e){}})();
   </script>
   <meta name="description" content="CopperMind Terra Rara connects copper market context, news sentiment and quantitative forecasts in one research workspace." />
   <meta name="theme-color" content="#060a11" />

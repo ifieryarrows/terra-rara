@@ -25,8 +25,7 @@ function EntryRevealLine({ progress, index, startAt = .06, step = .11, duration 
 }
 
 function EntryCTAContent({ progress, revealProgress, animated, cinematic = false }: { progress: MotionValue<number> | null; revealProgress?: MotionValue<number>; animated: boolean; cinematic?: boolean }) {
-  const { locale } = usePreferences();
-  const tr = locale === 'tr';
+  const { t } = usePreferences();
   const staticProgress = useMotionValue(1);
   const timeline = progress ?? staticProgress;
   const contentTimeline = revealProgress ?? timeline;
@@ -43,11 +42,11 @@ function EntryCTAContent({ progress, revealProgress, animated, cinematic = false
   return <>
     {animated && !cinematic ? <div className="cm-enter-bridge" aria-hidden="true"><motion.span style={{ scaleX: bridgeScale }}/></div> : null}
     <motion.div className="cm-enter-brand-mark" style={animated ? { opacity: brandOpacity, y: brandY } : undefined} aria-hidden="true"><BrandMark size={52} variant="primary"/></motion.div>
-    <p className="cm-eyebrow"><EntryRevealLine progress={lineProgress} index={0} startAt={lineStart} step={lineStep} duration={lineDuration}>{tr ? 'ARAŞTIRMAN BURADA BAŞLIYOR' : 'YOUR RESEARCH STARTS HERE'}</EntryRevealLine></p>
-    <h2 id="enter-title" className="cm-display-serif"><EntryRevealLine progress={lineProgress} index={1} startAt={lineStart} step={lineStep} duration={lineDuration}>{tr ? 'Perspektiften' : 'From perspective'}</EntryRevealLine><EntryRevealLine progress={lineProgress} index={2} startAt={lineStart} step={lineStep} duration={lineDuration}>{tr ? 'bir sonraki soruna.' : 'to your next question.'}</EntryRevealLine></h2>
-    <p className="cm-enter-lede"><EntryRevealLine progress={lineProgress} index={3} startAt={lineStart} step={lineStep} duration={lineDuration}>{tr ? 'Çalışma alanını aç ve piyasayı keşfet.' : 'Open the workspace and explore the market.'}</EntryRevealLine></p>
-    <motion.div className="cm-enter-action" style={animated ? { opacity: actionOpacity, y: actionY } : undefined}><EnterWorkspaceLink className="cm-button">{tr ? 'CopperMind’a Gir' : 'Enter CopperMind'} <ArrowRight size={19} aria-hidden="true"/></EnterWorkspaceLink></motion.div>
-    <motion.span className="cm-enter-note" style={animated ? { opacity: noteOpacity } : undefined}>{tr ? 'Tahminler belirsizlik içerir. Erişilebilirlik ve güncellik çalışma alanında gösterilir.' : 'Forecasts are uncertain. Availability and freshness are shown in the workspace.'}</motion.span>
+    <p className="cm-eyebrow"><EntryRevealLine progress={lineProgress} index={0} startAt={lineStart} step={lineStep} duration={lineDuration}>{t('landing.ctaEyebrow')}</EntryRevealLine></p>
+    <h2 id="enter-title" className="cm-display-serif"><EntryRevealLine progress={lineProgress} index={1} startAt={lineStart} step={lineStep} duration={lineDuration}>{t('landing.ctaTitle1')}</EntryRevealLine><EntryRevealLine progress={lineProgress} index={2} startAt={lineStart} step={lineStep} duration={lineDuration}>{t('landing.ctaTitle2')}</EntryRevealLine></h2>
+    <p className="cm-enter-lede"><EntryRevealLine progress={lineProgress} index={3} startAt={lineStart} step={lineStep} duration={lineDuration}>{t('landing.ctaLede')}</EntryRevealLine></p>
+    <motion.div className="cm-enter-action" style={animated ? { opacity: actionOpacity, y: actionY } : undefined}><EnterWorkspaceLink className="cm-button">{t('landing.enterCta')} <ArrowRight size={19} aria-hidden="true"/></EnterWorkspaceLink></motion.div>
+    <motion.span className="cm-enter-note" style={animated ? { opacity: noteOpacity } : undefined}>{t('landing.ctaNote')}</motion.span>
   </>;
 }
 
@@ -82,11 +81,16 @@ function StaticEntryCTA() {
 }
 
 function StaticLanding() {
-  const { locale } = usePreferences();
-  const tr = locale === 'tr';
+  const { t } = usePreferences();
+  const caps = [
+    { key: 'landing.cap1' as const, icon: ChartNoAxesCombined },
+    { key: 'landing.cap2' as const, icon: Newspaper },
+    { key: 'landing.cap3' as const, icon: ScanLine },
+    { key: 'landing.cap4' as const, icon: ShieldCheck },
+  ];
   return <>
     <Hero enhanced={false}/>
-    <section id="research" className="cm-research-intro" aria-labelledby="research-title"><p className="cm-eyebrow">{tr ? 'BAĞLANTILI GÖRÜNÜM' : 'THE CONNECTED VIEW'}</p><h2 id="research-title" className="cm-display-serif">{tr ? 'Fiyat tek bir noktadır.' : 'A price is a point.'}<br/><span>{tr ? 'Zekâ ise aradaki bağdır.' : 'Intelligence is the connection.'}</span></h2><p>{tr ? 'Piyasa yapısından kanıta tek bir bağlantılı görünümde geçin.' : 'Move from market structure to evidence in one connected view.'}</p><div className="cm-capabilities">{[{label:tr?'Piyasa bağlamı':'Market context',icon:ChartNoAxesCombined},{label:tr?'Haber istihbaratı':'News intelligence',icon:Newspaper},{label:tr?'Tahmin aralıkları':'Forecast ranges',icon:ScanLine},{label:tr?'Model doğrulama':'Model validation',icon:ShieldCheck}].map(({label,icon:Icon},i)=><div key={label}><span className="cm-capability-index">0{i+1}</span><Icon size={22} strokeWidth={1.4} aria-hidden="true"/><span>{label}</span></div>)}</div></section>
+    <section id="research" className="cm-research-intro" aria-labelledby="research-title"><p className="cm-eyebrow">{t('landing.connectedEyebrow')}</p><h2 id="research-title" className="cm-display-serif">{t('landing.connectedTitle1')}<br/><span>{t('landing.connectedTitle2')}</span></h2><p>{t('landing.connectedDesc')}</p><div className="cm-capabilities">{caps.map(({ key, icon: Icon }, i) => <div key={key}><span className="cm-capability-index">0{i + 1}</span><Icon size={22} strokeWidth={1.4} aria-hidden="true"/><span>{t(key)}</span></div>)}</div></section>
     <ResearchStory enhanced={false}/>
     <StaticEntryCTA/>
   </>;
@@ -94,14 +98,16 @@ function StaticLanding() {
 
 export function LandingPage() {
   const { enhanced, quality } = useExperiencePolicy();
-  const { locale, setLocale } = usePreferences();
-  const tr = locale === 'tr';
+  const { locale, readyLocale, setLocale, prefetchLocale, t } = usePreferences();
+  const nextLocale = locale === 'tr' ? 'en' : 'tr';
   return <div className={`cm-landing cm-landing--quality-${quality}${enhanced ? ' cm-landing--cinematic' : ''}`}>
     {!enhanced ? <Suspense fallback={<div aria-hidden="true" style={{ position: 'fixed', inset: 0, zIndex: 0, pointerEvents: 'none', background: '#080e17' }}/>}><TerraAtmosphere className="cm-terra-atmosphere--landing-static"/></Suspense> : null}
     <button
       type="button"
-      onClick={() => setLocale(tr ? 'en' : 'tr')}
-      aria-label={tr ? 'Dili İngilizceye çevir' : 'Switch language to Turkish'}
+      onClick={() => setLocale(nextLocale)}
+      onMouseEnter={() => prefetchLocale(nextLocale)}
+      onFocus={() => prefetchLocale(nextLocale)}
+      aria-label={locale === 'tr' ? t('common.switchToEn') : t('common.switchToTr')}
       style={{
         position: 'fixed',
         top: '1rem',
@@ -119,9 +125,9 @@ export function LandingPage() {
         cursor: 'pointer',
       }}
     >
-      {tr ? 'TR' : 'EN'}
+      {readyLocale === 'tr' ? 'TR' : 'EN'}
     </button>
-    <a className="cm-skip" href="#main-content">{tr ? 'İçeriğe geç' : 'Skip to content'}</a>
+    <a className="cm-skip" href="#main-content">{t('nav.skipContent')}</a>
     <main id="main-content" tabIndex={-1}>
       {enhanced ? <Suspense fallback={<StaticLanding/>}><CinematicLanding quality={quality === 'high' ? 'high' : 'balanced'} entry={(progress, revealProgress) => <CinematicEntryCTA progress={progress} revealProgress={revealProgress}/>}/></Suspense> : <StaticLanding/>}
     </main>

@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { AlertTriangle, CheckCircle2, Info, XCircle } from 'lucide-react';
+import { usePreferences } from '../../contexts/PreferencesContext';
 import type { EvidenceTone } from './evidence-format';
 
 export interface VerdictBannerMetaItem {
@@ -27,9 +28,12 @@ export function VerdictBanner({
   meta,
   reasons,
   warnings,
-  reasonsLabel = 'Gate Notes',
-  warningsLabel = 'Stability Warnings',
+  reasonsLabel,
+  warningsLabel,
 }: VerdictBannerProps) {
+  const { t } = usePreferences();
+  const resolvedReasonsLabel = reasonsLabel ?? t('evidence.gateNotes');
+  const resolvedWarningsLabel = warningsLabel ?? t('evidence.stabilityWarnings');
   const Icon =
     tone === 'good'
       ? CheckCircle2
@@ -94,7 +98,7 @@ export function VerdictBanner({
       {reasons && reasons.length > 0 && (
         <div>
           <p className={`cm-ev-callout-label ${tone === 'good' ? 'cm-tone-good' : 'cm-tone-bad'}`}>
-            {reasonsLabel}
+            {resolvedReasonsLabel}
           </p>
           <ul className="cm-ev-banner__list list-disc">
             {reasons.map((reason, idx) => (
@@ -106,7 +110,7 @@ export function VerdictBanner({
 
       {warnings && warnings.length > 0 && (
         <div>
-          <p className="cm-ev-callout-label cm-tone-copper">{warningsLabel}</p>
+          <p className="cm-ev-callout-label cm-tone-copper">{resolvedWarningsLabel}</p>
           <ul className="cm-ev-banner__list list-disc">
             {warnings.map((warning, idx) => (
               <li key={idx}>{warning}</li>

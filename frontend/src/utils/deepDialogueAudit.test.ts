@@ -7,6 +7,7 @@ import {
   type CuprumContext,
 } from './cuprumDialogue';
 import { type CuprumMood } from './cuprumVoice';
+import { loadCuprumLocale } from '../i18n/cuprumRegistry';
 
 describe('Deep Dialogue Audit', () => {
   const MOODS: CuprumMood[] = ['molten_bull', 'patina_bear', 'tempered_neutral'];
@@ -155,6 +156,153 @@ describe('Deep Dialogue Audit', () => {
 
     if (issues.length > 0) {
       console.error(`Audit issues found (${issues.length}):\n` + issues.slice(0, 20).join('\n'));
+    }
+    expect(issues).toEqual([]);
+  });
+
+  it('audits all Turkish nodes across moods, data states, stories, and bear exhaustion', async () => {
+    await loadCuprumLocale('tr');
+    const issues: string[] = [];
+
+    for (const mood of MOODS) {
+      for (const dataState of DATA_STATES) {
+        for (const withDrivers of [true, false]) {
+          const ctx: CuprumContext = {
+            mood,
+            energy: 'charged',
+            confidence: 'high',
+            stance: mood === 'molten_bull' ? 'BULLISH' : mood === 'patina_bear' ? 'BEARISH' : 'NEUTRAL',
+            dataState,
+            riskCount: 1,
+            opportunityCount: 1,
+            signalCategory: 'Macro',
+            signalLabel: 'DXY',
+            hasBiasWarning: false,
+            updatedAt: '2026-10-28',
+            cuprumDaily: {
+              greeting: 'ENGLISH OVERRIDE MUST NEVER LEAK',
+              worry_reply: 'ENGLISH OVERRIDE MUST NEVER LEAK',
+              outlook_reply: 'ENGLISH OVERRIDE MUST NEVER LEAK',
+              board_read_reply: 'ENGLISH OVERRIDE MUST NEVER LEAK',
+              drivers_reply: 'ENGLISH OVERRIDE MUST NEVER LEAK',
+              long_term_reply: 'ENGLISH OVERRIDE MUST NEVER LEAK',
+              catalyst_reply: 'ENGLISH OVERRIDE MUST NEVER LEAK',
+            },
+            memoryNotes: { '2026-12-11': 'ENGLISH MEMORY OVERRIDE MUST NEVER LEAK' },
+            briefing: {
+              driver: withDrivers
+                ? {
+                    phrase: 'kâğıt rüzgârı',
+                    direction: 'warming',
+                    trait: 'yerinde duramıyor',
+                    horizon: '5d',
+                  }
+                : null,
+              secondary: withDrivers
+                ? {
+                    phrase: 'dünyanın uzak ucu',
+                    direction: 'cooling',
+                    trait: 'uzun bir hafızası var',
+                    horizon: '5d',
+                  }
+                : null,
+              drivers: withDrivers
+                ? [
+                    {
+                      phrase: 'kâğıt rüzgârı',
+                      label: 'ABD Dolar Endeksi',
+                      feature: 'DXY',
+                      weightPct: 31.0,
+                      loudness: 'loud',
+                      share: 'onda üçü',
+                      direction: 'warming',
+                      horizon: '5d',
+                    },
+                    {
+                      phrase: 'dünyanın uzak ucu',
+                      label: 'Çin Büyük Ölçek',
+                      feature: 'GXC',
+                      weightPct: 9.3,
+                      loudness: 'middling',
+                      share: 'onda biri',
+                      direction: 'cooling',
+                      horizon: '5d',
+                    },
+                  ]
+                : [],
+              memory: { month: 'Eylül', phrase: 'bir eylül seansı' },
+              memories: ['Eylül', 'Ağustos'],
+              risks: ['kâğıt rüzgârı dikişleri zorluyor'],
+              opportunities: ['depolar bir kapı aralıyor'],
+              synthesis: 'bakır dengede duruyor',
+              biasWarning: false,
+              freshness: 'fresh',
+              anomaly: false,
+              horizon: '5d',
+              horizonPhrase: 'önümüzdeki beş seans',
+            },
+          };
+
+          for (let turn = 0; turn <= 3; turn++) {
+            for (const bond of [0, 5, 9]) {
+              for (const storyStreak of [0, 3, 4, 5, 6, 7]) {
+                const runtime = createCuprumRuntime({
+                  turn,
+                  bond,
+                  storyStreak,
+                  storiesTold: storyStreak,
+                  lastChoiceId: storyStreak === 7 ? 'bear-sleep-poke' : null,
+                });
+
+                for (const nodeId of [...Object.keys(CUPRUM_NODES), 'memory:2026-12-11']) {
+                  const resolved = resolveCuprumNode(nodeId, ctx, runtime, 'tr');
+                  if (!resolved) {
+                    issues.push(`[tr] Node failed to resolve: ${nodeId}`);
+                    continue;
+                  }
+                  const { speech, action, choices } = resolved;
+                  if (!speech || speech.trim().length === 0) {
+                    issues.push(`[tr] Empty speech at ${nodeId} (${mood}/${dataState})`);
+                  }
+                  if (/\b(undefined|null|NaN|\[object Object\]|ENGLISH)\b/.test(speech)) {
+                    issues.push(`[tr] Leaked literal at ${nodeId}: "${speech}"`);
+                  }
+                  if (speech.length > 220) {
+                    issues.push(`[tr] Speech budget overflow at ${nodeId} (${speech.length}): "${speech}"`);
+                  }
+                  if (/\.\./.test(speech) && !/\.\.\./.test(speech)) {
+                    issues.push(`[tr] Double period at ${nodeId}: "${speech}"`);
+                  }
+                  if (action) {
+                    if (/\b(undefined|null|NaN)\b/.test(action)) {
+                      issues.push(`[tr] Leaked literal in action at ${nodeId}: "${action}"`);
+                    }
+                    if (action.length > 90) {
+                      issues.push(`[tr] Action budget overflow at ${nodeId} (${action.length}): "${action}"`);
+                    }
+                  }
+                  if (!choices || choices.length === 0) {
+                    issues.push(`[tr] No choices at ${nodeId}`);
+                  } else {
+                    for (const choice of choices) {
+                      if (!choice.label || choice.label.trim().length === 0) {
+                        issues.push(`[tr] Empty choice label at ${nodeId} (${choice.id})`);
+                      }
+                      if (!choice.close && (!choice.next || !(choice.next in CUPRUM_NODES || choice.next === ROOT_NODE_ID))) {
+                        issues.push(`[tr] Invalid next '${choice.next}' at ${nodeId} (${choice.id})`);
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+
+    if (issues.length > 0) {
+      console.error(`TR Audit issues (${issues.length}):\n` + issues.slice(0, 20).join('\n'));
     }
     expect(issues).toEqual([]);
   });

@@ -15,6 +15,8 @@ import {
   type CuprumMood,
   type CuprumVoiceContext,
 } from './cuprumVoice';
+import { getCuprumTrPack } from '../i18n/cuprumRegistry';
+import type { Locale } from '../i18n/types';
 
 export type {
   CuprumConfidence,
@@ -753,6 +755,24 @@ export const IDLE_LINE_COUNT =
   IDLE_BOND_LINES.length +
   Object.values(IDLE_DATA_LINES).reduce((total, lines) => total + lines.length, 0);
 
+const EN_IDLE_TEXT_INDEX = new Map<string, string>();
+for (const group of Object.values(IDLE_MOOD_LINES)) {
+  for (const line of group) EN_IDLE_TEXT_INDEX.set(line.id, line.text);
+}
+for (const line of IDLE_GENERAL_LINES) EN_IDLE_TEXT_INDEX.set(line.id, line.text);
+for (const line of IDLE_BOND_LINES) EN_IDLE_TEXT_INDEX.set(line.id, line.text);
+for (const group of Object.values(IDLE_DATA_LINES)) {
+  for (const line of group) EN_IDLE_TEXT_INDEX.set(line.id, line.text);
+}
+
+export function resolveIdleLineText(line: CuprumIdleLine, locale: Locale = 'en'): string {
+  if (locale === 'tr') {
+    const tr = getCuprumTrPack();
+    if (tr) return tr.getIdleLineText(line.id) ?? line.text;
+  }
+  return EN_IDLE_TEXT_INDEX.get(line.id) ?? line.text;
+}
+
 export function createCuprumRuntime(initial: Partial<CuprumRuntime> = {}): CuprumRuntime {
   return {
     bond: initial.bond ?? 0,
@@ -769,7 +789,12 @@ export function resolveCuprumNode(
   nodeId: string,
   ctx: CuprumContext,
   runtime: CuprumRuntime,
+  locale: Locale = 'en',
 ): ResolvedCuprumNode | null {
+  if (locale === 'tr') {
+    const tr = getCuprumTrPack();
+    if (tr) return tr.resolveNode(nodeId, ctx, runtime);
+  }
   if (nodeId.startsWith('memory:')) {
     const dateKey = nodeId.slice('memory:'.length).trim();
     const note = ctx.memoryNotes?.[dateKey];
@@ -849,18 +874,20 @@ export function pickIdleLine(
   runtime: CuprumRuntime,
   recentIds: readonly string[] = [],
   random: () => number = Math.random,
+  locale: Locale = 'en',
 ): CuprumIdleLine {
+  const tr = locale === 'tr' ? getCuprumTrPack() : null;
   if (ctx.dataState !== 'ready') {
-    const dataPool = IDLE_DATA_LINES[ctx.dataState];
+    const dataPool = tr ? tr.idleDataLines[ctx.dataState] : IDLE_DATA_LINES[ctx.dataState];
     return pickFromPool(dataPool, recentIds, random);
   }
 
   const pool: CuprumIdleLine[] = [
-    ...IDLE_MOOD_LINES[ctx.mood],
-    ...IDLE_GENERAL_LINES,
+    ...(tr ? tr.idleMoodLines[ctx.mood] : IDLE_MOOD_LINES[ctx.mood]),
+    ...(tr ? tr.idleGeneralLines : IDLE_GENERAL_LINES),
   ];
   if (runtime.bond >= 3) {
-    pool.push(...IDLE_BOND_LINES);
+    pool.push(...(tr ? tr.idleBondLines : IDLE_BOND_LINES));
   }
   return pickFromPool(pool, recentIds, random);
 }
@@ -873,6 +900,7 @@ export function buildCuprumContext(
   error?: string,
   longTermOutlook: LongTermOutlookResponse | null = null,
   sentiment: SentimentSummary | Record<string, unknown> | object | null = null,
+  locale: Locale = 'en',
 ): CuprumContext {
   const companion = commentary?.companion_state ?? null;
   const stance = normalizeStance(
@@ -900,7 +928,7 @@ export function buildCuprumContext(
     explain?.variable_selection?.encoder?.[0] ??
     null;
   const sections = commentary?.sections ?? null;
-  const cuprumDaily = companion?.cuprum_daily ?? sections?.cuprum_daily ?? null;
+  const cuprumDaily = locale === 'tr' ? null : (companion?.cuprum_daily ?? sections?.cuprum_daily ?? null);
   const briefing = buildCuprumBriefing(
     commentary,
     explain,
@@ -908,6 +936,7 @@ export function buildCuprumContext(
     null,
     longTermOutlook,
     sentiment,
+    locale,
   );
 
   return {

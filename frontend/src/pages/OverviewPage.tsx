@@ -160,7 +160,7 @@ interface ShellOutletContext {
 }
 
 export const OverviewPage = () => {
-  const { t } = usePreferences();
+  const { readyLocale, t, fmt } = usePreferences();
   const queryClient = useContext(QueryClientContext);
   const outletCtx = useOutletContext<ShellOutletContext | null>() ?? null;
   const location = useLocation();
@@ -201,9 +201,9 @@ export const OverviewPage = () => {
         fetchTFTAnalysis(DEFAULT_COPPER_SYMBOL),
       ]);
       const errs: Record<string, string> = {};
-      settle(h, setHistory, 'Price history', silent, errs);
-      settle(t, setTftAnalysis, 'Deep-learning forecast', silent, errs);
-      setLoadErrors(({ 'Price history': _h, 'Deep-learning forecast': _t, ...rest }) => ({ ...rest, ...errs }));
+      settle(h, setHistory, 'history', silent, errs);
+      settle(t, setTftAnalysis, 'forecast', silent, errs);
+      setLoadErrors(({ history: _h, forecast: _t, ...rest }) => ({ ...rest, ...errs }));
       setIsInitialLoad(false);
     } finally {
       setBusy(-1);
@@ -220,8 +220,8 @@ export const OverviewPage = () => {
         fetchExplain(DEFAULT_COPPER_SYMBOL),
       ]);
       const errs: Record<string, string> = {};
-      settle(e, setExplain, 'Model focus', silent, errs);
-      setLoadErrors(({ 'Model focus': _e, ...rest }) => ({ ...rest, ...errs }));
+      settle(e, setExplain, 'explain', silent, errs);
+      setLoadErrors(({ explain: _e, ...rest }) => ({ ...rest, ...errs }));
     } finally {
       setBusy(-1);
       enrichInFlight.current = false;
@@ -235,12 +235,12 @@ export const OverviewPage = () => {
       setCommentary(data);
       setLoadErrors((previous) => {
         const next = { ...previous };
-        delete next['AI commentary'];
+        delete next.commentary;
         return next;
       });
     } catch (err) {
       setCommentary(null);
-      setLoadErrors((previous) => ({ ...previous, 'AI commentary': String(err) }));
+      setLoadErrors((previous) => ({ ...previous, commentary: String(err) }));
     } finally {
       setCommentaryLoading(false);
     }
@@ -367,7 +367,11 @@ export const OverviewPage = () => {
     tftAnalysis.model_state === 'retrain_required' ||
     tftAnalysis.is_forecast_healthy === false
   );
-  const tftDegradedMessage = tftAnalysis?.message || 'TFT weekly forecast is unavailable until the weekly model artifacts are refreshed.';
+  const tftDegradedMessage = tftAnalysis?.message
+    ? (readyLocale === 'tr' && /TFT weekly forecast is unavailable/i.test(tftAnalysis.message)
+      ? t('overview.degradedDefault')
+      : tftAnalysis.message)
+    : t('overview.degradedDefault');
   const tftMetrics = tftAnalysis?.model_metadata?.metrics;
   const mergedTftMetrics = useMemo(() => {
     if (!tftMetrics && !tftSummary.data?.metrics) return undefined;
@@ -421,16 +425,16 @@ export const OverviewPage = () => {
   })();
   const tftSignalLabel =
     tftSignalState === 'STRONG_BULLISH'
-      ? 'BULLISH BIAS'
+      ? t('overview.signalStrongBull')
       : tftSignalState === 'SLIGHT_BULLISH'
-        ? 'SLIGHT BULLISH'
+        ? t('overview.signalSlightBull')
         : tftSignalState === 'STRONG_BEARISH'
-          ? 'BEARISH BIAS'
+          ? t('overview.signalStrongBear')
           : tftSignalState === 'SLIGHT_BEARISH'
-            ? 'SLIGHT BEARISH'
+            ? t('overview.signalSlightBear')
             : tftSignalState === 'NO_EDGE'
-              ? 'NO CLEAR EDGE'
-              : 'Unavailable';
+              ? t('overview.signalNoEdge')
+              : t('common.unavailable');
   const tftBiasHeadline = tacticalEnabled && tftReturn !== null
     ? tacticalActive && tacticalStance === 'BULLISH'
       ? t('ticket.biasBullishSetup')
@@ -474,10 +478,10 @@ export const OverviewPage = () => {
   const coneSkewBadge =
     coneSkewRatio != null && Number.isFinite(coneSkewRatio)
       ? coneSkewRatio >= 1.15
-        ? `Upside Skew ${coneSkewRatio.toFixed(2)}×`
+        ? t('overview.skewUpside', { ratio: fmt.num(coneSkewRatio, 2) })
         : coneSkewRatio <= 0.87
-          ? `Downside Skew ${(1 / coneSkewRatio).toFixed(2)}×`
-          : 'Balanced Cone'
+          ? t('overview.skewDownside', { ratio: fmt.num(1 / coneSkewRatio, 2) })
+          : t('overview.skewBalanced')
       : null;
   const tftRiskLevel = tftAnalysis?.risk_level;
   const tftRiskPips = tftRiskLevel === 'HIGH' ? 3 : tftRiskLevel === 'MEDIUM' ? 2 : tftRiskLevel === 'LOW' ? 1 : 0;
@@ -488,7 +492,7 @@ export const OverviewPage = () => {
       ? t('header.stressElevated')
       : t('header.stressCalm');
   const volStressTooltip = volStress?.enabled
-    ? `${volStressLabel}${volStress.risk_budget_mult != null ? ` · ${Math.round(volStress.risk_budget_mult * 100)}% ${t('ticket.riskBudget').toLowerCase()}` : ''}${volStress.har_vol5_pct != null ? ` · ±${volStress.har_vol5_pct.toFixed(1)}% ${t('ticket.swing5d')}` : ''}`
+    ? `${volStressLabel}${volStress.risk_budget_mult != null ? ` · ${fmt.pct(volStress.risk_budget_mult, 0)} ${fmt.lower(t('ticket.riskBudget'))}` : ''}${volStress.har_vol5_pct != null ? ` · ±${fmt.pct(volStress.har_vol5_pct, 1, { isRatio: false })} ${t('ticket.swing5d')}` : ''}`
     : undefined;
   const volStressRibbonTone: 'good' | 'bad' | 'copper' | 'neutral' =
     volStress?.regime === 'HIGH_STRESS'
@@ -538,7 +542,7 @@ export const OverviewPage = () => {
       explain,
       tftAnalysis,
       loading: commentaryLoading || isInitialLoad,
-      error: loadErrors['AI commentary'] || loadErrors['Model focus'] || null,
+      error: loadErrors.commentary || loadErrors.explain || null,
     }),
     [
       commentary,
@@ -573,20 +577,27 @@ export const OverviewPage = () => {
 
   const focusFallback = (
     <div className="cm-tab-fallback" role="status">
-      Loading 5D model focus…
+      {t('overview.loadingFocus')}
     </div>
   );
   const longTermFallback = (
     <div className="cm-tab-fallback" role="status">
-      Loading structural outlook &amp; radar…
+      {t('overview.loadingLongTerm')}
     </div>
   );
   const newsFallback = (
     <div className="cm-tab-fallback" role="status">
       <span className="cm-inline-loader" aria-hidden="true" />
-      <span>Loading copper news wire…</span>
+      <span>{t('overview.loadingNews')}</span>
     </div>
   );
+
+  const errorLabelMap: Record<string, string> = {
+    history: t('overview.err.history'),
+    forecast: t('overview.err.forecast'),
+    explain: t('overview.err.explain'),
+    commentary: t('overview.err.commentary'),
+  };
 
   return (
     <div className="cm-market-dashboard cm-desk-v2" data-cm-dashboard-ready={isInitialLoad ? 'false' : 'true'}>
@@ -597,8 +608,8 @@ export const OverviewPage = () => {
         latestHistoryPrice={latestHistoryPrice}
         livePrice={livePrice}
         quoteChange={quoteChange}
-        stressValue={volStress?.enabled ? volStressLabel : (tftRiskLevel ?? '—')}
-        stressBadge={volStress?.risk_budget_mult != null ? `${Math.round(volStress.risk_budget_mult * 100)}%` : 'RISK'}
+        stressValue={volStress?.enabled ? volStressLabel : (tftRiskLevel ? t(`risk.${tftRiskLevel}` as 'risk.LOW' | 'risk.MEDIUM' | 'risk.HIGH') : '—')}
+        stressBadge={volStress?.risk_budget_mult != null ? fmt.pct(volStress.risk_budget_mult, 0) : 'RISK'}
         stressTooltip={volStressTooltip}
         stressTone={volStressRibbonTone}
         referenceDate={tftReferenceDate}
@@ -612,13 +623,13 @@ export const OverviewPage = () => {
       {Object.keys(loadErrors).length > 0 && (
         <div className="cm-dashboard-alerts" role="status" aria-live="polite" data-cm-route-reveal="surface">
           <AlertTriangle size={14} aria-hidden="true" />
-          <strong>Some data could not be refreshed</strong>
-          <span>{Object.keys(loadErrors).join(' · ')}</span>
+          <strong>{t('overview.alertTitle')}</strong>
+          <span>{Object.keys(loadErrors).map((k) => errorLabelMap[k] ?? k).join(' · ')}</span>
         </div>
       )}
 
       {/* Active Tab Panel */}
-      <div className="cm-desk-tabpanel" role="tabpanel" aria-label={activeTab === 'desk' ? '5D Desk' : activeTab === 'macro' ? 'Fundamentals & Macro' : activeTab === 'news' ? 'News & Catalysts' : 'Market Map'}>
+      <div className="cm-desk-tabpanel" role="tabpanel" aria-label={activeTab === 'desk' ? t('tab.desk') : activeTab === 'macro' ? t('tab.macro') : activeTab === 'news' ? t('tab.news') : t('tab.map')}>
         {activeTab === 'desk' && (
           <div className="cm-desk-grid" data-cm-route-reveal="surface">
             {/* Left ~66%: Completely Borderless Canvas */}
@@ -627,8 +638,8 @@ export const OverviewPage = () => {
                 <PriceForecastChart
                   history={history?.data ?? []}
                   forecast={tftAnalysis}
-                  historyError={!!loadErrors['Price history']}
-                  forecastError={!!loadErrors['Deep-learning forecast']}
+                  historyError={!!loadErrors.history}
+                  forecastError={!!loadErrors.forecast}
                   tactical5d={tactical5d}
                   referenceDate={tftReferenceDate}
                 />
@@ -639,7 +650,7 @@ export const OverviewPage = () => {
               <ResearchBriefPanel
                 commentary={commentary}
                 commentaryLoading={commentaryLoading}
-                commentaryError={loadErrors['AI commentary']}
+                commentaryError={loadErrors.commentary}
                 catalystRadar={catalystRadar}
               />
             </div>
@@ -670,17 +681,17 @@ export const OverviewPage = () => {
               volStressLabel={volStressLabel}
               tactical5d={tactical5d}
               catalystRadar={catalystRadar}
-              loadError={loadErrors['Deep-learning forecast']}
+              loadError={loadErrors.forecast}
               mergedTftMetrics={mergedTftMetrics}
               tftQualityGate={tftQualityGate}
-              reliabilityUnavailable={!!loadErrors['Deep-learning forecast'] && !tftSummary.data}
+              reliabilityUnavailable={!!loadErrors.forecast && !tftSummary.data}
             />
           </div>
         )}
 
         {activeTab === 'macro' && (
           <div className="cm-macro-tab" data-cm-route-reveal="surface">
-            <section id="long-term-outlook" aria-label="Long-Term Outlook">
+            <section id="long-term-outlook" aria-label={t('overview.ltSectionAria')}>
               <Suspense fallback={longTermFallback}>
                 <LongTermOutlookPanel
                   symbol={DEFAULT_COPPER_SYMBOL}
@@ -691,21 +702,21 @@ export const OverviewPage = () => {
 
             <hr className="cm-hairline-rule" />
 
-            <section id="neural-analysis" className="cm-focus-section" aria-label="Key 5-Day Signals">
+            <section id="neural-analysis" className="cm-focus-section" aria-label={t('overview.signalsSectionAria')}>
               <div className="cm-focus-section__head">
                 <div>
-                  <span className="cm-radar-card__eyebrow">Encoder Focus · 15-Day Lookback</span>
-                  <h2 className="cm-focus-section__title cm-display-serif">Key 5-Day Signals</h2>
+                  <span className="cm-radar-card__eyebrow">{t('overview.signalsEyebrow')}</span>
+                  <h2 className="cm-focus-section__title cm-display-serif">{t('overview.signalsTitle')}</h2>
                 </div>
                 <span className="cm-focus-disclaimer">
-                  Descriptive · Pre-calibration · Not causal
+                  {t('overview.signalsDisclaimer')}
                 </span>
               </div>
               <div id="tft-focus">
                 <Suspense fallback={focusFallback}>
                   <ModelFocusPanel
                     data={explain}
-                    error={loadErrors['Model focus']}
+                    error={loadErrors.explain}
                   />
                 </Suspense>
               </div>
@@ -725,7 +736,7 @@ export const OverviewPage = () => {
           <section
             id="market-map"
             className="cm-map-tab"
-            aria-label="Global copper market map"
+            aria-label={t('overview.mapSectionAria')}
             data-cm-route-reveal="surface"
           >
             <Suspense fallback={<MapSkeleton />}>

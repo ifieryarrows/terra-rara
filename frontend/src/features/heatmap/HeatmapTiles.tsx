@@ -1,4 +1,6 @@
 import { memo } from 'react';
+import { usePreferences } from '../../contexts/PreferencesContext';
+import { localizeHeatmapGroup } from '../../i18n/domain';
 import {
   categoryHeaderPadding,
   formatTileChange,
@@ -41,12 +43,14 @@ export const CategoryTiles = memo(function CategoryTiles({
   hoveredCategoryId: string | null;
   zoom?: number;
 }) {
+  const { readyLocale, t } = usePreferences();
   const tiles: React.ReactNode[] = [];
   const notches: React.ReactNode[] = [];
 
   for (const node of parents) {
     const nodeData = node.data as HeatmapNode;
     const id = String(nodeData.id || `${node.depth}-${nodeData.name}`);
+    const displayName = localizeHeatmapGroup(nodeData.name, readyLocale, t);
     const nodeWidth = node.x1 - node.x0;
     const nodeHeight = node.y1 - node.y0;
     if (nodeWidth < 24 || nodeHeight < 20) continue;
@@ -61,7 +65,7 @@ export const CategoryTiles = memo(function CategoryTiles({
         data-hm-depth={node.depth}
         role="button"
         tabIndex={0}
-        aria-label={`${isSector ? 'Sector or asset class' : 'Industry or theme'}: ${nodeData.name}`}
+        aria-label={t(isSector ? 'heatmap.sectorTileAria' : 'heatmap.industryTileAria', { name: displayName })}
         aria-pressed={active}
         className={`cm-hm-category-tile outline-none focus-visible:ring-2 focus-visible:ring-copper-400 ${zoom > 1 ? 'cursor-grab' : 'cursor-pointer'}`}
         style={{
@@ -91,7 +95,7 @@ export const CategoryTiles = memo(function CategoryTiles({
               textShadow: '0 1px 2px rgba(0,0,0,0.85)',
             }}
           >
-            {nodeData.name}
+            {displayName}
           </div>
         )}
       </div>
@@ -234,6 +238,7 @@ export const LeafTiles = memo(function LeafTiles({
   initialScale?: number;
   marketSession?: MarketSession;
 }) {
+  const { readyLocale, t, fmt } = usePreferences();
   return leafEntries.map(({ leaf, parentId, renderId }) => {
     const item = leaf.data as HeatmapData;
     const cellWidth = leaf.x1 - leaf.x0;
@@ -241,8 +246,11 @@ export const LeafTiles = memo(function LeafTiles({
     if (cellWidth <= 0 || cellHeight <= 0) return null;
     const tileScale = minimumScaleForSize(cellWidth, cellHeight, MIN_TILE_SIZE, MIN_TILE_SIZE, MIN_TILE_SIZE ** 2);
     const change = item.changePercent || 0;
-    const changeText = formatTileChange(item.changePercent);
-    const priceText = item.aggregateCount ? null : formatTilePrice(item.price);
+    const changeText = formatTileChange(item.changePercent, readyLocale);
+    const priceText = item.aggregateCount ? null : formatTilePrice(item.price, readyLocale);
+    const subjectText = item.aggregateCount
+      ? t('heatmap.smallerInstruments', { count: item.aggregateCount })
+      : `${item.name}, ${item.shortName || ''}`;
     const fallbackLogoTicker = LOGO_INSTRUMENT_TYPES.has((item.instrumentType || '').toLowerCase())
       ? item.name
       : null;
@@ -272,7 +280,12 @@ export const LeafTiles = memo(function LeafTiles({
         data-hm-tier-at-rest={tierAtRest}
         role="button"
         tabIndex={0}
-        aria-label={`${item.aggregateCount ? item.shortName : `${item.name}, ${item.shortName || ''}`}. Price ${item.price ?? 'unavailable'}. Daily change ${change >= 0 ? 'plus ' : 'minus '}${Math.abs(change).toFixed(2)} percent.`}
+        aria-label={t('heatmap.leafTileAria', {
+          subject: subjectText,
+          price: item.price == null ? t('heatmap.priceUnavailable') : fmt.price(item.price, Math.abs(item.price) < 1 ? 4 : 2),
+          dir: change >= 0 ? t('heatmap.dirPlus') : t('heatmap.dirMinus'),
+          pct: fmt.num(Math.abs(change), 2, { useGrouping: false }),
+        })}
         className={`cm-hm-leaf-tile outline-none focus-visible:z-10 focus-visible:ring-2 focus-visible:ring-white ${zoom > 1 ? 'cursor-grab' : 'cursor-crosshair'}`}
         style={{
           left: leaf.x0,

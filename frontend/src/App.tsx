@@ -8,7 +8,8 @@ import { BrandMark } from './components/ui/BrandMark';
 import { TerraCursor } from './components/ui/TerraCursor';
 import { LogoTransitionProvider } from './components/ui/LogoTransition';
 import { CuprumProvider } from './contexts/CuprumContext';
-import { PreferencesProvider } from './contexts/PreferencesContext';
+import { PreferencesProvider, usePreferences } from './contexts/PreferencesContext';
+import type { TranslationKey } from './i18n/translations';
 import { useObservatoryInteractionAudio } from './utils/cosmicVision';
 import { motionTokens } from './design/motion';
 import { scrollToElement } from './design/scroll';
@@ -22,16 +23,31 @@ const ValidationPage = lazy(() => import('./pages/ValidationPage').then(m => ({ 
 const SystemPage = lazy(() => import('./pages/SystemPage').then(m => ({ default: m.SystemPage })));
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { refetchOnWindowFocus: false, retry: 1 } } });
-const titles: Record<string, string> = { '/': 'CopperMind Terra Rara | Copper Market Intelligence', '/dashboard': 'Market Overview | CopperMind', '/models': 'Model Intelligence | CopperMind', '/validation': 'Walk-Forward Validation | CopperMind', '/system': 'System Status | CopperMind' };
+const titleKeys: Record<string, TranslationKey> = {
+  '/': 'route.title.landing',
+  '/dashboard': 'route.title.dashboard',
+  '/models': 'route.title.models',
+  '/validation': 'route.title.validation',
+  '/system': 'route.title.system',
+};
 
 const scrollPositions = new Map<string, number>();
 
 function RouteLifecycle() {
   const { pathname, key, hash } = useLocation();
   const navigationType = useNavigationType();
+  const { readyLocale, t } = usePreferences();
   const previousPathnameRef = useRef(pathname);
+
   useEffect(() => {
-    document.title = titles[pathname] || 'Page not found | CopperMind';
+    document.title = t(titleKeys[pathname] ?? 'route.title.notFound');
+    const descMeta = document.querySelector<HTMLMetaElement>('meta[name="description"]');
+    if (descMeta) {
+      descMeta.content = t('route.desc.default');
+    }
+  }, [pathname, readyLocale, t]);
+
+  useEffect(() => {
     let focused = false;
     let cancelScroll: () => void = () => undefined;
     const isNewPathname = previousPathnameRef.current !== pathname;
@@ -73,7 +89,27 @@ function LandingEntry() {
   if (new URLSearchParams(search).has('symbol')) return <Navigate replace to={'/dashboard' + search + hash}/>;
   return <LandingPage/>;
 }
-function RouteLoading() { return <div className="cm-route-loading" role="status" aria-label="Loading workspace" aria-busy="true"><BrandMark size={24} variant="small"/><span className="sr-only">Loading workspace…</span></div>; }
+
+function RouteLoading() {
+  const { t } = usePreferences();
+  return (
+    <div className="cm-route-loading" role="status" aria-label={t('common.loadingWorkspace')} aria-busy="true">
+      <BrandMark size={24} variant="small"/>
+      <span className="sr-only">{t('common.loadingWorkspaceSr')}</span>
+    </div>
+  );
+}
+
+function NotFoundView() {
+  const { t } = usePreferences();
+  return (
+    <main id="main-content" tabIndex={-1} className="cm-route-loading">
+      <h1>{t('route.notFound.heading')}</h1>
+      <Link to="/dashboard">{t('route.notFound.openDashboard')}</Link>
+      <Link to="/">{t('route.notFound.explore')}</Link>
+    </main>
+  );
+}
 
 function OverviewAlias() {
   const { search, hash } = useLocation();
@@ -83,23 +119,48 @@ function OverviewAlias() {
 export function AppRoutes() {
   const { pathname } = useLocation();
   const isLanding = pathname === '/';
-  return <MotionConfig reducedMotion="user" transition={{ duration: motionTokens.ui, ease: motionTokens.ease }}>{isLanding && <TerraCursor/>}<RouteLifecycle/><RouteBoundary resetKey={pathname}><Suspense fallback={<RouteLoading/>}><Routes>
-    <Route path="/" element={<LandingEntry/>}/>
-    <Route element={<AppShell/>}>
-      <Route path="dashboard" element={<OverviewPage/>}/>
-      <Route path="models" element={<ModelsPage/>}/>
-      <Route path="validation" element={<ValidationPage/>}/>
-      <Route path="system" element={<SystemPage/>}/>
-    </Route>
-    <Route path="overview" element={<OverviewAlias/>}/>
-    <Route path="*" element={<main id="main-content" tabIndex={-1} className="cm-route-loading"><h1>That page is not here.</h1><Link to="/dashboard">Open dashboard</Link><Link to="/">Explore CopperMind</Link></main>}/>
-  </Routes></Suspense></RouteBoundary></MotionConfig>;
+  return (
+    <MotionConfig reducedMotion="user" transition={{ duration: motionTokens.ui, ease: motionTokens.ease }}>
+      {isLanding && <TerraCursor/>}
+      <RouteLifecycle/>
+      <RouteBoundary resetKey={pathname}>
+        <Suspense fallback={<RouteLoading/>}>
+          <Routes>
+            <Route path="/" element={<LandingEntry/>}/>
+            <Route element={<AppShell/>}>
+              <Route path="dashboard" element={<OverviewPage/>}/>
+              <Route path="models" element={<ModelsPage/>}/>
+              <Route path="validation" element={<ValidationPage/>}/>
+              <Route path="system" element={<SystemPage/>}/>
+            </Route>
+            <Route path="overview" element={<OverviewAlias/>}/>
+            <Route path="*" element={<NotFoundView/>}/>
+          </Routes>
+        </Suspense>
+      </RouteBoundary>
+    </MotionConfig>
+  );
 }
+
 function ObservatoryAudio() {
   useObservatoryInteractionAudio();
   return null;
 }
 
 export default function App() {
-  return <PreferencesProvider><QueryClientProvider client={queryClient}><BrowserRouter><LogoTransitionProvider><CuprumProvider><ObservatoryAudio/><AppRoutes/><SpeedInsights/></CuprumProvider></LogoTransitionProvider></BrowserRouter></QueryClientProvider></PreferencesProvider>;
+  return (
+    <PreferencesProvider>
+      <QueryClientProvider client={queryClient}>
+        <BrowserRouter>
+          <LogoTransitionProvider>
+            <CuprumProvider>
+              <ObservatoryAudio/>
+              <AppRoutes/>
+              <SpeedInsights/>
+            </CuprumProvider>
+          </LogoTransitionProvider>
+        </BrowserRouter>
+      </QueryClientProvider>
+    </PreferencesProvider>
+  );
 }

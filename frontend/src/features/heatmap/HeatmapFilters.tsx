@@ -2,6 +2,7 @@ import { memo, useEffect, useMemo, useState } from 'react';
 import type { HeatmapMeta } from './heatmap-layout';
 import { FilterChip } from '../../components/ui/FilterChip';
 import { usePreferences } from '../../contexts/PreferencesContext';
+import { localizeHeatmapGroup } from '../../i18n/domain';
 import type { MarketSessionInfo } from './heatmap-utils';
 
 interface Props {
@@ -29,7 +30,7 @@ const HeatmapFilters = memo(function HeatmapFilters({
   hasSnapshot,
   sessionInfo,
 }: Props) {
-  const { t } = usePreferences();
+  const { readyLocale, t, fmt } = usePreferences();
   const [countdown, setCountdown] = useState(0);
   const [groupQuery, setGroupQuery] = useState('');
   useEffect(() => {
@@ -41,10 +42,13 @@ const HeatmapFilters = memo(function HeatmapFilters({
     return () => window.clearInterval(timer);
   }, [meta.next_refresh_at]);
   const visibleGroups = useMemo(() => {
-    const q = groupQuery.trim().toLowerCase();
+    const q = fmt.lower(groupQuery.trim());
     if (!q) return availableGroups;
-    return availableGroups.filter((group) => group.toLowerCase().includes(q));
-  }, [availableGroups, groupQuery]);
+    return availableGroups.filter((group) => {
+      const display = localizeHeatmapGroup(group, readyLocale, t);
+      return fmt.lower(display).includes(q) || fmt.lower(group).includes(q);
+    });
+  }, [availableGroups, fmt, groupQuery, readyLocale, t]);
   const format = (seconds: number) => `${Math.floor(seconds / 60).toString().padStart(2, '0')}:${(seconds % 60).toString().padStart(2, '0')}`;
   const status = !hasSnapshot
     ? meta.refresh_in_progress ? t('heatmap.preparing') : t('heatmap.unavailable')
@@ -74,7 +78,11 @@ const HeatmapFilters = memo(function HeatmapFilters({
       )}
       <div className="cm-heatmap-group-list" role="group" aria-label={t('heatmap.filterTopLevel')}>
         <button type="button" className="cm-heatmap-filter-row" aria-pressed={groupFilter === 'ALL'} onClick={() => setGroupFilter('ALL')}>{t('heatmap.allCategories')}</button>
-        {visibleGroups.map((group) => <button key={group} type="button" className="cm-heatmap-filter-row" aria-pressed={groupFilter === group} onClick={() => setGroupFilter(group)}>{group}</button>)}
+        {visibleGroups.map((group) => (
+          <button key={group} type="button" className="cm-heatmap-filter-row" aria-pressed={groupFilter === group} onClick={() => setGroupFilter(group)}>
+            {localizeHeatmapGroup(group, readyLocale, t)}
+          </button>
+        ))}
         {!availableGroups.length && <span className="cm-heatmap-filter-empty">{t('heatmap.categoriesPending')}</span>}
       </div>
     </fieldset>
@@ -90,8 +98,8 @@ const HeatmapFilters = memo(function HeatmapFilters({
     <div className="cm-heatmap-snapshot" aria-label={t('heatmap.snapshotStatusAria')}>
       <span className={`cm-heatmap-snapshot-dot is-${snapshotState}`} aria-hidden="true"/>
       <div><strong>{status}</strong><span>{meta.next_refresh_at ? `${t('heatmap.nextCheck')} ${format(countdown)}` : t('heatmap.timingUnavailable')}</span></div>
-      {meta.source_delay_minutes > 0 && <small>{t('heatmap.delayed')} {meta.source_delay_minutes} min</small>}
-      {sessionInfo && <small data-hm-session={sessionInfo.session}>{sessionInfo.label}</small>}
+      {meta.source_delay_minutes > 0 && <small>{t('heatmap.delayed')} {t('heatmap.minUnit', { n: meta.source_delay_minutes })}</small>}
+      {sessionInfo && <small data-hm-session={sessionInfo.session}>{t(`heatmap.session.${sessionInfo.session}`)}</small>}
     </div>
   </div>;
 });
