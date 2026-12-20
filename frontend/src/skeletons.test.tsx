@@ -2,6 +2,7 @@
 import { cleanup, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { MemoryRouter } from 'react-router-dom';
 import { OverviewPage } from './pages/OverviewPage';
 import { ModelsPage } from './pages/ModelsPage';
 import { ValidationPage } from './pages/ValidationPage';
@@ -33,6 +34,13 @@ vi.mock('./hooks/useQueries', () => ({
   useBacktestReport: () => hooks.validation(),
   useSystemStatus: () => hooks.health(),
   useSentimentSummary: () => hooks.sentiment(),
+  useLongTermOutlook: () => ({
+    data: undefined,
+    isLoading: false,
+    isFetching: false,
+    isError: false,
+    refetch: vi.fn(),
+  }),
 }));
 
 vi.mock('./api', () => ({
@@ -57,52 +65,39 @@ afterEach(cleanup);
 describe('workspace skeleton loading views', () => {
   describe('OverviewPage skeleton loading state', () => {
     it('renders high-fidelity skeleton view instead of generic 3-line ViewState', () => {
-      render(<OverviewPage />);
+      render(
+        <MemoryRouter initialEntries={['/dashboard']}>
+          <OverviewPage />
+        </MemoryRouter>,
+      );
       const status = screen.getByRole('status', { name: /loading copper market overview/i });
       expect(status).toHaveAttribute('aria-busy', 'true');
       expect(status).toHaveAttribute('aria-live', 'polite');
 
-      // Check quote strip skeleton
-      expect(status.querySelector('.cm-dashboard-hero-data')).toBeInTheDocument();
-      expect(status.querySelector('.cm-dashboard-price-row')).toBeInTheDocument();
-      expect(status.querySelector('.cm-dashboard-sentiment')).toBeInTheDocument();
-      expect(status.querySelector('.cm-dashboard-sentiment .cm-sentiment-badge')).toBeInTheDocument();
-      expect(status.querySelector('.cm-dashboard-sentiment .cm-dashboard-sentiment-score')).toBeInTheDocument();
-      expect(status.querySelector('.cm-overview-tools a[href="#price-forecast"]')).toHaveAttribute('tabIndex', '-1');
-      expect(status.querySelector('.cm-overview-tools button.cm-refresh')).toBeDisabled();
-      expect(status.querySelector('.cm-overview-tools button.cm-refresh')).toHaveAttribute('tabIndex', '-1');
+      // Row 0: v2 2-row entity header skeleton
+      const entityHeader = status.querySelector('header.cm-entity-header');
+      expect(entityHeader).toBeInTheDocument();
+      expect(entityHeader?.querySelector('.cm-entity-row-1 .cm-entity-title')).toHaveTextContent('COMEX Copper');
+      expect(entityHeader?.querySelector('.cm-entity-spot')).toBeInTheDocument();
+      expect(entityHeader?.querySelector('.cm-entity-row-2 .cm-entity-tabs')).toBeInTheDocument();
 
-      // Check price forecast chart container skeleton
-      const chartSection = status.querySelector('#price-forecast');
-      expect(chartSection).toBeInTheDocument();
-      expect(chartSection?.querySelector('.cm-price-chart')).toBeInTheDocument();
-      expect(chartSection?.querySelector('.cm-chart-toolbar')).toBeInTheDocument();
-      expect(chartSection?.querySelector('.cm-chart-window-options')).toBeInTheDocument();
-      expect(chartSection?.querySelector('.cm-chart-legend')).toBeInTheDocument();
-      expect(chartSection?.querySelector('.cm-price-plot.cm-chart-skeleton-plot')).toBeInTheDocument();
-      expect(chartSection?.querySelector('.cm-chart-note')).toBeInTheDocument();
-      expect(chartSection?.querySelector('.cm-chart-table summary')).toHaveAttribute('tabIndex', '-1');
+      // Retired legacy v1 skeleton geometry must be gone
+      expect(status.querySelector('header.cm-command-bar')).not.toBeInTheDocument();
+      expect(status.querySelector('.cm-command-kpis')).not.toBeInTheDocument();
+      expect(status.querySelector('.cm-cockpit-grid')).not.toBeInTheDocument();
+      expect(status.querySelector('#long-term-outlook')).not.toBeInTheDocument();
+      expect(status.querySelector('.cm-workbench-split')).not.toBeInTheDocument();
+      expect(status.querySelector('#market-map')).not.toBeInTheDocument();
+      expect(status.querySelector('#market-drivers')).not.toBeInTheDocument();
+      expect(status).not.toHaveTextContent('Cuprum · The little forge');
 
-      // Check weekly outlook and bottom intelligence panels
-      expect(status.querySelector('#weekly-outlook')).toBeInTheDocument();
-      expect(status.querySelector('#weekly-outlook .cm-data-disclosure summary')).toHaveAttribute('tabIndex', '-1');
-      expect(status.querySelector('#market-drivers')).toBeInTheDocument();
-      expect(status.querySelector('#model-reliability')).toBeInTheDocument();
-      expect(status.querySelector('#model-reliability .cm-reliability')).toBeInTheDocument();
-      expect(status.querySelectorAll('#model-reliability .cm-reliability-row')).toHaveLength(2);
-      expect(status.querySelectorAll('#model-reliability .cm-reliability-row small')).toHaveLength(2);
-      expect(status.querySelector('#model-reliability .cm-text-link')).toBeInTheDocument();
-      expect(status.querySelector('#model-reliability .pt-3')).not.toBeInTheDocument();
-      expect(status.querySelector('#neural-analysis')).toBeInTheDocument();
-      expect(status.querySelector('#neural-analysis')).toHaveTextContent('Cuprum · The little forge');
-      expect(status.querySelectorAll('#neural-analysis .cm-skeleton-bone').length).toBeGreaterThan(3);
-      expect(status.querySelector('#tft-focus')).not.toBeInTheDocument();
-      expect(status.querySelector('#news-intelligence')).toBeInTheDocument();
-      expect(status.querySelector('#news-intelligence .cm-news-panel')).toBeInTheDocument();
-      expect(status.querySelector('#news-intelligence .cm-news-controls')).toBeInTheDocument();
-      expect(status.querySelector('#news-intelligence .cm-news-feed')).toBeInTheDocument();
-      expect(status.querySelectorAll('#news-intelligence .cm-news-card')).toHaveLength(3);
-      expect(status.querySelector('#market-map')).toBeInTheDocument();
+      // Active 5D Desk 66% / 34% layout skeleton
+      const deskGrid = status.querySelector('.cm-desk-grid');
+      expect(deskGrid).toBeInTheDocument();
+      expect(deskGrid?.querySelector('.cm-desk-canvas #price-forecast .cm-price-plot')).toBeInTheDocument();
+      expect(deskGrid?.querySelector('.cm-desk-canvas #research-brief')).toBeInTheDocument();
+      expect(deskGrid?.querySelector('.cm-tactical-rail #weekly-outlook')).toBeInTheDocument();
+      expect(deskGrid?.querySelector('.cm-tactical-rail #model-reliability')).toBeInTheDocument();
 
       // Ensure no generic 3-line skeleton is rendered on OverviewPage
       expect(status.querySelector('.cm-view-state')).not.toBeInTheDocument();
@@ -128,8 +123,9 @@ describe('workspace skeleton loading views', () => {
       // Checkpoint info card skeleton
       expect(screen.getByRole('heading', { name: 'TFT-ASRO Model' })).toBeInTheDocument();
 
-      // Action chip skeleton
-      expect(status.querySelector('.cm-skeleton-bone--chip, .rounded-full')).toBeInTheDocument();
+      // Single hairline frame hosts the model card split and weekly strategy matrix
+      expect(status.querySelectorAll('.cm-ev-frame').length).toBeGreaterThanOrEqual(4);
+      expect(status.querySelector('.cm-ev-split-75')).toBeInTheDocument();
 
       // Primary weekly strategy metrics grid (8 cards)
       expect(screen.getByText('Weekly strategy')).toBeInTheDocument();
