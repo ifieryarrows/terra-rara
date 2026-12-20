@@ -185,6 +185,7 @@ export const NewsIntelligencePanel: React.FC<NewsIntelligencePanelProps> = ({
         : null;
   const contrarianCaution = Boolean(sentimentSummary?.signal_context?.contrarian_caution);
   const { t, locale } = usePreferences();
+  const tr = locale === 'tr';
   const catalystClusters = useMemo(
     () => sentimentSummary?.catalyst_radar?.active_clusters ?? [],
     [sentimentSummary?.catalyst_radar?.active_clusters],
@@ -202,8 +203,9 @@ export const NewsIntelligencePanel: React.FC<NewsIntelligencePanelProps> = ({
   }, [catalystClusters]);
   const indexTone =
     indexVal == null ? 'cm-tone-neutral' : indexVal > 0.1 ? 'cm-tone-good' : indexVal < -0.1 ? 'cm-tone-bad' : 'cm-tone-neutral';
-  const indexLabel =
-    sentimentSummary?.label ?? (indexVal == null ? 'Unavailable' : indexVal > 0.1 ? 'Bullish' : indexVal < -0.1 ? 'Bearish' : 'Neutral');
+  const indexLabel = tr
+    ? (indexVal == null ? 'Kullanılamıyor' : indexVal > 0.1 ? 'Boğa' : indexVal < -0.1 ? 'Ayı' : 'Nötr')
+    : (sentimentSummary?.label ?? (indexVal == null ? 'Unavailable' : indexVal > 0.1 ? 'Bullish' : indexVal < -0.1 ? 'Bearish' : 'Neutral'));
 
   return (
     <section
@@ -215,8 +217,8 @@ export const NewsIntelligencePanel: React.FC<NewsIntelligencePanelProps> = ({
       <div className="cm-news-split__wire">
         <div className="cm-news-wire__header">
           <div>
-            <h2 className="cm-display-serif">Copper News Wire</h2>
-            <p>Reverse-chronological headlines · FinBERT &amp; LLM scoring</p>
+            <h2 className="cm-display-serif">{tr ? 'Bakır Haber Akışı' : 'Copper News Wire'}</h2>
+            <p>{tr ? 'Ters kronolojik başlıklar · FinBERT ve LLM skorlama' : 'Reverse-chronological headlines · FinBERT & LLM scoring'}</p>
           </div>
 
           <div className="cm-news-wire__header-right">
@@ -261,7 +263,7 @@ export const NewsIntelligencePanel: React.FC<NewsIntelligencePanelProps> = ({
                   type="search"
                   value={searchDraft}
                   onChange={(event) => setSearchDraft(event.target.value)}
-                  placeholder="Search company, topic, or keyword…"
+                  placeholder={tr ? 'Şirket, konu veya anahtar kelime ara…' : 'Search company, topic, or keyword…'}
                   className="cm-input cm-input--search"
                   aria-label="Search headlines"
                 />
@@ -311,27 +313,29 @@ export const NewsIntelligencePanel: React.FC<NewsIntelligencePanelProps> = ({
             </div>
             {hasActiveFilters && (
               <button type="button" className="cm-filter-chip cm-news-wire__reset" onClick={resetFilters}>
-                Reset filters{filters.publisher ? ` · ${filters.publisher}` : ''}
+                {tr ? 'Filtreleri sıfırla' : 'Reset filters'}{filters.publisher ? ` · ${filters.publisher}` : ''}
               </button>
             )}
           </div>
 
           <div id={filterId} hidden={!filtersOpen} className="cm-news-wire__drawer">
             <fieldset className="cm-news-filter-group">
-              <legend>Sentiment</legend>
+              <legend>{tr ? 'Duyarlılık' : 'Sentiment'}</legend>
               {LABEL_OPTIONS.map((option) => (
                 <FilterChip
                   key={option.id}
                   active={filters.label === option.id}
                   onClick={() => updateFilter('label', option.id)}
                 >
-                  {option.label}
+                  {tr
+                    ? (option.id === 'all' ? 'Tümü' : option.id === 'BULLISH' ? 'Boğa' : option.id === 'BEARISH' ? 'Ayı' : 'Nötr')
+                    : option.label}
                 </FilterChip>
               ))}
             </fieldset>
 
             <label className="cm-field">
-              <span>Minimum relevance · {Math.round(minRelevanceDraft * 100)}%</span>
+              <span>{tr ? 'Asgari alaka' : 'Minimum relevance'} · {Math.round(minRelevanceDraft * 100)}%</span>
               <input
                 type="range"
                 min={0}
@@ -345,12 +349,12 @@ export const NewsIntelligencePanel: React.FC<NewsIntelligencePanelProps> = ({
 
             {(availableChannels.length > 1 || (filters.channel && filters.channel !== 'all')) && (
               <fieldset className="cm-news-filter-group">
-                <legend>Channel</legend>
+                <legend>{tr ? 'Kanal' : 'Channel'}</legend>
                 <FilterChip
                   active={!filters.channel || filters.channel === 'all'}
                   onClick={() => updateFilter('channel', 'all')}
                 >
-                  All channels
+                  {tr ? 'Tüm kanallar' : 'All channels'}
                 </FilterChip>
                 {Array.from(
                   new Set([
@@ -382,7 +386,7 @@ export const NewsIntelligencePanel: React.FC<NewsIntelligencePanelProps> = ({
                     {items.length}
                     {feed.data ? ` / ${totalMatching}` : ''}
                   </span>{' '}
-                  headlines <small>· select row for FinBERT breakdown</small>
+                  {tr ? 'başlık' : 'headlines'} <small>· {tr ? 'FinBERT detayı için satırı seçin' : 'select row for FinBERT breakdown'}</small>
                 </>
               ) : (
                 <small>{isLoading ? 'Loading headlines…' : '0 headlines'}</small>
@@ -492,13 +496,13 @@ export const NewsIntelligencePanel: React.FC<NewsIntelligencePanelProps> = ({
           {contrarianCaution && (
             <p className="cm-news-caution" role="note">
               <AlertTriangle size={12} aria-hidden="true" />
-              <span>Contrarian caution — headline sentiment is crowded.</span>
+              <span>{tr ? 'Karşıt görüş uyarısı — başlık duyarlılığı yoğunlaştı.' : 'Contrarian caution — headline sentiment is crowded.'}</span>
             </p>
           )}
         </div>
 
         <div className="cm-news-telemetry-block">
-          <span className="cm-news-telemetry-eyebrow">Tone Distribution ({activeWindowLabel})</span>
+          <span className="cm-news-telemetry-eyebrow">{tr ? 'Ton Dağılımı' : 'Tone Distribution'} ({activeWindowLabel})</span>
           <ul className="cm-news-dist-list cm-tabular">
             {SENTIMENT_ORDER.map((key) => {
               const count = sentimentCounts[key];
@@ -527,7 +531,7 @@ export const NewsIntelligencePanel: React.FC<NewsIntelligencePanelProps> = ({
 
         {eventEntries.length > 0 && (
           <div className="cm-news-telemetry-block">
-            <span className="cm-news-telemetry-eyebrow">Event Breakdown</span>
+            <span className="cm-news-telemetry-eyebrow">{tr ? 'Olay Dağılımı' : 'Event Breakdown'}</span>
             <ul className="cm-news-kv-list cm-tabular">
               {eventEntries.map(([eventType, count]) => (
                 <li key={eventType}>
@@ -544,7 +548,7 @@ export const NewsIntelligencePanel: React.FC<NewsIntelligencePanelProps> = ({
 
         {topPublishers.length > 0 && (
           <div className="cm-news-telemetry-block">
-            <span className="cm-news-telemetry-eyebrow">Top Publishers</span>
+            <span className="cm-news-telemetry-eyebrow">{tr ? 'Öne Çıkan Kaynaklar' : 'Top Publishers'}</span>
             <ul className="cm-news-pub-list cm-tabular">
               {topPublishers.map((pub) => {
                 const isActive = filters.publisher === pub.publisher;

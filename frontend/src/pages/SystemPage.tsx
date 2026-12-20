@@ -68,14 +68,15 @@ function SystemPageInner({
   view: 'status' | 'changelog';
   onViewChange: (next: 'status' | 'changelog') => void;
 }) {
-  const { t } = usePreferences();
+  const { locale, t } = usePreferences();
+  const tr = locale === 'tr';
   const { data, isLoading, isError, refetch, isFetching } = useSystemStatus();
   const header = (
     <div className="space-y-4">
       <PageHeader
-        eyebrow="04 / AVAILABILITY & FRESHNESS"
-        title="System Status"
-        description="Infrastructure health, snapshot freshness and queue connectivity."
+        eyebrow={tr ? '04 / ERİŞİLEBİLİRLİK & GÜNCELLİK' : '04 / AVAILABILITY & FRESHNESS'}
+        title={tr ? 'Sistem Durumu' : 'System Status'}
+        description={tr ? 'Altyapı sağlığı, anlık görüntü güncelliği ve kuyruk bağlantısı.' : 'Infrastructure health, snapshot freshness and queue connectivity.'}
         actions={
           <>
             {view === 'status' && data?.status && (
@@ -133,8 +134,8 @@ function SystemPageInner({
         {header}
         <ViewState
           kind="error"
-          title="System status is unavailable"
-          description="The health service could not be reached. Refresh to check availability again."
+          title={tr ? 'Sistem durumu kullanılamıyor' : 'System status is unavailable'}
+          description={tr ? 'Sağlık servisine ulaşılamadı. Tekrar kontrol etmek için yenileyin.' : 'The health service could not be reached. Refresh to check availability again.'}
         />
       </div>
     );
@@ -168,7 +169,7 @@ function SystemPageInner({
 
   const ledger: LedgerEntry[] = [
     {
-      label: 'Pipeline run (worker) completed',
+      label: tr ? 'Worker hattı tamamlandı' : 'Pipeline run (worker) completed',
       primary: fmtTimestamp(d.last_pipeline_run_at),
       secondary: d.last_pipeline_run_at ? fmtTimestampUtc(d.last_pipeline_run_at) : undefined,
       tone: pipelineTone,
@@ -176,13 +177,13 @@ function SystemPageInner({
       mono: true,
     },
     {
-      label: 'Pipeline status',
+      label: tr ? 'Hat durumu' : 'Pipeline status',
       primary: d.last_pipeline_status ?? '—',
       tone: pipelineTone,
       statusText: d.last_pipeline_status ? d.last_pipeline_status.toUpperCase() : 'UNKNOWN',
     },
     {
-      label: 'TFT prediction persisted',
+      label: tr ? 'TFT tahmini kaydedildi' : 'TFT prediction persisted',
       primary: fmtTimestamp(d.last_tft_prediction_at),
       secondary: d.last_tft_prediction_at ? fmtTimestampUtc(d.last_tft_prediction_at) : undefined,
       tone: d.last_tft_prediction_at ? 'good' : 'neutral',
@@ -190,14 +191,14 @@ function SystemPageInner({
       mono: true,
     },
     {
-      label: 'TFT baseline close date',
+      label: tr ? 'TFT referans kapanış tarihi' : 'TFT baseline close date',
       primary: d.tft_reference_price_date ? fmtIsoDate(d.tft_reference_price_date) : '—',
       tone: 'neutral',
       statusText: d.tft_reference_price_date ? 'REFERENCE' : '—',
       mono: true,
     },
     {
-      label: 'TFT model trained',
+      label: tr ? 'TFT modeli eğitildi' : 'TFT model trained',
       primary: fmtTimestamp(d.tft_model_trained_at),
       secondary: d.tft_model_trained_at ? fmtTimestampUtc(d.tft_model_trained_at) : undefined,
       tone: 'neutral',
@@ -205,7 +206,7 @@ function SystemPageInner({
       mono: true,
     },
     {
-      label: `Latest PriceBar (${DEFAULT_COPPER_SYMBOL})`,
+      label: tr ? `Son PriceBar (${DEFAULT_COPPER_SYMBOL})` : `Latest PriceBar (${DEFAULT_COPPER_SYMBOL})`,
       primary: d.price_bar_latest_date ? fmtIsoDate(d.price_bar_latest_date) : '—',
       tone: priceBarTone,
       statusText: priceBarTone === 'good' ? 'FRESH' : priceBarTone === 'bad' ? 'STALE' : '—',

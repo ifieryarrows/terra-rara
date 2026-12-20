@@ -32,7 +32,8 @@ function verdictToneClass(verdict?: string | null): string {
 }
 
 export const ValidationPage = () => {
-  const { t } = usePreferences();
+  const { locale, t } = usePreferences();
+  const tr = locale === 'tr';
   const { data, isLoading, isError, refetch, isFetching } = useBacktestReport();
   const longTerm = useLongTermOutlook(DEFAULT_COPPER_SYMBOL);
   const [windowFilter, setWindowFilter] = useState<WindowFilter>('all');
@@ -138,16 +139,16 @@ export const ValidationPage = () => {
       {header}
 
       {hasProvenance && (
-        <div className="cm-ev-provenance cm-tabular" aria-label="Report provenance">
+        <div className="cm-ev-provenance cm-tabular" aria-label={tr ? 'Rapor kaynağı' : 'Report provenance'}>
           {isFiniteNum(nWindows) && (
-            <span className="cm-ev-provenance__item">Windows: {fmtInt(nWindows)}</span>
+            <span className="cm-ev-provenance__item">{tr ? 'Pencere' : 'Windows'}: {fmtInt(nWindows)}</span>
           )}
           {isFiniteNum(totalSamples) && (
-            <span className="cm-ev-provenance__item">Samples: {fmtInt(totalSamples)}</span>
+            <span className="cm-ev-provenance__item">{tr ? 'Örneklem' : 'Samples'}: {fmtInt(totalSamples)}</span>
           )}
           {data.report_date && (
             <span className="cm-ev-provenance__item cm-ev-provenance__item--accent cm-mono">
-              Published: {fmtTimestamp(data.report_date)}
+              {tr ? 'Yayın' : 'Published'}: {fmtTimestamp(data.report_date)}
             </span>
           )}
         </div>
@@ -155,14 +156,16 @@ export const ValidationPage = () => {
 
       <section>
         <SectionHeader
-          eyebrow="OUT-OF-SAMPLE EVIDENCE"
-          title="Validation at a glance"
-          description="Read aggregate results first, then compare the baseline and individual windows. Metrics retain the horizon and aggregation of the published report."
+          eyebrow={tr ? 'ÖRNEKLEM DIŞI KANITLAR' : 'OUT-OF-SAMPLE EVIDENCE'}
+          title={tr ? 'Doğrulama özeti' : 'Validation at a glance'}
+          description={tr
+            ? 'Önce toplu sonuçları okuyun, ardından baz model ve tekil pencereleri karşılaştırın.'
+            : 'Read aggregate results first, then compare the baseline and individual windows. Metrics retain the horizon and aggregation of the published report.'}
         />
         <div className="cm-ev-frame">
           <div className="cm-metric-grid cm-ev-hairline-grid cm-ev-hairline-grid--cols-3">
             <div className="cm-metric" data-cm-route-reveal="surface">
-              <p className="cm-metric-label">Directional Accuracy</p>
+              <p className="cm-metric-label">{tr ? 'Yön Doğruluğu' : 'Directional Accuracy'}</p>
               <p className={`cm-metric-value cm-tabular cm-tone-${isFiniteNum(da) ? (da >= 0.52 ? 'good' : 'bad') : 'neutral'}`}>
                 {fmtPct(da)}
               </p>
@@ -179,7 +182,7 @@ export const ValidationPage = () => {
             </div>
 
             <div className="cm-metric" data-cm-route-reveal="surface">
-              <p className="cm-metric-label">Sharpe Ratio</p>
+              <p className="cm-metric-label">{tr ? 'Sharpe Oranı' : 'Sharpe Ratio'}</p>
               <p className={`cm-metric-value cm-tabular cm-tone-${isFiniteNum(sharpe) ? (sharpe >= 0 ? 'good' : 'bad') : 'neutral'}`}>
                 {fmtNum(sharpe, 3)}
               </p>
@@ -196,7 +199,7 @@ export const ValidationPage = () => {
             </div>
 
             <div className="cm-metric" data-cm-route-reveal="surface">
-              <p className="cm-metric-label">Variance Ratio</p>
+              <p className="cm-metric-label">{tr ? 'Varyans Oranı' : 'Variance Ratio'}</p>
               <p className="cm-metric-value cm-tabular cm-tone-neutral">{fmtNum(vr, 3)}</p>
               <ThresholdGauge
                 value={vr}
@@ -214,18 +217,18 @@ export const ValidationPage = () => {
             <div className="cm-metric" data-cm-route-reveal="surface">
               <p className="cm-metric-label">MAE</p>
               <p className="cm-metric-value cm-tabular cm-tone-neutral">{fmtNum(mae, 4)}</p>
-              <p className="cm-metric-hint">Average absolute prediction error; lower is better</p>
+              <p className="cm-metric-hint">{tr ? 'Ortalama mutlak tahmin hatası; düşük iyidir' : 'Average absolute prediction error; lower is better'}</p>
             </div>
 
             <div className="cm-metric" data-cm-route-reveal="surface">
               <p className="cm-metric-label">RMSE</p>
               <p className="cm-metric-value cm-tabular cm-tone-neutral">{fmtNum(rmse, 4)}</p>
-              <p className="cm-metric-hint">Error measure that weighs larger misses more heavily</p>
+              <p className="cm-metric-hint">{tr ? 'Büyük sapmaları daha ağır cezalandıran hata ölçütü' : 'Error measure that weighs larger misses more heavily'}</p>
             </div>
 
             {isFiniteNum(maeVsNaive) && (
               <div className="cm-metric" data-cm-route-reveal="surface">
-                <p className="cm-metric-label">MAE vs Naive</p>
+                <p className="cm-metric-label">{tr ? 'MAE / Naive' : 'MAE vs Naive'}</p>
                 <p
                   className={`cm-metric-value cm-tabular cm-tone-${
                     maeVsNaive <= 1.0 ? 'good' : maeVsNaive <= 1.12 ? 'neutral' : 'bad'

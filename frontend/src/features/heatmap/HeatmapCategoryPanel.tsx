@@ -3,6 +3,7 @@ import type { CategoryAnchor } from './HeatmapTreemap';
 import type { HeatmapData } from './heatmap-layout';
 import { Sparkline } from './Sparkline';
 import { useHeatmapCategoryContext } from '../../hooks/useQueries';
+import { usePreferences } from '../../contexts/PreferencesContext';
 import { computePointerPanelPosition, HEATMAP_PANEL_DEFAULT_HEIGHT, HEATMAP_PANEL_WIDTH } from './heatmap-utils';
 
 const ROW_HEIGHT = 25;
@@ -73,6 +74,8 @@ const HeatmapCategoryPanel = memo(forwardRef<HeatmapCategoryPanelHandle, Props>(
   onPointerEnter,
   onPointerLeave,
 }, ref) {
+  const { locale } = usePreferences();
+  const tr = locale === 'tr';
   const [scrollTop, setScrollTop] = useState(0);
   const scrollFrame = useRef<number | null>(null);
   const positionFrame = useRef<number | null>(null);
@@ -245,7 +248,7 @@ const HeatmapCategoryPanel = memo(forwardRef<HeatmapCategoryPanelHandle, Props>(
                 aria-label={`Drill into ${categoryName}`}
                 className="rounded border border-copper-400/35 bg-copper-500/10 px-1.5 py-0.5 text-[10px] font-medium text-copper-300 transition hover:border-copper-400/60 hover:bg-copper-500/20 hover:text-white"
               >
-                Focus →
+                {tr ? 'Odaklan →' : 'Focus →'}
               </button>
             )}
             <button
@@ -298,7 +301,7 @@ const HeatmapCategoryPanel = memo(forwardRef<HeatmapCategoryPanelHandle, Props>(
           ) : context ? (
             <div className="flex h-full items-center gap-1.5 bg-white/[0.018] px-2.5 text-[10px] text-slate-500" role="status">
               <span aria-hidden="true" className="text-copper-400">✧</span>
-              <span className="truncate">No recent news is available for {activeLeaf ? activeLeaf.name : categoryName}.</span>
+              <span className="truncate">{tr ? `${activeLeaf ? activeLeaf.name : categoryName} için güncel haber yok.` : `No recent news is available for ${activeLeaf ? activeLeaf.name : categoryName}.`}</span>
             </div>
           ) : (
             <div aria-hidden="true" className="flex h-full flex-col justify-center gap-1.5 bg-white/[0.018] px-2.5 py-1">
@@ -335,7 +338,7 @@ const HeatmapCategoryPanel = memo(forwardRef<HeatmapCategoryPanelHandle, Props>(
         }}
       >
         {peers.length === 0 ? (
-          <p className="px-2.5 py-2 text-[10px] text-slate-500">No additional peers in this category.</p>
+          <p className="px-2.5 py-2 text-[10px] text-slate-500">{tr ? 'Bu kategoride başka benzer şirket yok.' : 'No additional peers in this category.'}</p>
         ) : (
           <div className="relative" style={{ height: virtualized ? peers.length * rowHeight : 'auto' }}>
             {visible.map((item, index) => (

@@ -1,3 +1,4 @@
+import { usePreferences } from '../../contexts/PreferencesContext';
 import { ThresholdGauge, type GaugeStatus } from '../evidence/ThresholdGauge';
 import {
   fmtInt,
@@ -13,6 +14,8 @@ export interface PipelineFreshnessTimelineProps {
 }
 
 export function PipelineFreshnessTimeline({ data }: PipelineFreshnessTimelineProps) {
+  const { locale } = usePreferences();
+  const tr = locale === 'tr';
   const stalenessDays = isFiniteNum(data.price_bar_staleness_days) ? data.price_bar_staleness_days : null;
   const priceStatus: GaugeStatus =
     stalenessDays === null ? 'N/A' : stalenessDays <= 2 ? 'PASS' : stalenessDays <= 4 ? 'WARN' : 'FAIL';
@@ -55,13 +58,13 @@ export function PipelineFreshnessTimeline({ data }: PipelineFreshnessTimelinePro
     <section className="cm-ev-frame" aria-label="Pipeline freshness timeline">
       <div className="cm-ev-band-head">
         <div>
-          <p className="cm-eyebrow m-0">PIPELINE TELEMETRY</p>
+          <p className="cm-eyebrow m-0">{tr ? 'HAT TELEMETRİSİ' : 'PIPELINE TELEMETRY'}</p>
           <h2 className="cm-display-serif cm-ev-card-heading mt-1">
-            Freshness flow &amp; SLAs
+            {tr ? 'Güncellik akışı ve SLA’lar' : 'Freshness flow & SLAs'}
           </h2>
         </div>
         <span className="text-xs text-[var(--cm-muted)]">
-          Market close → Checkpoint → Worker → Snapshot
+          {tr ? 'Piyasa kapanışı → Checkpoint → Worker → Snapshot' : 'Market close → Checkpoint → Worker → Snapshot'}
         </span>
       </div>
 
@@ -69,7 +72,7 @@ export function PipelineFreshnessTimeline({ data }: PipelineFreshnessTimelinePro
         {/* Stage 1: Market Close */}
         <li className="cm-ev-stage">
           <div className="cm-ev-stage__head">
-            <span className="cm-ev-stage__label">1 · Market Close</span>
+            <span className="cm-ev-stage__label">{tr ? '1 · Piyasa Kapanışı' : '1 · Market Close'}</span>
             <span className="cm-ev-stage__arrow" aria-hidden="true">→</span>
           </div>
           <strong className="cm-ev-stage__primary cm-mono cm-tabular">
@@ -95,13 +98,13 @@ export function PipelineFreshnessTimeline({ data }: PipelineFreshnessTimelinePro
         {/* Stage 2: Model Checkpoint */}
         <li className="cm-ev-stage">
           <div className="cm-ev-stage__head">
-            <span className="cm-ev-stage__label">2 · Model Checkpoint</span>
+            <span className="cm-ev-stage__label">{tr ? '2 · Model Checkpoint' : '2 · Model Checkpoint'}</span>
             <span className="cm-ev-stage__arrow" aria-hidden="true">→</span>
           </div>
           <strong className="cm-ev-stage__primary cm-mono cm-tabular">
             {fmtTimestamp(data.tft_model_trained_at)}
           </strong>
-          <span className="cm-ev-stage__sub">TFT active artifact</span>
+          <span className="cm-ev-stage__sub">{tr ? 'Aktif TFT çıktısı' : 'TFT active artifact'}</span>
           <div className="mt-auto pt-1 flex flex-wrap gap-1.5">
             <span
               className={`cm-ev-pill cm-tabular ${

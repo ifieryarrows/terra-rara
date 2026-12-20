@@ -44,7 +44,8 @@ function readNestedFoundationWeight(config: Record<string, unknown> | undefined)
 }
 
 export const ModelsPage = () => {
-  const { t } = usePreferences();
+  const { locale, t } = usePreferences();
+  const tr = locale === 'tr';
   const { data, isLoading, isError, refetch, isFetching } = useTftModelSummary(DEFAULT_COPPER_SYMBOL);
   const longTerm = useLongTermOutlook(DEFAULT_COPPER_SYMBOL);
   const [configOpen, setConfigOpen] = useState(false);
@@ -183,28 +184,32 @@ export const ModelsPage = () => {
         <div className="cm-ev-split-75">
           <div className="cm-ev-pane flex flex-col gap-5 justify-between">
             <div className="space-y-2.5">
-              <p className="cm-eyebrow m-0">MODEL CARD</p>
+              <p className="cm-eyebrow m-0">{tr ? 'MODEL KARTI' : 'MODEL CARD'}</p>
               <h2 className="cm-display-serif cm-ev-card-heading">
-                5D TFT-ASRO ensemble &amp; causal calibration stack
+                {tr ? '5G TFT-ASRO topluluğu ve nedensel kalibrasyon yığını' : '5D TFT-ASRO ensemble & causal calibration stack'}
               </h2>
               <p className="text-sm leading-relaxed text-[var(--cm-muted)] max-w-[66ch] m-0">
-                Primary five-day cumulative log-return forecasts combine a compact stationary Core-5 TFT-ASRO ensemble with a fail-open Chronos-2 foundation prior, volatility-normalized Two-Sided Asymmetric Split CQR intervals, and the Tactical 5D v8 excursion layer. Live news and FinBERT signals are decoupled to the post-model commentary and risk layer.
+                {tr
+                  ? 'Birincil beş günlük birikimli log-getiri tahminleri; durağan Core-5 TFT-ASRO topluluğu, fail-open Chronos-2 temel önseli, oynaklık-normalize çift yönlü asimetrik Split CQR aralıkları ve Tactical 5D v8 katmanını birleştirir. Canlı haber ve FinBERT sinyalleri model sonrası yorum ve risk katmanına ayrılmıştır.'
+                  : 'Primary five-day cumulative log-return forecasts combine a compact stationary Core-5 TFT-ASRO ensemble with a fail-open Chronos-2 foundation prior, volatility-normalized Two-Sided Asymmetric Split CQR intervals, and the Tactical 5D v8 excursion layer. Live news and FinBERT signals are decoupled to the post-model commentary and risk layer.'}
               </p>
             </div>
 
             {gate ? (
               <VerdictBanner
                 tone={gate.passed ? 'good' : 'bad'}
-                badge={gate.passed ? 'Gate Passed' : 'Gate Failed'}
-                title={gate.passed ? 'Active checkpoint meets primary 5D promotion criteria' : 'Checkpoint flagged one or more promotion checks'}
+                badge={gate.passed ? (tr ? 'Kapı Geçti' : 'Gate Passed') : (tr ? 'Kapı Başarısız' : 'Gate Failed')}
+                title={gate.passed
+                  ? (tr ? 'Aktif checkpoint birincil 5G yükseltme ölçütlerini karşılıyor' : 'Active checkpoint meets primary 5D promotion criteria')
+                  : (tr ? 'Checkpoint bir veya daha fazla yükseltme kontrolünde uyarı verdi' : 'Checkpoint flagged one or more promotion checks')}
                 reasons={gate.reasons}
                 warnings={gate.warnings}
               />
             ) : (
               <VerdictBanner
                 tone="neutral"
-                badge="Telemetry"
-                title="Showing published validation metrics without an attached gate verdict payload."
+                badge={tr ? 'Telemetri' : 'Telemetry'}
+                title={tr ? 'Ekli kapı kararı olmadan yayınlanan doğrulama metrikleri gösteriliyor.' : 'Showing published validation metrics without an attached gate verdict payload.'}
               />
             )}
           </div>
@@ -212,7 +217,7 @@ export const ModelsPage = () => {
           <aside className="cm-ev-pane cm-ev-pane--subtle flex flex-col gap-3">
             <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-[var(--cm-border)]">
               <h2 className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[var(--cm-muted)] m-0">
-                Checkpoint Spec Sheet
+                {tr ? 'Checkpoint Teknik Özeti' : 'Checkpoint Spec Sheet'}
               </h2>
               <span className="cm-ev-pill cm-tabular">5D · √52</span>
             </div>
@@ -237,16 +242,18 @@ export const ModelsPage = () => {
       {/* Primary Horizon: Weekly Forecast (5D) */}
       <section>
         <SectionHeader
-          eyebrow="PRIMARY / 5 TRADING DAYS"
-          title="Weekly strategy"
-          description="Read the five-day cumulative forecast first. Weekly risk ratios use √52 annualization and Newey-West HAC variance adjustment when available."
+          eyebrow={tr ? 'BİRİNCİL / 5 İŞ GÜNÜ' : 'PRIMARY / 5 TRADING DAYS'}
+          title={tr ? 'Haftalık strateji' : 'Weekly strategy'}
+          description={tr
+            ? 'Önce beş günlük birikimli tahmini okuyun. Haftalık risk oranları √52 yıllıklandırma ve mevcutsa Newey-West HAC varyans düzeltmesi kullanır.'
+            : 'Read the five-day cumulative forecast first. Weekly risk ratios use √52 annualization and Newey-West HAC variance adjustment when available.'}
         />
 
         <div className="cm-ev-frame">
           {/* Row 1: Blocking Gate Matrix (shared 1px hairlines; preserves .cm-metric + .cm-metric-value.cm-tone-*) */}
           <div className="cm-ev-hairline-grid cm-ev-hairline-grid--cols-3">
           <div className="cm-metric" data-cm-route-reveal="surface">
-            <p className="cm-metric-label">Weekly Directional Accuracy</p>
+            <p className="cm-metric-label">{tr ? 'Haftalık Yön Doğruluğu' : 'Weekly Directional Accuracy'}</p>
             <p className={`cm-metric-value cm-tabular cm-tone-${isFiniteNum(weeklyDa) ? (weeklyDa >= weeklyDaThreshold ? 'good' : 'bad') : 'neutral'}`}>
               {fmtPct(weeklyDa)}
             </p>
