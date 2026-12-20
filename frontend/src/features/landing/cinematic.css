@@ -15,11 +15,11 @@
 .cm-cinematic-symbol .cm-copper-signal { padding: 0; }
 .cm-cinematic-symbol figcaption { opacity: .8; }
 .cm-dashboard-composition { position: absolute; z-index: 2; inset: 0; pointer-events: none; }
-.cm-cinematic-surface { position: absolute; right: clamp(8.5rem, 10.5vw, 10.75rem); top: 50%; width: min(44vw, 40.5rem); max-height: 78svh; translate: 0 -50%; transform-origin: 100% 50%; }
-.cm-cinematic-surface--active { will-change: transform, opacity; }
+.cm-cinematic-surface { position: absolute; right: clamp(8.5rem, 10.5vw, 10.75rem); top: 50%; width: min(47vw, 42rem); max-height: 82svh; translate: 0 -50%; transform-origin: 100% 50%; }
+.cm-cinematic-surface--active { will-change: transform, opacity; pointer-events: auto; }
 .cm-cinematic-surface:not(.cm-cinematic-surface--active) .cm-news-sequence-layer { will-change: auto; }
-.cm-cinematic-surface--forecast { right: clamp(8.75rem, 10.8vw, 11rem); width: min(42.5vw, 39rem); }
-.cm-cinematic-surface .cm-preview { max-height: 78svh; display: flex; flex-direction: column; margin: 0; overflow: hidden; border: 1px solid color-mix(in srgb, var(--cm-copper) 14%, #ede6d812); border-radius: .6rem; background: linear-gradient(155deg, rgba(8, 13, 22, 0.78), rgba(6, 10, 17, 0.84)); box-shadow: 0 1rem 2.75rem rgba(0, 0, 0, 0.34); }
+.cm-cinematic-surface--forecast { right: clamp(8.75rem, 10.8vw, 11rem); width: min(45.5vw, 41rem); }
+.cm-cinematic-surface .cm-preview { max-height: 82svh; display: flex; flex-direction: column; margin: 0; overflow: auto; border: 1px solid color-mix(in srgb, var(--cm-copper) 14%, #ede6d812); border-radius: .6rem; background: linear-gradient(155deg, rgba(8, 13, 22, 0.80), rgba(6, 10, 17, 0.88)); box-shadow: 0 1rem 2.75rem rgba(0, 0, 0, 0.34); }
 .cm-cinematic-surface--active .cm-preview { backdrop-filter: blur(14px); }
 .cm-cinematic-surface--forecast .cm-preview { border-color: color-mix(in srgb, var(--cm-forecast) 14%, rgba(237, 230, 216, 0.08)); background: radial-gradient(120% 100% at 80% 10%, rgba(142, 173, 222, 0.05), transparent 55%), linear-gradient(160deg, rgba(7, 11, 19, 0.72), rgba(6, 10, 17, 0.80)); box-shadow: none; }
 .cm-cinematic-surface--forecast .cm-preview-top,
@@ -40,7 +40,7 @@
 
 
 .cm-cinematic-hero h1,
-.cm-cinematic-beat h2 { margin: 1.15rem 0 1.45rem; color: var(--cm-text); font-size: clamp(3rem, 5.25vw, 5.5rem); font-weight: 420; line-height: .99; letter-spacing: -.065em; }
+.cm-cinematic-beat h2 { margin: 1.15rem 0 1.45rem; color: var(--cm-text); font-size: clamp(3rem, 5.25vw, 5.5rem); font-weight: 400; line-height: .97; letter-spacing: -.032em; }
 .cm-cinematic-hero h1 span { color: var(--cm-copper); }
 .cm-cinematic-beat h2 { font-size: clamp(2.7rem, 4.25vw, 4.75rem); line-height: 1.02; transform-origin: 0 100%; }
 .cm-cinematic-copy .cm-story-description { max-width: 29rem; color: #b1bdcc; }

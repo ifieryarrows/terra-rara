@@ -15,19 +15,19 @@ import './cinematic.css';
 
 const beats = [
   {
-    id: 'market', number: '01', label: 'THE MARKET', title: <>Start with the<br/>bigger picture.</>,
-    text: 'See copper in context before focusing on a single forecast.',
-    tags: ['Market heatmap', 'Related instruments'], link: 'Explore market context', to: '/dashboard#market-map', center: .25,
+    id: 'market', number: '01', label: 'FUNDAMENTALS & MACRO', title: <>Start with the<br/>bigger picture.</>,
+    text: 'Five physical and macro pillars—LME scarcity, China demand, USD, and cross-asset flow—anchor the structural cycle.',
+    tags: ['5-Pillar Copper Radar', '20D / 60D / 120D Committee'], link: 'Explore fundamentals & macro', to: '/dashboard?tab=macro', center: .25,
   },
   {
-    id: 'news', number: '02', label: 'THE CONTEXT', title: <>See the signal<br/>behind the story.</>,
+    id: 'news', number: '02', label: 'NEWS & CATALYSTS', title: <>See the signal<br/>behind the story.</>,
     text: 'Watch a headline become tone, impact and rationale.',
-    tags: ['Tone scoring', 'LLM rationale'], link: 'Read the intelligence', to: '/dashboard#news-intelligence', center: .5,
+    tags: ['Tone scoring', 'LLM rationale', 'Cuprum brief'], link: 'Read news & catalysts', to: '/dashboard?tab=news', center: .5,
   },
   {
-    id: 'forecast', number: '03', label: 'THE POSSIBILITIES', title: <>See the range.<br/>Keep the uncertainty.</>,
+    id: 'forecast', number: '03', label: '5D TACTICAL DESK', title: <>See the range.<br/>Keep the uncertainty.</>,
     text: 'See the forecast range alongside the last close.',
-    tags: ['Deep-learning forecasts', 'Price & risk context'], link: 'Examine the forecasts', to: '/dashboard#price-forecast', center: .75,
+    tags: ['5D Asymmetric CQR', 'Tactical v8 · HAR-YZ'], link: 'Examine 5D desk', to: '/dashboard', center: .75,
   },
 ] as const;
 
@@ -66,11 +66,12 @@ function useActiveVisibilityClass<T extends HTMLElement>(visibility: MotionValue
 function SceneSurface({ progress, range, persist = false, className = '', children }: { progress: MotionValue<number>; range: [number, number, number, number]; persist?: boolean; className?: string; children: ReactNode }) {
   const opacity = useTransform(progress, range, persist ? [0, 1, 1, 1] : [0, 1, 1, 0]);
   const visibility = useTransform(opacity, value => value > .003 ? 'visible' : 'hidden');
+  const pointerEvents = useTransform(opacity, value => value > .15 ? 'auto' : 'none');
   const x = useTransform(progress, range, persist ? [110, 0, -24, -24] : [110, 0, -24, -150]);
   const y = useTransform(progress, range, [34, 0, 0, -18]);
   const scale = useTransform(progress, range, [.95, 1, 1, .96]);
   const surfaceRef = useActiveVisibilityClass<HTMLDivElement>(visibility, 'cm-cinematic-surface--active');
-  return <motion.div ref={surfaceRef} className={`cm-cinematic-surface ${className}`.trim()} style={{ opacity, visibility, x, y, scale }} aria-hidden="true">{children}</motion.div>;
+  return <motion.div ref={surfaceRef} className={`cm-cinematic-surface ${className}`.trim()} style={{ opacity, visibility, pointerEvents, x, y, scale }}>{children}</motion.div>;
 }
 
 function DashboardComposition({ progress }: { progress: MotionValue<number> }) {
@@ -95,7 +96,7 @@ function HeroCopy({ progress, onNavigateAnchor }: { progress: MotionValue<number
   return <article className="cm-cinematic-beat cm-cinematic-hero" aria-labelledby="hero-title">
     <motion.div ref={blockRef} className="cm-cinematic-copy-block" style={{ opacity, y, visibility, pointerEvents }}>
       <p className="cm-eyebrow cm-brand-eyebrow" data-cm-route-reveal="copy"><BrandMark size={18} variant="small"/>COPPER INTELLIGENCE / TERRA RARA</p>
-      <h1 id="hero-title" data-cm-route-reveal="copy">Read the market.<br/><span>See the structure.</span></h1>
+      <h1 id="hero-title" className="cm-display-serif" data-cm-route-reveal="copy">Read the market.<br/><span>See the structure.</span></h1>
       <p className="cm-hero-description" data-cm-route-reveal="copy">Behind every copper price, a bigger picture. Market context, news intelligence, and 5-day quantile forecasts in one workspace.</p>
       <div className="cm-hero-actions" data-cm-route-reveal="surface"><EnterWorkspaceLink className="cm-button">Enter CopperMind <ArrowUpRight size={17} aria-hidden="true"/></EnterWorkspaceLink><a href="#market" onClick={onNavigateAnchor} className="cm-discover">Follow the signal <ArrowDown size={16} aria-hidden="true"/></a></div>
       <nav className="cm-hero-capabilities" aria-label="Explore the platform" data-cm-route-reveal="surface"><a href="#market" onClick={onNavigateAnchor}>Market</a><a href="#news" onClick={onNavigateAnchor}>News</a><a href="#forecast" onClick={onNavigateAnchor}>Forecasts</a><Link to="/validation">Validation</Link></nav>
@@ -122,7 +123,7 @@ function StoryCopy({ progress, beat }: { progress: MotionValue<number>; beat: ty
   return <article id={beat.id} className={`cm-cinematic-beat cm-cinematic-beat--${beat.id}`} aria-labelledby={`${beat.id}-title`}>
     <motion.div ref={blockRef} className="cm-cinematic-copy-block" style={{ opacity, y, visibility, pointerEvents }}>
       <p className="cm-eyebrow"><span>{beat.number}</span> / {beat.label}</p>
-      <motion.h2 id={`${beat.id}-title`} style={{ opacity: titleOpacity, y: titleY }}>{beat.title}</motion.h2>
+      <motion.h2 id={`${beat.id}-title`} className="cm-display-serif" style={{ opacity: titleOpacity, y: titleY }}>{beat.title}</motion.h2>
       <motion.div style={{ opacity: detailOpacity, y: detailY }}>
         <p className="cm-story-description">{beat.text}</p>
         <ul className="cm-story-tags">{beat.tags.map(tag => <li key={tag}>{tag}</li>)}</ul>

@@ -1,0 +1,518 @@
+/* Upgraded v2.1 interactive preview modules inside restored 03c615a landing frames. */
+.cm-mono {
+  font-family: var(--cm-font-mono);
+}
+
+.cm-text-pos {
+  color: var(--cm-positive);
+}
+
+.cm-text-neg {
+  color: var(--cm-negative);
+}
+
+.cm-stage-frame {
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 0.45rem;
+  background: rgba(10, 13, 20, 0.8);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.045);
+  padding: 1.05rem 1.2rem 0.95rem;
+}
+
+/* Inside restored 03c615a glass .cm-preview cards, remove inner border to prevent double boxes. */
+.cm-preview--v2 {
+  width: 100%;
+  margin: 0;
+  border: 1px solid color-mix(in srgb, var(--cm-copper) 18%, rgba(237, 230, 216, 0.1));
+  border-radius: 0.6rem;
+  background: linear-gradient(155deg, rgba(8, 13, 22, 0.82), rgba(6, 10, 17, 0.88));
+  overflow: hidden;
+}
+
+.cm-preview--v2 .cm-stage-frame {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  padding: 1.05rem 1.2rem 0.95rem;
+}
+
+.cm-preview--forecast.cm-preview--v2 {
+  border-color: color-mix(in srgb, var(--cm-forecast) 20%, rgba(237, 230, 216, 0.1));
+}
+
+.cm-cinematic-surface .cm-preview--v2 .cm-stage-frame {
+  padding: 0.95rem 1.15rem 0.85rem;
+}
+
+.cm-stage-frame__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.85rem;
+  padding-bottom: 0.65rem;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.075);
+}
+
+.cm-stage-frame__title h3 {
+  margin: 0.2rem 0 0;
+  font-family: var(--cm-font-family);
+  font-size: 0.94rem;
+  font-weight: 540;
+  color: var(--cm-text);
+  letter-spacing: -0.015em;
+  line-height: 1.3;
+}
+
+.cm-micro-label {
+  display: block;
+  font-family: var(--cm-font-family);
+  font-size: 0.64rem;
+  font-weight: 560;
+  letter-spacing: 0.11em;
+  text-transform: uppercase;
+  color: var(--cm-muted);
+}
+
+.cm-fixture-label {
+  flex-shrink: 0;
+  font-family: var(--cm-font-mono);
+  font-size: 0.6rem;
+  letter-spacing: 0.04em;
+  color: #b7c2d2;
+  padding: 0.16rem 0.44rem;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 0.2rem;
+  white-space: nowrap;
+}
+
+.cm-hairline-tabs {
+  display: flex;
+  gap: 1rem;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+  margin-top: 0.5rem;
+}
+
+.cm-hairline-tabs--inline {
+  margin-top: 0;
+  border-bottom: 0;
+}
+
+.cm-hairline-tab {
+  position: relative;
+  padding: 0.44rem 0;
+  border: 0;
+  background: transparent;
+  color: var(--cm-muted);
+  font-family: var(--cm-font-family);
+  font-size: 0.75rem;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color 160ms var(--cm-ease);
+}
+
+.cm-hairline-tab::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 1.5px;
+  background: var(--cm-copper);
+  transform: scaleX(0);
+  transform-origin: left center;
+  transition: transform 180ms var(--cm-ease);
+}
+
+.cm-hairline-tab:hover,
+.cm-hairline-tab:focus-visible {
+  color: var(--cm-text);
+}
+
+.cm-hairline-tab.is-active {
+  color: var(--cm-text);
+}
+
+.cm-hairline-tab.is-active::after {
+  transform: scaleX(1);
+}
+
+.cm-stage-frame__note {
+  margin: 0.65rem 0 0;
+  padding-top: 0.58rem;
+  border-top: 1px solid rgba(255, 255, 255, 0.065);
+  font-size: 0.7rem;
+  line-height: 1.48;
+  color: var(--cm-muted);
+}
+
+/* ── Preview: Tactical 5D Cone ─────────────────────────────────────────────── */
+.cm-stage-chart {
+  margin-top: 0.55rem;
+}
+
+.cm-cone-svg {
+  width: 100%;
+  height: auto;
+  max-height: 12.75rem;
+  display: block;
+}
+
+.cm-ledger-rows {
+  margin: 0.4rem 0 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 1.35rem;
+}
+
+.cm-ledger-rows > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.4rem 0;
+  border-top: 1px solid rgba(255, 255, 255, 0.065);
+}
+
+.cm-ledger-rows dt {
+  font-size: 0.7rem;
+  color: var(--cm-muted);
+}
+
+.cm-ledger-rows dd {
+  margin: 0;
+  font-size: 0.76rem;
+  font-weight: 560;
+  color: var(--cm-text);
+}
+
+/* ── Preview: 5-Pillar Radar + Committee Weights ───────────────────────────── */
+.cm-macro-preview-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.04fr) minmax(0, 0.96fr);
+  align-items: center;
+  gap: 1rem;
+  padding: 0.7rem 0 0.2rem;
+}
+
+.cm-radar-wrap {
+  display: grid;
+  place-items: center;
+}
+
+.cm-radar-svg {
+  width: 100%;
+  max-width: 21rem;
+  height: auto;
+  display: block;
+}
+
+.cm-committee-col {
+  border-left: 1px solid rgba(255, 255, 255, 0.075);
+  padding-left: 1.05rem;
+}
+
+.cm-committee-col__label {
+  margin: 0 0 0.65rem;
+}
+
+.cm-weight-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 0.68rem;
+}
+
+.cm-weight-item__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  font-size: 0.76rem;
+  color: var(--cm-text);
+}
+
+.cm-weight-item__head strong {
+  color: var(--cm-copper);
+  font-weight: 600;
+}
+
+.cm-hairline-meter {
+  position: relative;
+  height: 2px;
+  margin: 0.3rem 0 0.24rem;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.cm-hairline-meter span {
+  position: absolute;
+  inset: 0;
+  background: var(--cm-copper);
+  transform-origin: left center;
+  transition: transform 260ms var(--cm-ease);
+}
+
+.cm-weight-item small {
+  display: block;
+  font-size: 0.66rem;
+  color: var(--cm-muted);
+}
+
+.cm-spread-note {
+  margin: 0.8rem 0 0;
+  padding-top: 0.52rem;
+  border-top: 1px solid rgba(255, 255, 255, 0.065);
+  font-size: 0.64rem;
+  line-height: 1.45;
+  color: #aeb8c7;
+}
+
+/* ── Preview: Quartr Hairline Catalyst Wire + Cuprum ───────────────────────── */
+.cm-wire-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+  margin-top: 0.3rem;
+}
+
+.cm-ask-cuprum-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.32rem;
+  padding: 0.22rem 0.52rem;
+  border: 1px solid rgba(226, 154, 95, 0.28);
+  border-radius: 0.22rem;
+  background: rgba(226, 154, 95, 0.07);
+  color: var(--cm-focus);
+  font-family: var(--cm-font-family);
+  font-size: 0.66rem;
+  font-weight: 540;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 160ms var(--cm-ease), border-color 160ms var(--cm-ease);
+}
+
+.cm-ask-cuprum-btn:hover,
+.cm-ask-cuprum-btn.is-open {
+  background: rgba(226, 154, 95, 0.16);
+  border-color: rgba(226, 154, 95, 0.55);
+}
+
+.cm-wire-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.cm-wire-list > li {
+  border-bottom: 1px solid rgba(255, 255, 255, 0.065);
+}
+
+.cm-wire-row {
+  width: 100%;
+  padding: 0.48rem 0.4rem;
+  border: 0;
+  border-left: 2px solid transparent;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  transition: background 150ms var(--cm-ease), border-color 150ms var(--cm-ease);
+}
+
+.cm-wire-row:hover {
+  background: rgba(255, 255, 255, 0.025);
+}
+
+.cm-wire-row.is-selected {
+  border-left-color: var(--cm-copper);
+  background: rgba(226, 154, 95, 0.055);
+}
+
+.cm-wire-row__meta {
+  display: flex;
+  align-items: center;
+  gap: 0.36rem;
+  font-size: 0.61rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--cm-muted);
+}
+
+.cm-wire-row__sep {
+  opacity: 0.45;
+}
+
+.cm-wire-row__score {
+  margin-left: auto;
+  font-family: var(--cm-font-mono);
+  color: var(--cm-text);
+  font-weight: 560;
+}
+
+.cm-wire-dot {
+  width: 0.34rem;
+  height: 0.34rem;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.cm-wire-dot.is-pos {
+  background: var(--cm-positive);
+}
+
+.cm-wire-dot.is-neu {
+  background: var(--cm-neutral);
+}
+
+.cm-wire-dot.is-neg {
+  background: var(--cm-negative);
+}
+
+.cm-wire-row__headline {
+  margin: 0.2rem 0 0;
+  font-family: var(--cm-font-family);
+  font-size: 0.79rem;
+  line-height: 1.36;
+  color: var(--cm-text);
+  font-weight: 480;
+}
+
+.cm-wire-detail {
+  padding-top: 0.56rem;
+}
+
+.cm-tone-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+  font-size: 0.64rem;
+  color: var(--cm-muted);
+}
+
+.cm-tone-strip {
+  display: flex;
+  height: 2px;
+  gap: 2px;
+  margin-top: 0.3rem;
+}
+
+.cm-tone-strip__pos {
+  background: var(--cm-positive);
+}
+
+.cm-tone-strip__neu {
+  background: rgba(142, 155, 176, 0.55);
+}
+
+.cm-tone-strip__neg {
+  background: var(--cm-negative);
+}
+
+.cm-rationale-line {
+  margin-top: 0.5rem;
+}
+
+.cm-rationale-line p {
+  margin: 0.16rem 0 0;
+  font-size: 0.72rem;
+  line-height: 1.44;
+  color: #b4bece;
+}
+
+.cm-cuprum-dock-preview {
+  margin-top: 0.58rem;
+  padding: 0.52rem 0 0;
+  border-top: 1px solid rgba(226, 154, 95, 0.2);
+  display: flex;
+  align-items: center;
+  gap: 0.68rem;
+}
+
+.cm-cuprum-dock-preview__img {
+  flex-shrink: 0;
+}
+
+.cm-cuprum-dock-preview img {
+  width: 2.65rem;
+  height: 2.65rem;
+  border-radius: 50%;
+  object-fit: cover;
+  border: 1px solid rgba(226, 154, 95, 0.32);
+  display: block;
+}
+
+.cm-cuprum-dock-preview__label {
+  color: var(--cm-copper);
+}
+
+.cm-cuprum-dock-preview p {
+  margin: 0.12rem 0 0;
+  font-size: 0.72rem;
+  line-height: 1.4;
+  color: #d7dfe9;
+}
+
+@media (max-height: 760px) and (min-width: 960px) {
+  .cm-cinematic-surface .cm-preview--v2 .cm-stage-frame {
+    padding: 0.72rem 0.95rem 0.65rem;
+  }
+  .cm-cone-svg {
+    max-height: 9.8rem;
+  }
+  .cm-radar-svg {
+    max-width: 17.5rem;
+  }
+  .cm-wire-row {
+    padding: 0.36rem 0.35rem;
+  }
+  .cm-cuprum-dock-preview img {
+    width: 2.25rem;
+    height: 2.25rem;
+  }
+}
+
+@media (max-width: 639px) {
+  .cm-macro-preview-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .cm-committee-col {
+    border-left: 0;
+    border-top: 1px solid rgba(255, 255, 255, 0.075);
+    padding-left: 0;
+    padding-top: 0.75rem;
+  }
+  .cm-radar-svg {
+    max-width: 18.5rem;
+  }
+  .cm-ledger-rows {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .cm-stage-frame__head {
+    flex-direction: column;
+    gap: 0.4rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cm-hairline-meter span,
+  .cm-hairline-tab::after {
+    transition: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .cm-stage-frame,
+  .cm-fixture-label,
+  .cm-ask-cuprum-btn {
+    border-color: CanvasText;
+  }
+  .cm-hairline-tab.is-active::after,
+  .cm-hairline-meter span {
+    background: Highlight;
+  }
+  .cm-wire-row.is-selected {
+    border-left-color: Highlight;
+  }
+}

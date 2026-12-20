@@ -5,9 +5,9 @@ import { motion, useScroll, useTransform, type MotionValue } from 'framer-motion
 import { MarketPreview, NewsPreview, ForecastPreview } from './Previews';
 
 const chapters = [
-  { id: 'market', number: '01', label: 'THE MARKET', title: 'Start with the bigger picture.', text: 'See copper in context before focusing on a single forecast.', tags: ['Market heatmap', 'Related instruments'], link: 'Explore market context', to: '/dashboard#market-map', Preview: MarketPreview },
-  { id: 'news', number: '02', label: 'THE CONTEXT', title: 'See the signal behind the story.', text: 'Watch a headline become tone, impact and rationale.', tags: ['Tone scoring', 'LLM rationale'], link: 'Read the intelligence', to: '/dashboard#news-intelligence', Preview: NewsPreview },
-  { id: 'forecast', number: '03', label: 'THE POSSIBILITIES', title: 'See the range. Keep the uncertainty.', text: 'See the forecast range alongside the last close.', tags: ['Deep-learning forecasts', 'Price & risk context'], link: 'Examine the forecasts', to: '/dashboard#price-forecast', Preview: ForecastPreview },
+  { id: 'market', number: '01', label: 'FUNDAMENTALS & MACRO', title: 'Start with the bigger picture.', text: 'Five physical and macro pillars—LME scarcity, China demand, USD, and cross-asset flow—anchor the structural cycle.', tags: ['5-Pillar Copper Radar', '20D / 60D / 120D Committee'], link: 'Explore fundamentals & macro', to: '/dashboard?tab=macro', Preview: MarketPreview },
+  { id: 'news', number: '02', label: 'NEWS & CATALYSTS', title: 'See the signal behind the story.', text: 'Watch a headline become tone, impact and rationale.', tags: ['Tone scoring', 'LLM rationale', 'Cuprum brief'], link: 'Read news & catalysts', to: '/dashboard?tab=news', Preview: NewsPreview },
+  { id: 'forecast', number: '03', label: '5D TACTICAL DESK', title: 'See the range. Keep the uncertainty.', text: 'See the forecast range alongside the last close.', tags: ['5D Asymmetric CQR', 'Tactical v8 · HAR-YZ'], link: 'Examine 5D desk', to: '/dashboard', Preview: ForecastPreview },
 ];
 
 function StoryLayer({ progress, index }: { progress: MotionValue<number>; index: number }) {
@@ -30,7 +30,7 @@ function EnhancedStory() {
 }
 
 function ChapterCopy({ chapter }: { chapter: typeof chapters[number] }) {
-  return <><p className="cm-eyebrow"><span>{chapter.number}</span> / {chapter.label}</p><h3>{chapter.title}</h3><p className="cm-story-description">{chapter.text}</p><ul className="cm-story-tags">{chapter.tags.map(tag => <li key={tag}>{tag}</li>)}</ul><Link to={chapter.to} className="cm-story-link">{chapter.link}<ArrowUpRight size={16} aria-hidden="true"/></Link></>;
+  return <><p className="cm-eyebrow"><span>{chapter.number}</span> / {chapter.label}</p><h3 className="cm-display-serif">{chapter.title}</h3><p className="cm-story-description">{chapter.text}</p><ul className="cm-story-tags">{chapter.tags.map(tag => <li key={tag}>{tag}</li>)}</ul><Link to={chapter.to} className="cm-story-link">{chapter.link}<ArrowUpRight size={16} aria-hidden="true"/></Link></>;
 }
 
 export function ResearchStory({ enhanced }: { enhanced: boolean }) {

@@ -25,11 +25,13 @@ afterEach(() => {
 });
 
 describe('product introduction and workspace routes', () => {
-  it('keeps the introduction useful in reduced motion and identifies sample data', () => {
+  it('keeps the introduction useful in reduced motion, identifies sample data, and allows switching upgraded previews', async () => {
+    const user = userEvent.setup();
     render(<App/>);
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Read the market.');
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('See the structure.');
     expect(document.querySelector('.cm-story--static')).not.toBeNull();
-    expect(screen.getAllByText('Illustrative preview').length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/Illustrative/i).length).toBeGreaterThanOrEqual(3);
     expect(document.querySelector('[data-news-sequence="market-to-intelligence"]')).not.toBeNull();
     expect(screen.getAllByText('LLM rationale').length).toBeGreaterThan(0);
     expect(screen.getAllByText('Tone scoring').length).toBeGreaterThan(0);
@@ -39,6 +41,14 @@ describe('product introduction and workspace routes', () => {
     expect(screen.queryByText('Question the result.')).not.toBeInTheDocument();
     expect(document.querySelector('.cm-landing-footer')).toBeNull();
     expect(screen.queryByRole('heading', { name: 'Market overview' })).not.toBeInTheDocument();
+
+    // Interactive upgraded previews inside restored 03c615a landing
+    await user.click(screen.getByRole('tab', { name: '60D' }));
+    expect(screen.getByText('60D · 1 Quarter')).toBeInTheDocument();
+    await user.click(screen.getByRole('tab', { name: /Stress Spike/i }));
+    expect(screen.getByText('HAR-YZ-Rough · High Stress')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Ask Cuprum' }));
+    expect(screen.queryByRole('region', { name: 'Cuprum companion preview' })).not.toBeInTheDocument();
   });
   it('enters the actual dashboard route without completing the story and restores a focus target', async () => {
     const user = userEvent.setup();
@@ -63,19 +73,19 @@ describe('product introduction and workspace routes', () => {
     expect(window.location.pathname).toBe('/dashboard');
     expect(window.location.search).toBe('?symbol=HG%3DF');
   }, 15_000);
-  it('keeps the workspace shell mounted and visible when navigating from a scrolled page', async () => {
+  it('keeps the workspace rail mounted and visible when navigating from a scrolled page', async () => {
     const user = userEvent.setup();
     window.history.replaceState({}, '', '/dashboard');
     Object.defineProperty(window, 'scrollY', { configurable: true, writable: true, value: 350 });
     render(<App/>);
 
-    const header = await screen.findByRole('banner', {}, { timeout: 8000 });
-    expect(header).toHaveClass('cm-workspace-header--hidden');
+    const workspaceNav = await screen.findByRole('navigation', { name: 'Workspace' }, { timeout: 8000 });
+    expect(workspaceNav).toBeVisible();
 
     await user.click(screen.getByRole('link', { name: 'Models' }));
     expect(await screen.findByRole('heading', { name: 'Model intelligence' }, { timeout: 8000 })).toBeInTheDocument();
-    await waitFor(() => expect(header).not.toHaveClass('cm-workspace-header--hidden'));
-    expect(screen.getByRole('banner')).toBe(header);
+    expect(screen.getByRole('navigation', { name: 'Workspace' })).toBe(workspaceNav);
+    expect(workspaceNav).toBeVisible();
   }, 15_000);
   it('provides a way out of an unknown URL', () => {
     window.history.replaceState({}, '', '/unknown-view');

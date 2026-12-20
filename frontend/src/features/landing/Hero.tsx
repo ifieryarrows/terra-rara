@@ -19,7 +19,7 @@ export function Hero({ enhanced }: { enhanced: boolean }) {
     <div className="cm-hero-grid">
       <div className="cm-hero-heading">
         <p className="cm-eyebrow cm-brand-eyebrow" data-cm-route-reveal="copy"><BrandMark size={18} variant="small"/>COPPER INTELLIGENCE / TERRA RARA</p>
-        <h1 id="hero-title" data-cm-route-reveal="copy">Read the market.<br/><span>See the structure.</span></h1>
+        <h1 id="hero-title" className="cm-display-serif" data-cm-route-reveal="copy">Read the market.<br/><span>See the structure.</span></h1>
         <p className="cm-hero-description" data-cm-route-reveal="copy">Behind every copper price, a bigger picture. Market context, news intelligence, and 5-day quantile forecasts in one workspace.</p>
         <div className="cm-hero-actions" data-cm-route-reveal="surface"><EnterWorkspaceLink className="cm-button">Enter CopperMind <ArrowUpRight size={17} aria-hidden="true"/></EnterWorkspaceLink><a href="#research" className="cm-discover">Follow the signal <ArrowDown size={16} aria-hidden="true"/></a></div>
         <nav className="cm-hero-capabilities" aria-label="Explore the platform" data-cm-route-reveal="surface"><a href="#market">Market</a><a href="#news">News</a><a href="#forecast">Forecasts</a><Link to="/validation">Validation</Link></nav>
