@@ -6,6 +6,7 @@ import { ViewState } from '../components/ui/ViewState';
 import { ModelsSkeleton } from '../components/skeletons';
 import { RefreshButton } from '../components/ui/RefreshButton';
 import { SectionHeader } from '../components/ui/SectionHeader';
+import { usePreferences } from '../contexts/PreferencesContext';
 import { useLongTermOutlook, useTftModelSummary } from '../hooks/useQueries';
 import { DEFAULT_COPPER_SYMBOL } from '../config/instruments';
 import {
@@ -43,6 +44,7 @@ function readNestedFoundationWeight(config: Record<string, unknown> | undefined)
 }
 
 export const ModelsPage = () => {
+  const { t } = usePreferences();
   const { data, isLoading, isError, refetch, isFetching } = useTftModelSummary(DEFAULT_COPPER_SYMBOL);
   const longTerm = useLongTermOutlook(DEFAULT_COPPER_SYMBOL);
   const [configOpen, setConfigOpen] = useState(false);
@@ -54,11 +56,11 @@ export const ModelsPage = () => {
 
   const header = (
     <PageHeader
-      eyebrow="02 / MODEL INTELLIGENCE"
-      title="TFT-ASRO Model"
+      eyebrow={t('models.eyebrow')}
+      title={t('models.title')}
       description={
         <>
-          Weekly strategy, daily diagnostics and the evidence behind each forecast.
+          {t('models.desc')}
           {data?.trained_at && (
             <span className="block">
               {data.symbol} · Checkpoint trained {fmtTimestamp(data.trained_at)}
@@ -70,7 +72,7 @@ export const ModelsPage = () => {
         <>
           {data?.quality_gate && (
             <span className={`cm-filter-chip cm-tone-${data.quality_gate.passed ? 'good' : 'bad'}`}>
-              Quality gate: {data.quality_gate.passed ? 'Passed' : 'Failed'}
+              {t('models.gateLabel')}: {data.quality_gate.passed ? t('models.passed') : t('models.failed')}
             </span>
           )}
           <RefreshButton onClick={() => refetch()} busy={isFetching} />

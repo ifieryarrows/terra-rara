@@ -11,6 +11,7 @@ import type {
 } from '../../types';
 import { DEFAULT_COPPER_SYMBOL } from '../../config/instruments';
 import { useCuprumFeed } from '../../contexts/CuprumContext';
+import { usePreferences } from '../../contexts/PreferencesContext';
 import { useLongTermOutlook } from '../../hooks/useQueries';
 import { SegmentedTabs, type SegmentedTabOption } from '../../components/ui/SegmentedTabs';
 import { ViewState } from '../../components/ui/ViewState';
@@ -65,11 +66,11 @@ function positionOnRange(value: number, low: number, high: number): number {
   return Math.max(2, Math.min(98, ((value - low) / (high - low)) * 100));
 }
 
-function horizonTabLabel(key: string, forecast?: LongTermHorizonForecast): string {
-  if (forecast?.horizon_label) return forecast.horizon_label;
-  if (key === '20D') return '1 Month (20D)';
-  if (key === '60D') return '1 Quarter (60D)';
-  if (key === '120D') return '6 Months (120D)';
+function horizonTabLabel(key: string, forecast: LongTermHorizonForecast | undefined, locale: 'en' | 'tr'): string {
+  if (locale === 'en' && forecast?.horizon_label) return forecast.horizon_label;
+  if (key === '20D') return locale === 'tr' ? '1 Ay (20G)' : '1 Month (20D)';
+  if (key === '60D') return locale === 'tr' ? '1 Çeyrek (60G)' : '1 Quarter (60D)';
+  if (key === '120D') return locale === 'tr' ? '6 Ay (120G)' : '6 Months (120D)';
   return key;
 }
 
@@ -97,6 +98,7 @@ export function LongTermOutlookPanel({
   isFetching = false,
   onRefresh,
 }: LongTermOutlookPanelProps) {
+  const { t, locale } = usePreferences();
   const availableHorizons = useMemo(() => {
     const isLtKey = (k: string): k is LongTermHorizonKey =>
       k === '20D' || k === '60D' || k === '120D';
@@ -127,11 +129,11 @@ export function LongTermOutlookPanel({
         const forecast = data?.horizons?.[key];
         return {
           value: key,
-          label: horizonTabLabel(key, forecast),
+          label: horizonTabLabel(key, forecast, locale),
           badge: horizonBadge(key, forecast),
         };
       }),
-    [availableHorizons, data?.horizons],
+    [availableHorizons, data?.horizons, locale],
   );
 
   const activeForecast = data?.horizons?.[activeHorizonKey] ?? null;
@@ -159,7 +161,7 @@ export function LongTermOutlookPanel({
     return (
       <ViewState
         kind="loading"
-        title="Loading 1M / 1Q long-term outlook"
+        title={t('lt.loadingTitle')}
         description="Retrieving latest persisted structural forecast and macro scorecard."
         compact
       />
@@ -170,7 +172,7 @@ export function LongTermOutlookPanel({
     return (
       <ViewState
         kind="error"
-        title="Long-term outlook could not be loaded"
+        title={t('lt.errorTitle')}
         description="Check again to retrieve the 1-Month (20D) and 1-Quarter (60D) structural outlook."
         action={onRefresh ? <RefreshButton onClick={onRefresh} busy={isFetching} label="Try again" /> : undefined}
         compact
@@ -182,7 +184,7 @@ export function LongTermOutlookPanel({
     return (
       <ViewState
         kind="empty"
-        title="Long-term outlook snapshot pending"
+        title={t('lt.emptyTitle')}
         description={
           data?.message ||
           '1-Month (20D) and 1-Quarter (60D) structural outlook snapshots will appear once the pipeline worker runs.'

@@ -6,6 +6,7 @@ import { DataTable } from '../../components/ui/DataTable';
 import { ViewState } from '../../components/ui/ViewState';
 import { finite, formatChartDate, formatPrice, formatReturnPct, preparePriceChart, type PriceChartRow } from './chart-data';
 
+import { usePreferences } from '../../contexts/PreferencesContext';
 import { DESK_COMMAND_EVENT } from '../dashboard/deskCommands';
 
 const HISTORY_WINDOWS = [30, 90, 180] as const;
@@ -152,6 +153,7 @@ const ChartHoverReadout = memo(function ChartHoverReadout({
   chart: PreparedPriceChart;
   invalidationStopPrice?: number | null;
 }) {
+  const { t } = usePreferences();
   const activeRow = useSyncExternalStore(store.subscribe, store.getSnapshot, () => null);
   const forecastRow = activeRow
     ? (activeRow.isForecast ? activeRow : null)
@@ -167,7 +169,7 @@ const ChartHoverReadout = memo(function ChartHoverReadout({
     : (chart.weeklyQ90Return ?? chart.horizonRow?.returnQ90 ?? null);
   const horizonTitle = activeRow
     ? (finite(activeRow.day) ? `Day ${activeRow.day}` : 'Forecast')
-    : '5D Horizon';
+    : t('chart.horizon5d');
 
   const slotDate = activeRow
     ? formatChartDate(activeRow.date)
@@ -181,7 +183,7 @@ const ChartHoverReadout = memo(function ChartHoverReadout({
   const isBear = chart.corridorMode === 'bear_target';
   const isDirectional = isBull || isBear;
 
-  let zoneLabel = '80% Range ';
+  let zoneLabel = `${t('chart.range80')} `;
   let zonePriceText = forecastRow ? `${formatPrice(forecastRow.priceQ10)} – ${formatPrice(forecastRow.priceQ90)}` : '—';
   let zoneRetLow: number | null = finite(q10Ret) ? q10Ret : null;
   let zoneRetHigh: number | null = finite(q90Ret) ? q90Ret : null;
@@ -189,7 +191,7 @@ const ChartHoverReadout = memo(function ChartHoverReadout({
 
   if (forecastRow) {
     if (isDirectional) {
-      zoneLabel = isBull ? 'Bull Zone ' : 'Bear Zone ';
+      zoneLabel = `${isBull ? t('chart.bullZone') : t('chart.bearZone')} `;
       zoneRetTone = returnToneClass(isBull ? 1 : -1);
       const hoveredRange = isHoveringForecast && Array.isArray(forecastRow.directionalCorridorRange) && forecastRow.directionalCorridorRange.length === 2
         ? forecastRow.directionalCorridorRange
@@ -214,17 +216,17 @@ const ChartHoverReadout = memo(function ChartHoverReadout({
           ? [forecastRow.priceQ25, forecastRow.priceQ75] as [number, number]
           : null);
       if (hoveredHold && finite(hoveredHold[0]) && finite(hoveredHold[1])) {
-        zoneLabel = 'Hold Zone (Q25–Q75) ';
+        zoneLabel = `${t('chart.holdZone')} `;
         zonePriceText = `${formatPrice(hoveredHold[0])} – ${formatPrice(hoveredHold[1])}`;
         zoneRetLow = toRet(hoveredHold[0]);
         zoneRetHigh = toRet(hoveredHold[1]);
       } else if (chart.corridorSummary && finite(chart.corridorSummary.hold_low_price) && finite(chart.corridorSummary.hold_high_price)) {
-        zoneLabel = 'Hold Zone (Q25–Q75) ';
+        zoneLabel = `${t('chart.holdZone')} `;
         zonePriceText = `${formatPrice(chart.corridorSummary.hold_low_price)} – ${formatPrice(chart.corridorSummary.hold_high_price)}`;
         zoneRetLow = finite(chart.corridorSummary.hold_low_return) ? chart.corridorSummary.hold_low_return : toRet(chart.corridorSummary.hold_low_price);
         zoneRetHigh = finite(chart.corridorSummary.hold_high_return) ? chart.corridorSummary.hold_high_return : toRet(chart.corridorSummary.hold_high_price);
       } else if (finite(forecastRow.priceQ25) && finite(forecastRow.priceQ75)) {
-        zoneLabel = 'Hold Zone (Q25–Q75) ';
+        zoneLabel = `${t('chart.holdZone')} `;
         zonePriceText = `${formatPrice(forecastRow.priceQ25)} – ${formatPrice(forecastRow.priceQ75)}`;
         zoneRetLow = toRet(forecastRow.priceQ25);
         zoneRetHigh = toRet(forecastRow.priceQ75);
@@ -267,10 +269,10 @@ const ChartHoverReadout = memo(function ChartHoverReadout({
           </span>
         ) : (
           <>
-            <span className="cm-chart-readout__tag cm-chart-readout__tag--copper">Last Close</span>
+            <span className="cm-chart-readout__tag cm-chart-readout__tag--copper">{t('chart.lastClose')}</span>
             <span className="font-semibold text-white">{formatPrice(chart.lastPrice)}</span>
             <span className="text-slate-400">
-              {chart.degraded ? '5D forecast unavailable' : 'Historical closes only'}
+              {chart.degraded ? t('chart.noForecast') : t('chart.histOnly')}
             </span>
           </>
         )}
@@ -279,7 +281,7 @@ const ChartHoverReadout = memo(function ChartHoverReadout({
       {/* Next-day diagnostic kept distinct from the 5D horizon */}
       {chart.hasForecast && (chart.t1Impulse || finite(chart.t1Return)) && (
         <div className="cm-chart-readout__t1">
-          <span className="text-slate-400 uppercase tracking-wider">Next Day</span>
+          <span className="text-slate-400 uppercase tracking-wider">{t('chart.nextDay')}</span>
           <span className={`font-semibold tracking-wide ${impulseToneClass(chart.t1Impulse)}`}>
             {chart.t1Impulse ?? 'NEUTRAL'}
             {finite(chart.t1Return) ? ` ${formatReturnPct(chart.t1Return)}` : ''}
@@ -297,6 +299,7 @@ const ChartDataDisclosure = memo(function ChartDataDisclosure({
   rows: PriceChartRow[];
   detailsRef: React.RefObject<HTMLDetailsElement>;
 }) {
+  const { t } = usePreferences();
   const [tableOpen, setTableOpen] = useState(false);
   return (
     <details
@@ -304,12 +307,12 @@ const ChartDataDisclosure = memo(function ChartDataDisclosure({
       className="cm-chart-table"
       onToggle={event => setTableOpen(event.currentTarget.open)}
     >
-      <summary>View chart data</summary>
+      <summary>{t('chart.viewData')}</summary>
       {tableOpen && (
         <DataTable caption="Values in USD for the selected historical window and available daily forecast. Hidden chart series remain in this table.">
           <thead>
             <tr>
-              {['Date', 'Observed', 'Forecast median', 'Q10', 'Q90', 'Cum. return'].map(label => (
+              {[t('chart.colDate'), t('chart.colObserved'), t('chart.colMedian'), 'Q10', 'Q90', t('chart.colCumRet')].map(label => (
                 <th key={label} scope="col">{label}</th>
               ))}
             </tr>
@@ -350,6 +353,7 @@ export const PriceForecastChart = memo(function PriceForecastChart({
   tactical5d?: Tactical5DScenarioBlock | null;
   referenceDate?: string | null;
 }) {
+  const { t } = usePreferences();
   const id = useId();
   const uid = id.replace(/:/g, '');
   const detailsRef = useRef<HTMLDetailsElement>(null);
@@ -460,7 +464,7 @@ export const PriceForecastChart = memo(function PriceForecastChart({
     return (
       <ViewState
         kind={historyError ? 'error' : 'empty'}
-        title={historyError ? 'Price history could not be loaded' : 'No chart data available'}
+        title={historyError ? t('chart.errTitle') : t('chart.emptyTitle')}
         description="Historical closes are needed to anchor the daily forecast. Use Refresh overview to check again."
         compact
       />
@@ -473,7 +477,7 @@ export const PriceForecastChart = memo(function PriceForecastChart({
       <div className="cm-chart-legend-bar">
         <div className="cm-chart-toolbar">
           <fieldset className="cm-chart-window">
-            <legend className="sr-only">History window</legend>
+            <legend className="sr-only">{t('chart.historyWindow')}</legend>
             <div className="cm-chart-window-options">
               {HISTORY_WINDOWS.map(size => (
                 <button
@@ -501,7 +505,7 @@ export const PriceForecastChart = memo(function PriceForecastChart({
             onClick={() => setMedianVisible(value => !value)}
           >
             <i className="cm-chart-key cm-chart-key--median" aria-hidden="true" />
-            Forecast median
+            {t('chart.forecastMedian')}
           </button>
           <button
             type="button"
@@ -511,7 +515,7 @@ export const PriceForecastChart = memo(function PriceForecastChart({
             onClick={() => setRiskConeVisible(value => !value)}
           >
             <i className="cm-chart-key cm-chart-key--range" aria-hidden="true" />
-            80% Risk Cone
+            {t('chart.riskCone')}
           </button>
           {invalidationStopPrice != null && (
             <button
@@ -521,11 +525,11 @@ export const PriceForecastChart = memo(function PriceForecastChart({
               onClick={() => setStopVisible(value => !value)}
             >
               <i className="cm-chart-key cm-chart-key--stop" aria-hidden="true" />
-              Stop
+              {t('chart.stop')}
             </button>
           )}
           {referenceDate && (
-            <span className="cm-chart-asof cm-tabular">As of {referenceDate}</span>
+            <span className="cm-chart-asof cm-tabular">{t('chart.asOf')} {referenceDate}</span>
           )}
         </div>
       </div>
@@ -728,9 +732,7 @@ export const PriceForecastChart = memo(function PriceForecastChart({
 
       <div className="cm-chart-footer">
         <p id={`${id}-help`} className="cm-chart-note">
-          {isDirectionalActive
-            ? 'Showing the active one-sided target corridor and opposite-side Stop. Toggle 80% Risk Cone for the full Q10–Q90 range.'
-            : 'Showing the calm Hold Zone (Q25–Q75). Toggle 80% Risk Cone for the full Q10–Q90 range.'}
+          {isDirectionalActive ? t('chart.noteDirectional') : t('chart.noteHold')}
         </p>
         <ChartDataDisclosure rows={chart.rows} detailsRef={detailsRef} />
       </div>

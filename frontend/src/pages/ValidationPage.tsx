@@ -15,6 +15,7 @@ import {
 import { LongTermValidationSection } from '../features/validation/LongTermValidationSection';
 import { ThresholdGauge, type GaugeStatus } from '../features/evidence/ThresholdGauge';
 import { fmtInt, fmtNum, fmtPct, fmtTimestamp, isFiniteNum } from '../features/evidence/evidence-format';
+import { usePreferences } from '../contexts/PreferencesContext';
 import { useBacktestReport, useLongTermOutlook } from '../hooks/useQueries';
 import { DEFAULT_COPPER_SYMBOL } from '../config/instruments';
 
@@ -31,17 +32,18 @@ function verdictToneClass(verdict?: string | null): string {
 }
 
 export const ValidationPage = () => {
+  const { t } = usePreferences();
   const { data, isLoading, isError, refetch, isFetching } = useBacktestReport();
   const longTerm = useLongTermOutlook(DEFAULT_COPPER_SYMBOL);
   const [windowFilter, setWindowFilter] = useState<WindowFilter>('all');
 
   const header = (
     <PageHeader
-      eyebrow="03 / THE EVIDENCE"
-      title="Walk-Forward Validation"
+      eyebrow={t('validation.eyebrow')}
+      title={t('validation.title')}
       description={
         <>
-          Out-of-sample backtest results and baseline comparisons.
+          {t('validation.desc')}
           {data?.report_date && (
             <span className="block">Report generated {fmtTimestamp(data.report_date)}</span>
           )}
@@ -51,7 +53,7 @@ export const ValidationPage = () => {
         <>
           {data?.verdict && (
             <span className={`cm-filter-chip ${verdictToneClass(data.verdict)}`}>
-              Verdict: {data.verdict}
+              {t('validation.verdict')}: {data.verdict}
             </span>
           )}
           <RefreshButton onClick={() => refetch()} busy={isFetching} />

@@ -20,6 +20,7 @@ import {
   useOptionalCuprumDockState,
   useOptionalCuprumFeedState,
 } from '../contexts/CuprumContext';
+import { usePreferences } from '../contexts/PreferencesContext';
 import { playObservatoryChime, useObservatorySound } from '../utils/cosmicVision';
 import { dispatchDeskCommand, type DeskCommandDetail, type DeskTabKey } from '../features/dashboard/deskCommands';
 import '../design/workspace.css';
@@ -34,10 +35,10 @@ const LazyDeskCommandPalette = lazy(() =>
 );
 
 const navigation = [
-  { to: '/dashboard', icon: LayoutDashboard, label: 'Desk' },
-  { to: '/models', icon: Brain, label: 'Models' },
-  { to: '/validation', icon: CheckCircle, label: 'Validation' },
-  { to: '/system', icon: Server, label: 'System' },
+  { to: '/dashboard', icon: LayoutDashboard, labelKey: 'nav.desk' as const },
+  { to: '/models', icon: Brain, labelKey: 'nav.models' as const },
+  { to: '/validation', icon: CheckCircle, labelKey: 'nav.validation' as const },
+  { to: '/system', icon: Server, labelKey: 'nav.system' as const },
 ];
 
 const routePrefetch: Record<string, () => Promise<unknown>> = {
@@ -90,6 +91,7 @@ function resolveMoodDotClass(mood: string | null | undefined, regime: string | n
 }
 
 const RailSoundButton = memo(function RailSoundButton() {
+  const { t } = usePreferences();
   const [soundOn, toggleSound] = useObservatorySound();
 
   const handleToggleSound = () => {
@@ -109,15 +111,16 @@ const RailSoundButton = memo(function RailSoundButton() {
       title={soundOn ? 'Sound on' : 'Sound muted'}
     >
       {soundOn ? <Volume2 size={15} aria-hidden="true" /> : <VolumeX size={15} aria-hidden="true" />}
-      <span className="cm-rail-util-label">{soundOn ? 'Sound' : 'Muted'}</span>
+      <span className="cm-rail-util-label">{soundOn ? t('nav.sound') : t('nav.muted')}</span>
     </button>
   );
 });
 
 const RailNav = memo(function RailNav() {
+  const { t } = usePreferences();
   return (
-    <nav className="cm-rail-nav" aria-label="Workspace">
-      {navigation.map(({ to, icon: Icon, label }) => (
+    <nav className="cm-rail-nav" aria-label={t('nav.workspaceAria')}>
+      {navigation.map(({ to, icon: Icon, labelKey }) => (
         <NavLink
           to={to}
           key={to}
@@ -127,7 +130,7 @@ const RailNav = memo(function RailNav() {
           onFocus={() => { prefetchRoute(to); }}
         >
           <Icon size={17} strokeWidth={1.7} aria-hidden="true" />
-          <span className="cm-rail-label">{label}</span>
+          <span className="cm-rail-label">{t(labelKey)}</span>
         </NavLink>
       ))}
     </nav>
@@ -135,6 +138,7 @@ const RailNav = memo(function RailNav() {
 });
 
 function AppShellContent() {
+  const { t } = usePreferences();
   const { pathname } = useLocation();
   const navigate = useNavigate();
   const isOverviewRoute = pathname === '/dashboard' || pathname === '/overview';
@@ -235,7 +239,7 @@ function AppShellContent() {
 
   return (
     <div className="cm-workspace cm-workspace--rail">
-      <a className="cm-skip" href="#main-content">Skip to workspace</a>
+      <a className="cm-skip" href="#main-content">{t('nav.skip')}</a>
 
       <aside className="cm-rail" aria-label="Primary navigation">
         <Link
@@ -262,7 +266,7 @@ function AppShellContent() {
               <Sparkles size={15} />
               <i className={clsx('cm-rail-mood-dot', moodDotClass)} />
             </span>
-            <span className="cm-rail-util-label">Cuprum</span>
+            <span className="cm-rail-util-label">{t('nav.cuprum')}</span>
           </button>
 
           <button
@@ -288,8 +292,8 @@ function AppShellContent() {
         </main>
 
         <footer className="cm-workspace-footer">
-          <span>CopperMind / Terra Rara · COMEX HG=F Research Desk</span>
-          <Link to="/">About the platform</Link>
+          <span>{t('nav.footerMeta')}</span>
+          <Link to="/">{t('nav.footerAbout')}</Link>
         </footer>
       </div>
 
