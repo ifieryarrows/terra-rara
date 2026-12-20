@@ -373,9 +373,164 @@ def _format_finite_number(value: Any, digits: int = 4) -> str:
     return f"{number:+.{digits}f}"
 
 
+def build_memory_anchor_context(
+    session,
+    symbol: str,
+    tft_explain: Optional[dict],
+    max_anchors: int = 5,
+) -> dict[str, dict]:
+    """Fetch causal OHLCV movement and ±24h news headlines for top attention anchor dates.
+
+    Fail-open by design: returns ``{}`` on missing inputs or query failures so
+    commentary generation is never blocked.
+    """
+    if session is None or not isinstance(tft_explain, dict):
+        return {}
+    attention = tft_explain.get("attention")
+    if not isinstance(attention, dict):
+        return {}
+
+    raw_candidates: list[dict] = []
+    top_days = attention.get("top_days")
+    if isinstance(top_days, list) and top_days:
+        raw_candidates.extend(item for item in top_days if isinstance(item, dict))
+    if not raw_candidates:
+        series = attention.get("series")
+        if isinstance(series, list):
+            ranked = sorted(
+                (item for item in series if isinstance(item, dict) and item.get("date")),
+                key=lambda row: float(row.get("weight") or 0.0),
+                reverse=True,
+            )
+            raw_candidates.extend(ranked)
+
+    anchor_dates: list[str] = []
+    seen_dates: set[str] = set()
+    for item in raw_candidates:
+        raw_date = str(item.get("date") or "").strip()[:10]
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", raw_date) or raw_date in seen_dates:
+            continue
+        seen_dates.add(raw_date)
+        anchor_dates.append(raw_date)
+        if len(anchor_dates) >= max_anchors:
+            break
+
+    if not anchor_dates:
+        return {}
+
+    from datetime import date as date_cls, datetime, time, timedelta, timezone
+    from app.models import NewsArticle, NewsRaw, PriceBar
+
+    try:
+        parsed_dates = [date_cls.fromisoformat(d) for d in anchor_dates]
+        start_dt = datetime.combine(min(parsed_dates) - timedelta(days=35), time.min, tzinfo=timezone.utc)
+        end_dt = datetime.combine(max(parsed_dates) + timedelta(days=1), time.max, tzinfo=timezone.utc)
+
+        bars = (
+            session.query(PriceBar)
+            .filter(
+                PriceBar.symbol == symbol,
+                PriceBar.date >= start_dt,
+                PriceBar.date <= end_dt,
+            )
+            .order_by(PriceBar.date.asc())
+            .all()
+        )
+        weekday_bars = []
+        bar_idx_by_date: dict[str, int] = {}
+        for bar in bars:
+            b_dt = getattr(bar, "date", None)
+            if b_dt is None:
+                continue
+            b_date = b_dt.date() if isinstance(b_dt, datetime) else b_dt
+            if b_date.weekday() >= 5:
+                continue
+            key = b_date.isoformat()
+            bar_idx_by_date[key] = len(weekday_bars)
+            weekday_bars.append(bar)
+
+        context: dict[str, dict] = {}
+        for anchor_str, anchor_date in zip(anchor_dates, parsed_dates):
+            entry: dict[str, Any] = {}
+            idx = bar_idx_by_date.get(anchor_str)
+            if idx is not None:
+                bar = weekday_bars[idx]
+                close_px = getattr(bar, "close", None)
+                if isinstance(close_px, (int, float)) and math.isfinite(float(close_px)) and float(close_px) > 0:
+                    c_val = float(close_px)
+                    entry["close"] = round(c_val, 4)
+                    if idx > 0:
+                        prev_close = getattr(weekday_bars[idx - 1], "close", None)
+                        if isinstance(prev_close, (int, float)) and math.isfinite(float(prev_close)) and float(prev_close) > 0:
+                            entry["return_1d_pct"] = round((c_val / float(prev_close) - 1.0) * 100.0, 2)
+                    high_px = getattr(bar, "high", None)
+                    low_px = getattr(bar, "low", None)
+                    if (
+                        isinstance(high_px, (int, float))
+                        and isinstance(low_px, (int, float))
+                        and math.isfinite(float(high_px))
+                        and math.isfinite(float(low_px))
+                        and float(high_px) >= float(low_px) > 0
+                    ):
+                        entry["intraday_range_pct"] = round(((float(high_px) - float(low_px)) / c_val) * 100.0, 2)
+                    vol_px = getattr(bar, "volume", None)
+                    if isinstance(vol_px, (int, float)) and math.isfinite(float(vol_px)) and float(vol_px) > 0:
+                        prev_vols = [
+                            float(getattr(prev, "volume", 0.0))
+                            for prev in weekday_bars[max(0, idx - 20):idx]
+                            if isinstance(getattr(prev, "volume", None), (int, float))
+                            and math.isfinite(float(getattr(prev, "volume", 0.0)))
+                            and float(getattr(prev, "volume", 0.0)) > 0
+                        ]
+                        if prev_vols:
+                            avg_vol = sum(prev_vols) / len(prev_vols)
+                            if avg_vol > 0:
+                                entry["vol_ratio"] = round(float(vol_px) / avg_vol, 2)
+
+            win_start = datetime.combine(anchor_date, time.min, tzinfo=timezone.utc) - timedelta(hours=24)
+            win_end = datetime.combine(anchor_date, time.max, tzinfo=timezone.utc) + timedelta(hours=24)
+            raw_news_rows = (
+                session.query(NewsRaw)
+                .filter(NewsRaw.published_at >= win_start, NewsRaw.published_at <= win_end)
+                .order_by(NewsRaw.published_at.desc())
+                .limit(12)
+                .all()
+            )
+            if not raw_news_rows:
+                raw_news_rows = (
+                    session.query(NewsArticle)
+                    .filter(NewsArticle.published_at >= win_start, NewsArticle.published_at <= win_end)
+                    .order_by(NewsArticle.published_at.desc())
+                    .limit(12)
+                    .all()
+                )
+            headlines: list[str] = []
+            seen_titles: set[str] = set()
+            for nrow in raw_news_rows:
+                title = str(getattr(nrow, "title", "") or "").strip()
+                if not title:
+                    continue
+                norm = title.casefold()
+                if norm in seen_titles:
+                    continue
+                seen_titles.add(norm)
+                headlines.append(title[:120])
+                if len(headlines) >= 3:
+                    break
+            if headlines:
+                entry["headlines"] = headlines
+            if entry:
+                context[anchor_str] = entry
+        return context
+    except Exception as exc:
+        logger.debug("Memory anchor context lookup failed open for %s: %s", symbol, exc)
+        return {}
+
+
 def _build_tft_xai_prompt_block(
     tft_summary: Optional[dict],
     tft_digest: Optional[dict],
+    memory_anchor_context: Optional[dict] = None,
 ) -> str:
     """DATA-INPUTS block for the TFT primary horizon and non-causal XAI focus.
 
@@ -539,7 +694,25 @@ def _build_tft_xai_prompt_block(
                 if isinstance(weight_pct, (int, float))
                 else "n/a"
             )
-            lines.append(f"  {index}. {anchor.get('date')} — {weight_text}")
+            anchor_date = str(anchor.get("date") or "").strip()
+            line = f"  {index}. {anchor_date} — {weight_text}"
+            ctx = memory_anchor_context.get(anchor_date) if isinstance(memory_anchor_context, dict) else None
+            if isinstance(ctx, dict):
+                price_parts: list[str] = []
+                if isinstance(ctx.get("return_1d_pct"), (int, float)) and math.isfinite(float(ctx["return_1d_pct"])):
+                    price_parts.append(f"1d {float(ctx['return_1d_pct']):+.2f}%")
+                if isinstance(ctx.get("intraday_range_pct"), (int, float)) and math.isfinite(float(ctx["intraday_range_pct"])):
+                    price_parts.append(f"range {float(ctx['intraday_range_pct']):.1f}%")
+                if isinstance(ctx.get("vol_ratio"), (int, float)) and math.isfinite(float(ctx["vol_ratio"])):
+                    price_parts.append(f"vol {float(ctx['vol_ratio']):.1f}x")
+                if price_parts:
+                    line += f" | Price: {', '.join(price_parts)}"
+                headlines = ctx.get("headlines")
+                if isinstance(headlines, list) and headlines:
+                    quoted = "; ".join(f'"{str(h).strip()[:120]}"' for h in headlines[:3] if str(h).strip())
+                    if quoted:
+                        line += f" | ±24h Headlines: {quoted}"
+            lines.append(line)
 
     return "\n".join(lines)
 
@@ -1286,6 +1459,7 @@ async def _generate_commentary_and_stance(
     long_term_summary: Optional[dict] = None,
     catalyst_summary: Optional[dict] = None,
     sentiment_context: Optional[dict] = None,
+    memory_anchor_context: Optional[dict] = None,
 ) -> CommentaryGenerationResult:
     settings = get_settings()
     deterministic_stance = _deterministic_stance_from_inputs(
@@ -1328,7 +1502,7 @@ async def _generate_commentary_and_stance(
         if current_price not in (None, 0) and predicted_price is not None
         else "unavailable"
     )
-    tft_block = _build_tft_xai_prompt_block(tft_summary, tft_digest)
+    tft_block = _build_tft_xai_prompt_block(tft_summary, tft_digest, memory_anchor_context=memory_anchor_context)
     tft_data_section = f"{tft_block}\n\n" if tft_block else ""
     lt_block = _build_long_term_prompt_block(long_term_summary)
     lt_data_section = f"{lt_block}\n\n" if lt_block else ""
@@ -1371,14 +1545,14 @@ Return valid JSON with keys "stance", "headline", "cuprum_daily", and "commentar
 **commentary**: Structure through Cuprum's eyes as follows:
 
 RISKS (3 factors):
-• [Specific downside knot, headwind, or pressure in the wires grounded in the data]
-• [Technical, sentiment, or positioning friction visible in inputs]
-• [External dependency or market limitation affecting reliability]
+• [Max 12–15 words, single sentence, include >=1 quantitative figure (%, ×, days, or score) grounded in inputs]
+• [Technical, sentiment, or positioning friction visible in inputs; max 12–15 words + 1 number]
+• [External dependency or market limitation affecting reliability; max 12–15 words + 1 number]
 
 OPPORTUNITIES (3 factors):
-• [Specific upside catalyst, door opening, or tailwind supported by the data]
-• [Favorable technical, sentiment, or positioning signal]
-• [Asymmetric risk-reward or contrarian setup if present]
+• [Max 12–15 words, single sentence, include >=1 quantitative figure (%, ×, days, or score) supported by inputs]
+• [Favorable technical, sentiment, or positioning signal; max 12–15 words + 1 number]
+• [Asymmetric risk-reward or contrarian setup if present; max 12–15 words + 1 number]
 
 SYNTHESIS:
 [2-3 sentence integrated summary in Cuprum's perceptive, grounded voice weaving together the 5-day outlook, sentiment alignment, and dominant drivers into a cohesive market posture]
@@ -1406,7 +1580,7 @@ An object containing daily in-character companion dialogue for Cuprum ("Külçe 
 - "board_read_reply": "1-2 sentence reply in Cuprum's voice answering 'What does the board say?' summarizing its sensory read of the market rhythm (<200 chars)"
 - "long_term_reply": "1-2 sentence reply in Cuprum's voice answering 'What about the longer tide?' weaving together the 20D/60D/120D structural committee consensus, Hold Zones, and macro drivers (<200 chars, no dollar targets)"
 - "catalyst_reply": "1-2 sentence reply in Cuprum's voice answering 'Any shocks on the radar?' citing the physical Catalyst Radar cluster or sentiment crowding (<200 chars, no dollar targets)"
-- "memory_notes": {{"YYYY-MM-DD": "1-2 sentence in-character explanation of why the copper market shifted on that attention anchor date (<220 chars, no dollar targets)"}} (optional; include up to 3 dates from Historical attention memory anchors if provided)
+- "memory_notes": {{"YYYY-MM-DD": "1-2 sentence in-character explanation of why the copper market shifted on that attention anchor date (<220 chars, no dollar targets)"}} (optional; up to 5 dates from Historical attention memory anchors, grounded strictly in the provided Price and ±24h Headlines — never invent events not listed above)
 """
 
     async def _repair_commentary(malformed_content: str) -> tuple[str, dict]:
@@ -1751,11 +1925,15 @@ async def generate_and_save_commentary(
     long_term_summary: Optional[dict] = None,
     catalyst_summary: Optional[dict] = None,
     sentiment_context: Optional[dict] = None,
+    memory_anchor_context: Optional[dict] = None,
 ) -> Optional[str]:
     """
     Generate commentary and save to database.
     Called after pipeline completion.
     """
+    effective_memory_ctx = memory_anchor_context
+    if effective_memory_ctx is None and session is not None and tft_explain:
+        effective_memory_ctx = build_memory_anchor_context(session, symbol, tft_explain)
     result = await _generate_commentary_and_stance(
         current_price=current_price,
         predicted_price=predicted_price,
@@ -1773,6 +1951,7 @@ async def generate_and_save_commentary(
         long_term_summary=long_term_summary,
         catalyst_summary=catalyst_summary,
         sentiment_context=sentiment_context,
+        memory_anchor_context=effective_memory_ctx,
     )
 
     if result.commentary:
