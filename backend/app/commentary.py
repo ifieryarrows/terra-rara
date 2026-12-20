@@ -1216,13 +1216,26 @@ def _parse_commentary_payload(content: str) -> tuple[str, str, Optional[dict]]:
         catalyst_reply = _clean_dialogue_slot(cuprum_daily.get("catalyst_reply"), min_len=20)
         mood = str(cuprum_daily.get("mood", "")).strip() or None
 
+        raw_memory_notes = cuprum_daily.get("memory_notes")
+        memory_notes_clean: dict[str, str] = {}
+        if isinstance(raw_memory_notes, dict):
+            for m_key, m_val in raw_memory_notes.items():
+                if len(memory_notes_clean) >= 5:
+                    break
+                date_key = str(m_key or "").strip()
+                if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", date_key):
+                    continue
+                cleaned_note = _clean_dialogue_slot(m_val, min_len=15)
+                if cleaned_note:
+                    memory_notes_clean[date_key] = cleaned_note
+
         raw_headline = str(payload.get("headline") or cuprum_daily.get("headline") or "").strip()
         headline = _clean_dialogue_slot(raw_headline, min_len=15)
         if not headline and raw_headline:
             trimmed = re.sub(r'[;,]\s*(?:the|and|with|that|which)[^.]*$', '.', raw_headline).strip()
             headline = _clean_dialogue_slot(trimmed, min_len=15)
 
-        cuprum_clean: dict[str, str] = {}
+        cuprum_clean: dict[str, Any] = {}
         if mood:
             cuprum_clean["mood"] = mood
         if greeting:
@@ -1241,6 +1254,8 @@ def _parse_commentary_payload(content: str) -> tuple[str, str, Optional[dict]]:
             cuprum_clean["catalyst_reply"] = catalyst_reply
         if headline:
             cuprum_clean["headline"] = headline
+        if memory_notes_clean:
+            cuprum_clean["memory_notes"] = memory_notes_clean
 
         if cuprum_clean:
             commentary = f"{commentary}\n\nCUPRUM DIALOGUE:\n{json.dumps(cuprum_clean, ensure_ascii=False)}"
@@ -1391,6 +1406,7 @@ An object containing daily in-character companion dialogue for Cuprum ("Külçe 
 - "board_read_reply": "1-2 sentence reply in Cuprum's voice answering 'What does the board say?' summarizing its sensory read of the market rhythm (<200 chars)"
 - "long_term_reply": "1-2 sentence reply in Cuprum's voice answering 'What about the longer tide?' weaving together the 20D/60D/120D structural committee consensus, Hold Zones, and macro drivers (<200 chars, no dollar targets)"
 - "catalyst_reply": "1-2 sentence reply in Cuprum's voice answering 'Any shocks on the radar?' citing the physical Catalyst Radar cluster or sentiment crowding (<200 chars, no dollar targets)"
+- "memory_notes": {{"YYYY-MM-DD": "1-2 sentence in-character explanation of why the copper market shifted on that attention anchor date (<220 chars, no dollar targets)"}} (optional; include up to 3 dates from Historical attention memory anchors if provided)
 """
 
     async def _repair_commentary(malformed_content: str) -> tuple[str, dict]:

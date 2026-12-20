@@ -1935,6 +1935,8 @@ def format_prediction(
         "weekly_log_return_q10_raw": weekly_q10_log_raw,
         "weekly_log_return_q90_raw": weekly_q90_log_raw,
         "weekly_return_q10_calibrated": log_to_simple_return(weekly_q10_log_cal),
+        "weekly_return_q25_calibrated": log_to_simple_return(float(weekly_calibrated_logs[q25_idx])) if 0 <= q25_idx < len(weekly_calibrated_logs) else None,
+        "weekly_return_q75_calibrated": log_to_simple_return(float(weekly_calibrated_logs[q75_idx])) if 0 <= q75_idx < len(weekly_calibrated_logs) else None,
         "weekly_return_q90_calibrated": log_to_simple_return(weekly_q90_log_cal),
         "weekly_log_return_q10_calibrated": weekly_q10_log_cal,
         "weekly_log_return_q90_calibrated": weekly_q90_log_cal,

@@ -1501,6 +1501,86 @@ def _compute_cone_skew(
     return ratio, label
 
 
+def _compute_directional_corridor(
+    weekly_ret: Any,
+    weekly_q10: Any,
+    weekly_q25: Any,
+    weekly_q75: Any,
+    weekly_q90: Any,
+    reference_price: Any,
+    tactical_5d: Optional[dict],
+) -> Optional[dict]:
+    """Compute LT-style directional 5D quantile slice gated by Tactical 5D v8 stance."""
+    import math
+
+    def _fin(val: Any) -> Optional[float]:
+        if isinstance(val, bool) or val is None:
+            return None
+        try:
+            f = float(val)
+        except (TypeError, ValueError):
+            return None
+        return f if math.isfinite(f) else None
+
+    med = _fin(weekly_ret)
+    if med is None:
+        return None
+    q10 = _fin(weekly_q10)
+    q90 = _fin(weekly_q90)
+    q25 = _fin(weekly_q25)
+    q75 = _fin(weekly_q75)
+
+    # Fallback cleanly to Gaussian quartile ratio inside valid [q10, med, q90] bounds.
+    if q25 is None or q75 is None or not (q25 <= med <= q75):
+        if q10 is not None and q90 is not None and q10 <= med <= q90:
+            q25 = med - 0.526 * (med - q10)
+            q75 = med + 0.526 * (q90 - med)
+        else:
+            return None
+
+    ref = _fin(reference_price)
+    has_ref = ref is not None and ref > 0.0
+
+    def _px(ret: Optional[float]) -> Optional[float]:
+        if ret is None or not has_ref:
+            return None
+        return round(ref * (1.0 + ret), 4)
+
+    tac = tactical_5d if isinstance(tactical_5d, dict) else {}
+    stance = str(tac.get("stance") or "").upper()
+    signal_active = bool(tac.get("signal_active"))
+
+    if signal_active and stance == "BULLISH":
+        mode = "bull_target"
+        z_lo = 0.5 * (med + q75)
+        z_hi = q75
+        inv = q25
+    elif signal_active and stance == "BEARISH":
+        mode = "bear_target"
+        z_lo = q25
+        z_hi = 0.5 * (med + q25)
+        inv = q75
+    else:
+        mode = "hold_zone"
+        z_lo = q25
+        z_hi = q75
+        inv = None
+
+    return {
+        "mode": mode,
+        "zone_low_return": round(z_lo, 6),
+        "zone_high_return": round(z_hi, 6),
+        "zone_low_price": _px(z_lo),
+        "zone_high_price": _px(z_hi),
+        "invalidation_return": round(inv, 6) if inv is not None else None,
+        "invalidation_price": _px(inv),
+        "hold_low_return": round(q25, 6),
+        "hold_high_return": round(q75, 6),
+        "hold_low_price": _px(q25),
+        "hold_high_price": _px(q75),
+    }
+
+
 def generate_tft_analysis(
     session,
     symbol: str = TARGET_SYMBOL,
@@ -1568,6 +1648,8 @@ def generate_tft_analysis(
     is_stale = bool(prediction.get("is_stale", False))
 
     weekly_q10 = prediction.get("weekly_return_q10_calibrated")
+    weekly_q25 = prediction.get("weekly_return_q25_calibrated")
+    weekly_q75 = prediction.get("weekly_return_q75_calibrated")
     weekly_q90 = prediction.get("weekly_return_q90_calibrated")
     cone_skew_ratio, cone_skew_label = _compute_cone_skew(weekly_q10, weekly_q90)
     width_5d = (
@@ -1597,6 +1679,15 @@ def generate_tft_analysis(
 
     volatility_stress = prediction.get("volatility_stress")
     tactical_5d = prediction.get("tactical_5d")
+    directional_corridor = _compute_directional_corridor(
+        weekly_ret=weekly_ret,
+        weekly_q10=weekly_q10,
+        weekly_q25=weekly_q25,
+        weekly_q75=weekly_q75,
+        weekly_q90=weekly_q90,
+        reference_price=prediction.get("reference_price"),
+        tactical_5d=tactical_5d,
+    )
     neutral_band_pct = round(neutral_band * 100.0, 2)
     has_directional_edge = direction != "NEUTRAL"
     abs_weekly_ret = abs(float(weekly_ret or 0.0))
@@ -1639,6 +1730,8 @@ def generate_tft_analysis(
             "horizon": "5D",
             "expected_return": weekly_ret,
             "q10_return": weekly_q10,
+            "q25_return": weekly_q25,
+            "q75_return": weekly_q75,
             "q90_return": weekly_q90,
             "calibrated": bool(prediction.get("weekly_interval_calibrated", False)),
             "calibration_adjustment": prediction.get("weekly_interval_calibration_adjustment"),
@@ -1653,6 +1746,7 @@ def generate_tft_analysis(
             "regime": weekly_regime,
             "volatility_stress": volatility_stress,
             "tactical_5d": tactical_5d,
+            "directional_corridor": directional_corridor,
         },
         "volatility_stress": volatility_stress,
         "tactical_5d": tactical_5d,

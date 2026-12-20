@@ -69,11 +69,28 @@ class Tactical5DScenarioBlock(BaseModel):
     barrier_kappa: Optional[float] = None
 
 
+class DirectionalCorridorBlock(BaseModel):
+    """Directional 5D quantile slice (LT-style) gated by Tactical 5D v8 stance."""
+    mode: str = Field(..., description="bull_target | bear_target | hold_zone")
+    zone_low_return: Optional[float] = None
+    zone_high_return: Optional[float] = None
+    zone_low_price: Optional[float] = None
+    zone_high_price: Optional[float] = None
+    invalidation_return: Optional[float] = None
+    invalidation_price: Optional[float] = None
+    hold_low_return: Optional[float] = None
+    hold_high_return: Optional[float] = None
+    hold_low_price: Optional[float] = None
+    hold_high_price: Optional[float] = None
+
+
 class WeeklyForecastBlock(BaseModel):
     """Weekly-first TFT public forecast block using simple returns."""
     horizon: str = Field("5D")
     expected_return: float
     q10_return: Optional[float] = None
+    q25_return: Optional[float] = None
+    q75_return: Optional[float] = None
     q90_return: Optional[float] = None
     calibrated: bool = False
     calibration_adjustment: Optional[float] = None
@@ -91,6 +108,7 @@ class WeeklyForecastBlock(BaseModel):
     regime: Optional[str] = None
     volatility_stress: Optional[VolatilityStressBlock] = None
     tactical_5d: Optional[Tactical5DScenarioBlock] = None
+    directional_corridor: Optional[DirectionalCorridorBlock] = None
 
 
 class AnalysisReport(BaseModel):
