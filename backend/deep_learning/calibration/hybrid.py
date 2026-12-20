@@ -10,7 +10,7 @@ from __future__ import annotations
 import logging
 import math
 from collections.abc import Mapping
-from typing import Optional, Sequence
+from typing import Any, Optional, Sequence
 
 import numpy as np
 import pandas as pd
@@ -831,12 +831,44 @@ def fit_causal_linear_prior(
     return result
 
 
-def predict_causal_linear_prior(
+def _eval_linear_branch(
+    df: pd.DataFrame,
+    idx: np.ndarray,
+    branch: Mapping[str, Any],
+) -> Optional[np.ndarray]:
+    b_feats = list(branch.get("features") or [])
+    b_coef = np.asarray(branch.get("coef") or [], dtype=np.float64)
+    b_mean = np.asarray(branch.get("scaler_mean") or [], dtype=np.float64)
+    b_scale = np.asarray(branch.get("scaler_scale") or [], dtype=np.float64)
+    if (
+        not b_feats
+        or len(b_coef) != len(b_feats)
+        or len(b_mean) != len(b_feats)
+        or len(b_scale) != len(b_feats)
+    ):
+        return None
+    b_cols: list[str] = []
+    for feat in b_feats:
+        col = _resolve_feature_column(df, str(feat))
+        if col is None:
+            return None
+        b_cols.append(col)
+    Xb = df[b_cols].iloc[idx].apply(pd.to_numeric, errors="coerce").to_numpy(dtype=np.float64)
+    Xbs = np.clip(
+        (Xb - b_mean.reshape(1, -1)) / np.maximum(b_scale.reshape(1, -1), 1e-6),
+        -4.0,
+        4.0,
+    )
+    Xbs = np.where(np.isfinite(Xbs), Xbs, 0.0)
+    return (Xbs @ b_coef).astype(np.float64)
+
+
+def predict_causal_linear_prior_details(
     df: pd.DataFrame,
     origin_pos: np.ndarray | Sequence[int],
     linear_prior_params: Optional[dict],
-) -> Optional[np.ndarray]:
-    """Evaluate a fitted pure-JSON causal Ridge prior at ``origin_pos`` (fail-open)."""
+) -> Optional[dict[str, Any]]:
+    """Evaluate a fitted pure-JSON causal Ridge prior with vol-regime branch telemetry (fail-open)."""
     if not isinstance(linear_prior_params, dict) or not linear_prior_params.get("enabled"):
         return None
     features = list(linear_prior_params.get("features") or [])
@@ -860,7 +892,11 @@ def predict_causal_linear_prior(
 
     idx = np.asarray(origin_pos, dtype=int).reshape(-1)
     if len(idx) == 0:
-        return np.empty(0, dtype=np.float64)
+        empty_f = np.empty(0, dtype=np.float64)
+        return {
+            "blended": empty_f,
+            "vol_regime_enabled": False,
+        }
     if int(idx.min()) < 0 or int(idx.max()) >= len(df):
         return None
 
@@ -870,35 +906,8 @@ def predict_causal_linear_prior(
         low_b = vr.get("low")
         high_b = vr.get("high")
         if vol_col is not None and isinstance(low_b, dict) and isinstance(high_b, dict):
-            def _eval_branch(branch: dict) -> Optional[np.ndarray]:
-                b_feats = list(branch.get("features") or [])
-                b_coef = np.asarray(branch.get("coef") or [], dtype=np.float64)
-                b_mean = np.asarray(branch.get("scaler_mean") or [], dtype=np.float64)
-                b_scale = np.asarray(branch.get("scaler_scale") or [], dtype=np.float64)
-                if (
-                    not b_feats
-                    or len(b_coef) != len(b_feats)
-                    or len(b_mean) != len(b_feats)
-                    or len(b_scale) != len(b_feats)
-                ):
-                    return None
-                b_cols: list[str] = []
-                for feat in b_feats:
-                    col = _resolve_feature_column(df, str(feat))
-                    if col is None:
-                        return None
-                    b_cols.append(col)
-                Xb = df[b_cols].iloc[idx].apply(pd.to_numeric, errors="coerce").to_numpy(dtype=np.float64)
-                Xbs = np.clip(
-                    (Xb - b_mean.reshape(1, -1)) / np.maximum(b_scale.reshape(1, -1), 1e-6),
-                    -4.0,
-                    4.0,
-                )
-                Xbs = np.where(np.isfinite(Xbs), Xbs, 0.0)
-                return (Xbs @ b_coef).astype(np.float64)
-
-            p_lo = _eval_branch(low_b)
-            p_hi = _eval_branch(high_b)
+            p_lo = _eval_linear_branch(df, idx, low_b)
+            p_hi = _eval_linear_branch(df, idx, high_b)
             if p_lo is not None and p_hi is not None:
                 med = float(vr["log_rv_median"])
                 sc = max(float(vr["log_rv_scale"]), 1e-4)
@@ -906,12 +915,35 @@ def predict_causal_linear_prior(
                 rv_vals = np.where(np.isfinite(rv_vals) & (rv_vals > 0.0), rv_vals, math.exp(med))
                 rv_vals = np.maximum(rv_vals, 1e-4)
                 g = _sigmoid_np((np.log(rv_vals) - med) / sc)
-                return ((1.0 - g) * p_lo + g * p_hi).astype(np.float64)
+                return {
+                    "blended": ((1.0 - g) * p_lo + g * p_hi).astype(np.float64),
+                    "vol_regime_enabled": True,
+                    "gate_high_vol": g.astype(np.float64),
+                    "low_vol_return": p_lo.astype(np.float64),
+                    "high_vol_return": p_hi.astype(np.float64),
+                    "low_vol_features": list(low_b.get("features") or []),
+                    "high_vol_features": list(high_b.get("features") or []),
+                }
 
     X = df[resolved_cols].iloc[idx].apply(pd.to_numeric, errors="coerce").to_numpy(dtype=np.float64)
     Xs = np.clip((X - mean.reshape(1, -1)) / np.maximum(scale.reshape(1, -1), 1e-6), -4.0, 4.0)
     Xs = np.where(np.isfinite(Xs), Xs, 0.0)
-    return (Xs @ coef).astype(np.float64)
+    return {
+        "blended": (Xs @ coef).astype(np.float64),
+        "vol_regime_enabled": False,
+    }
+
+
+def predict_causal_linear_prior(
+    df: pd.DataFrame,
+    origin_pos: np.ndarray | Sequence[int],
+    linear_prior_params: Optional[dict],
+) -> Optional[np.ndarray]:
+    """Evaluate a fitted pure-JSON causal Ridge prior at ``origin_pos`` (fail-open)."""
+    details = predict_causal_linear_prior_details(df, origin_pos, linear_prior_params)
+    if details is None:
+        return None
+    return details["blended"]
 
 
 def resolve_hybrid_prior_values(

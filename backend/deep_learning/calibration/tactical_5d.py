@@ -1159,6 +1159,9 @@ def predict_tactical_5d(
             "invalidation_return": empty_f,
             "risk_reward_ratio": empty_f,
             "sigma_5d": empty_f,
+            "z_dir": empty_f,
+            "z_phys": empty_f,
+            "z_signal": empty_f,
         }
 
     X_brk, X_dir, X_exc = _build_compact_head_matrices(
@@ -1346,6 +1349,18 @@ def predict_tactical_5d(
             inval_ret[i] = inv
             rr_ratio[i] = abs(tgt) / max(abs(inv), 1e-4)
 
+    phys_enabled = bool(tactical_params.get("physical_pillar_enabled", False))
+    z_dir_arr = (
+        X_dir_s[:, idx_z_dir].astype(np.float64)
+        if idx_z_dir is not None
+        else np.full(n_out, np.nan, dtype=np.float64)
+    )
+    z_phys_arr = (
+        X_dir_s[:, idx_z_phys].astype(np.float64)
+        if (phys_enabled and idx_z_phys is not None)
+        else np.full(n_out, np.nan, dtype=np.float64)
+    )
+
     return {
         "p_bear": p_bear,
         "p_range": p_range,
@@ -1365,6 +1380,9 @@ def predict_tactical_5d(
         "invalidation_return": inval_ret,
         "risk_reward_ratio": rr_ratio,
         "sigma_5d": sigma_5d,
+        "z_dir": z_dir_arr,
+        "z_phys": z_phys_arr,
+        "z_signal": z_signal.astype(np.float64),
     }
 
 
@@ -1418,6 +1436,29 @@ def predict_latest_tactical_5d(
             return None
         return round(ref_px * math.exp(float(log_r)), 4)
 
+    def _opt_finite(key: str) -> Optional[float]:
+        arr = out.get(key)
+        if arr is None or len(arr) == 0:
+            return None
+        val = float(arr[0])
+        return val if math.isfinite(val) else None
+
+    z_dir_val = _opt_finite("z_dir")
+    z_phys_val = _opt_finite("z_phys")
+    z_sig_val = _opt_finite("z_signal")
+    if z_dir_val is None or z_phys_val is None:
+        pillar_alignment: Optional[str] = None
+    elif z_dir_val >= 0.25 and z_phys_val >= 0.25:
+        pillar_alignment = "ALIGNED_BULLISH"
+    elif z_dir_val <= -0.25 and z_phys_val <= -0.25:
+        pillar_alignment = "ALIGNED_BEARISH"
+    elif z_dir_val >= 0.25 and z_phys_val <= -0.25:
+        pillar_alignment = "CONFLICT_FIN_BULL_PHYS_BEAR"
+    elif z_dir_val <= -0.25 and z_phys_val >= 0.25:
+        pillar_alignment = "CONFLICT_FIN_BEAR_PHYS_BULL"
+    else:
+        pillar_alignment = "MIXED_OR_NEUTRAL"
+
     return {
         "enabled": True,
         "engine_version": str(tactical_params.get("model_family", "tactical_5d_2pillar_rv20_v7_json")),
@@ -1441,4 +1482,8 @@ def predict_latest_tactical_5d(
         "risk_reward_ratio": round(rr, 3) if rr is not None else None,
         "skew_tilt": round(float(out["skew_tilt"][0]), 4),
         "barrier_kappa": float(tactical_params.get("barrier_kappa", DEFAULT_BARRIER_KAPPA)),
+        "z_dir": round(z_dir_val, 3) if z_dir_val is not None else None,
+        "z_phys": round(z_phys_val, 3) if z_phys_val is not None else None,
+        "z_signal": round(z_sig_val, 3) if z_sig_val is not None else None,
+        "pillar_alignment": pillar_alignment,
     }

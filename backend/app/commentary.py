@@ -596,61 +596,210 @@ def _build_tft_xai_prompt_block(
                 "(no clear directional edge); describe the 5-day outlook as range-bound/neutral "
                 "rather than inventing a bullish or bearish trend."
             )
+        def _safe_float(val: Any) -> Optional[float]:
+            if val is None or isinstance(val, bool):
+                return None
+            try:
+                fval = float(val)
+                return fval if math.isfinite(fval) else None
+            except (TypeError, ValueError, OverflowError):
+                return None
+
         vol_stress = tft_summary.get("volatility_stress")
         if isinstance(vol_stress, dict) and vol_stress.get("enabled"):
             regime_str = str(vol_stress.get("regime") or "CALM").upper()
-            har_vol5 = vol_stress.get("har_vol5_pct")
-            budget_mult = vol_stress.get("risk_budget_mult")
+            har_vol5 = _safe_float(vol_stress.get("har_vol5_pct"))
+            rv20_vol5 = _safe_float(vol_stress.get("rv20_vol5_pct"))
+            vol_pct = _safe_float(vol_stress.get("vol_percentile"))
+            stress_ratio = _safe_float(vol_stress.get("stress_ratio"))
+            shock_pct = _safe_float(vol_stress.get("shock_percentile"))
+            surge_prob = _safe_float(vol_stress.get("vol_surge_prob"))
+            budget_mult = _safe_float(vol_stress.get("risk_budget_mult"))
+
             vol_parts = [f"regime {regime_str}"]
-            try:
-                if har_vol5 is not None and math.isfinite(float(har_vol5)):
-                    vol_parts.append(f"±{float(har_vol5):.1f}% expected 5D 1-sigma swing")
-            except (TypeError, ValueError, OverflowError):
-                pass
-            try:
-                if budget_mult is not None and math.isfinite(float(budget_mult)):
-                    vol_parts.append(f"risk budget multiplier {float(budget_mult):.2f}x")
-            except (TypeError, ValueError, OverflowError):
-                pass
-            lines.append(f"- Volatility & risk budget: {', '.join(vol_parts)}.")
+            if vol_pct is not None:
+                vol_parts.append(f"trailing 20D vol percentile {vol_pct:.1f}%")
+            if har_vol5 is not None and rv20_vol5 is not None:
+                vol_parts.append(f"forward 5D swing ±{har_vol5:.1f}% vs trailing 20D baseline ±{rv20_vol5:.1f}%")
+            elif har_vol5 is not None:
+                vol_parts.append(f"±{har_vol5:.1f}% expected 5D 1-sigma swing")
+            if stress_ratio is not None:
+                vol_parts.append(f"stress ratio {stress_ratio:.2f}x")
+            if shock_pct is not None:
+                vol_parts.append(f"shock percentile {shock_pct:.1f}%")
+            if surge_prob is not None:
+                vol_parts.append(f"vol-surge probability {surge_prob * 100:.1f}%")
+            if budget_mult is not None:
+                vol_parts.append(f"risk budget multiplier {budget_mult:.2f}x")
+
+            nuance_tag = ""
+            if vol_pct is not None and vol_pct >= 65.0 and (
+                (stress_ratio is not None and stress_ratio < 1.0)
+                or (shock_pct is not None and shock_pct < 30.0)
+                or (surge_prob is not None and surge_prob < 0.15)
+            ):
+                nuance_tag = (
+                    " (nuance: elevated trailing volatility but COOLING — "
+                    "prior 20-day turbulence lingers while fresh shock and surge odds are low)"
+                )
+            elif (
+                (stress_ratio is not None and stress_ratio >= 1.15)
+                or (shock_pct is not None and shock_pct >= 70.0)
+                or (surge_prob is not None and surge_prob >= 0.35)
+            ):
+                nuance_tag = (
+                    " (nuance: ACCELERATING stress — fresh volatility expansion risk is active)"
+                )
+            lines.append(f"- Volatility & risk budget: {', '.join(vol_parts)}{nuance_tag}.")
         skew_ratio = tft_summary.get("cone_skew_ratio")
         skew_label = str(tft_summary.get("cone_skew_label") or "").strip().upper()
-        try:
-            skew_val = float(skew_ratio) if skew_ratio is not None else None
-        except (TypeError, ValueError, OverflowError):
-            skew_val = None
-        if skew_val is not None and math.isfinite(skew_val) and skew_label:
+        skew_val = _safe_float(skew_ratio)
+        if skew_val is not None and skew_label:
             lines.append(f"- 80% cone tail asymmetry: {skew_label} ({skew_val:.2f}x upside/downside tail).")
         tactical_5d = tft_summary.get("tactical_5d")
         if isinstance(tactical_5d, dict) and tactical_5d.get("enabled"):
             t_stance = str(tactical_5d.get("stance") or "RANGE_BOUND").upper()
-            try:
-                p_bull = float(tactical_5d.get("prob_bull")) * 100.0
-                p_rng = float(tactical_5d.get("prob_range")) * 100.0
-                p_bear = float(tactical_5d.get("prob_bear")) * 100.0
-                prob_str = f"P(Bull={p_bull:.0f}%, Range={p_rng:.0f}%, Bear={p_bear:.0f}%)"
-            except (TypeError, ValueError, OverflowError):
-                prob_str = ""
-            try:
-                mfe_pct = float(tactical_5d.get("mfe_5d_return")) * 100.0
-                mae_pct = float(tactical_5d.get("mae_5d_return")) * 100.0
-                exc_str = f"expected 5D excursion corridor [{mae_pct:+.2f}%, {mfe_pct:+.2f}%]"
-            except (TypeError, ValueError, OverflowError):
-                exc_str = ""
+            p_bull_raw = _safe_float(tactical_5d.get("prob_bull"))
+            p_rng_raw = _safe_float(tactical_5d.get("prob_range"))
+            p_bear_raw = _safe_float(tactical_5d.get("prob_bear"))
+            prob_str = (
+                f"P(Bull={p_bull_raw * 100.0:.0f}%, Range={p_rng_raw * 100.0:.0f}%, Bear={p_bear_raw * 100.0:.0f}%)"
+                if (p_bull_raw is not None and p_rng_raw is not None and p_bear_raw is not None)
+                else ""
+            )
+            mfe_raw = _safe_float(tactical_5d.get("mfe_5d_return"))
+            mae_raw = _safe_float(tactical_5d.get("mae_5d_return"))
+            exc_str = (
+                f"expected 5D excursion corridor [{mae_raw * 100.0:+.2f}%, {mfe_raw * 100.0:+.2f}%]"
+                if (mfe_raw is not None and mae_raw is not None)
+                else ""
+            )
             scen_parts = [p for p in (f"stance {t_stance}", prob_str, exc_str) if p]
             if tactical_5d.get("signal_active") and tactical_5d.get("primary_scenario_return") is not None:
-                try:
-                    scen_pct = float(tactical_5d["primary_scenario_return"]) * 100.0
-                    inv_val = tactical_5d.get("invalidation_return")
-                    if inv_val is not None:
-                        inv_pct = float(inv_val) * 100.0
-                        scen_parts.append(f"active target {scen_pct:+.2f}% / invalidation {inv_pct:+.2f}%")
+                scen_raw = _safe_float(tactical_5d.get("primary_scenario_return"))
+                inv_raw = _safe_float(tactical_5d.get("invalidation_return"))
+                if scen_raw is not None:
+                    if inv_raw is not None:
+                        scen_parts.append(f"active target {scen_raw * 100.0:+.2f}% / invalidation {inv_raw * 100.0:+.2f}%")
                     else:
-                        scen_parts.append(f"active target {scen_pct:+.2f}%")
-                except (TypeError, ValueError, OverflowError):
-                    pass
+                        scen_parts.append(f"active target {scen_raw * 100.0:+.2f}%")
             if scen_parts:
                 lines.append(f"- Tactical 5D barrier & path excursions: {'; '.join(scen_parts)}.")
+
+            cond_bull = _safe_float(tactical_5d.get("conditional_bull_return"))
+            cond_bear = _safe_float(tactical_5d.get("conditional_bear_return"))
+            exp_uncond = _safe_float(tactical_5d.get("expected_return_unconditional"))
+            tail_parts: list[str] = []
+            if cond_bull is not None and cond_bear is not None:
+                tail_parts.append(
+                    f"conditional bullish breakout {cond_bull * 100.0:+.2f}% vs "
+                    f"conditional bearish breakdown {cond_bear * 100.0:+.2f}%"
+                )
+            elif cond_bull is not None:
+                tail_parts.append(f"conditional bullish breakout {cond_bull * 100.0:+.2f}%")
+            elif cond_bear is not None:
+                tail_parts.append(f"conditional bearish breakdown {cond_bear * 100.0:+.2f}%")
+            if exp_uncond is not None:
+                exp_note = f"probability-weighted unconditional expectation {exp_uncond * 100.0:+.2f}%"
+                if (
+                    raw_return is not None
+                    and abs(exp_uncond) >= 0.0015
+                    and ((raw_return > 0.0 and exp_uncond < 0.0) or (raw_return < 0.0 and exp_uncond > 0.0))
+                ):
+                    exp_note += " (sign divergence: headline median vs probability-weighted tail expectation disagree)"
+                tail_parts.append(exp_note)
+            if tail_parts:
+                lines.append(f"- Tactical 5D tail asymmetry: {'; '.join(tail_parts)}.")
+
+            z_dir = _safe_float(tactical_5d.get("z_dir"))
+            z_phys = _safe_float(tactical_5d.get("z_phys"))
+            if z_dir is not None or z_phys is not None:
+                align_map = {
+                    "ALIGNED_BULLISH": "aligned bullish across financial and physical markets",
+                    "ALIGNED_BEARISH": "aligned bearish across financial and physical markets",
+                    "CONFLICT_FIN_BULL_PHYS_BEAR": "conflict: financial markets lean bullish while physical LME spread/positioning acts as a brake",
+                    "CONFLICT_FIN_BEAR_PHYS_BULL": "conflict: financial markets lean bearish while physical LME spread/positioning cushions downside",
+                    "MIXED_OR_NEUTRAL": "mixed or neutral balance between financial and physical pressures",
+                }
+                align_key = str(tactical_5d.get("pillar_alignment") or "").strip().upper()
+                align_text = align_map.get(align_key, "")
+                pillar_parts: list[str] = []
+                if z_dir is not None:
+                    pillar_parts.append(f"Financial/macro pressure score {z_dir:+.2f}")
+                if z_phys is not None:
+                    pillar_parts.append(f"Physical LME Cash–3M spread & positioning score {z_phys:+.2f}")
+                align_suffix = f" ({align_text})" if align_text else ""
+                lines.append(f"- Tactical 5D internal pillars: {' vs '.join(pillar_parts)}{align_suffix}.")
+
+        model_diag = tft_summary.get("model_diagnostics")
+        if isinstance(model_diag, dict):
+            weights = model_diag.get("weights") if isinstance(model_diag.get("weights"), dict) else {}
+            tft_raw = _safe_float(model_diag.get("tft_raw_return"))
+            ridge_ret = _safe_float(model_diag.get("ridge_return"))
+            chronos_ret = _safe_float(model_diag.get("chronos_return"))
+            fnd_w = _safe_float(weights.get("chronos"))
+            leg_entries: list[tuple[str, float]] = []
+            if tft_raw is not None:
+                leg_entries.append((f"3-seed neural TFT ({tft_raw * 100.0:+.2f}%)", tft_raw))
+            if ridge_ret is not None:
+                ridge_lbl = (
+                    "structural Ridge prior"
+                    if model_diag.get("ridge_prior_type") == "causal_linear_ridge"
+                    else "legacy Theta prior"
+                )
+                leg_entries.append((f"{ridge_lbl} ({ridge_ret * 100.0:+.2f}%)", ridge_ret))
+            if chronos_ret is not None and model_diag.get("chronos_applied"):
+                w_note = f", weight {fnd_w * 100.0:.0f}%" if fnd_w is not None and fnd_w > 0.0 else ""
+                leg_entries.append((f"Chronos-2 foundation model ({chronos_ret * 100.0:+.2f}%{w_note})", chronos_ret))
+            if len(leg_entries) >= 2:
+                vals = [v for _, v in leg_entries]
+                has_opp = any(v > 0.0015 for v in vals) and any(v < -0.0015 for v in vals)
+                wide_gap = (max(vals) - min(vals)) >= 0.01
+                if has_opp or wide_gap:
+                    div_note = " — divergence across model families"
+                else:
+                    div_note = " — broad directional alignment"
+                lines.append(
+                    f"- 5-day model family views (pre-calibration): "
+                    f"{', '.join(label for label, _ in leg_entries)}{div_note}."
+                )
+
+            gate = model_diag.get("vol_regime_gate")
+            if isinstance(gate, dict) and gate.get("enabled"):
+                g_pct = _safe_float(gate.get("gate_high_vol_pct"))
+                if g_pct is None:
+                    g_raw = _safe_float(gate.get("gate_high_vol"))
+                    g_pct = g_raw * 100.0 if g_raw is not None else None
+                lo_ret = _safe_float(gate.get("low_vol_return"))
+                hi_ret = _safe_float(gate.get("high_vol_return"))
+                branch_map = {
+                    "high_vol_mean_reversion": (
+                        "High-Volatility Mean-Reversion branch "
+                        "(20-day mean reversion & 5-day pullback dominate; calm copper-miner & platinum spreads are dialed down)"
+                    ),
+                    "low_vol_miners_spread": (
+                        "Calm-Regime Cross-Market branch "
+                        "(copper miners & platinum spread lead; high-vol mean-reversion dialed down)"
+                    ),
+                    "balanced_transition": (
+                        "Transitional Blend "
+                        "(both calm cross-market and high-vol mean-reversion branches share weight)"
+                    ),
+                }
+                branch_desc = branch_map.get(
+                    str(gate.get("active_branch") or ""),
+                    "regime-weighted blend",
+                )
+                gate_parts: list[str] = []
+                if g_pct is not None:
+                    gate_parts.append(f"{g_pct:.0f}% toward high-volatility branch")
+                gate_parts.append(f"active regime: {branch_desc}")
+                if lo_ret is not None and hi_ret is not None:
+                    gate_parts.append(
+                        f"calm-branch view {lo_ret * 100.0:+.2f}% vs high-vol branch view {hi_ret * 100.0:+.2f}%"
+                    )
+                disagree_note = " (branches disagree)" if gate.get("branches_disagree") else ""
+                lines.append(f"- Volatility-regime Ridge gate: {'; '.join(gate_parts)}{disagree_note}.")
 
     signals = tft_digest.get("top_encoder_signals") if isinstance(tft_digest, dict) else None
     if signals:
@@ -725,9 +874,26 @@ def _build_long_term_prompt_block(long_term_summary: Optional[dict]) -> str:
     if not isinstance(horizons, dict) or not horizons:
         return ""
 
+    def _safe_float(val: Any) -> Optional[float]:
+        if val is None or isinstance(val, bool):
+            return None
+        try:
+            fval = float(val)
+            return fval if math.isfinite(fval) else None
+        except (TypeError, ValueError, OverflowError):
+            return None
+
     ver = long_term_summary.get("model_version") or "lt_committee_v5"
     as_of = long_term_summary.get("as_of_date") or "latest"
     lines = [f"LONG-TERM STRUCTURAL COMMITTEE ({ver}, as of {as_of}; express as rounded % — NO dollar targets):"]
+    comp_labels = (
+        ("macro_ridge_return", "Macro Ridge"),
+        ("theta_damped_return", "Damped Theta"),
+        ("lgbm_quantile_return", "LightGBM"),
+        ("catboost_return", "CatBoost"),
+        ("tabm_quantile_return", "TabM neural"),
+        ("sign_magnitude_return", "Sign-Magnitude"),
+    )
     for hkey in ("20D", "60D", "120D"):
         entry = horizons.get(hkey)
         if not isinstance(entry, dict):
@@ -735,12 +901,22 @@ def _build_long_term_prompt_block(long_term_summary: Optional[dict]) -> str:
         stance = str(entry.get("stance") or "NEUTRAL").upper()
         active = bool(entry.get("signal_active"))
         val_regime = entry.get("valuation_regime")
-        cons = entry.get("consensus_agreement")
-        cons_str = f", committee agreement {round(float(cons) * 100):.0f}%" if isinstance(cons, (int, float)) and math.isfinite(float(cons)) else ""
-        mid_r = entry.get("scenario_mid_return")
-        tgt_r = entry.get("scenario_target_return")
-        if active and isinstance(mid_r, (int, float)) and isinstance(tgt_r, (int, float)):
-            zone_str = f"active scenario zone {float(mid_r) * 100:+.1f}% to {float(tgt_r) * 100:+.1f}%"
+        cons = _safe_float(entry.get("consensus_agreement"))
+        cons_str = f", committee agreement {round(cons * 100):.0f}%" if cons is not None else ""
+        conv_lbl = str(entry.get("conviction_label") or "").strip().upper()
+        conv_val = _safe_float(entry.get("conviction"))
+        if conv_lbl and conv_val is not None:
+            conv_str = f", conviction {conv_lbl} ({conv_val:.2f})"
+        elif conv_lbl:
+            conv_str = f", conviction {conv_lbl}"
+        else:
+            conv_str = ""
+        core_asym = _safe_float(entry.get("core_asymmetry_ratio"))
+        asym_str = f", core band skew {core_asym:.2f}x" if core_asym is not None else ""
+        mid_r = _safe_float(entry.get("scenario_mid_return"))
+        tgt_r = _safe_float(entry.get("scenario_target_return"))
+        if active and mid_r is not None and tgt_r is not None:
+            zone_str = f"active scenario zone {mid_r * 100:+.1f}% to {tgt_r * 100:+.1f}%"
         elif stance == "NEUTRAL":
             zone_str = "Hold Zone (split committee — wait for breakout)"
         else:
@@ -748,7 +924,51 @@ def _build_long_term_prompt_block(long_term_summary: Optional[dict]) -> str:
         regime_note = f" ({val_regime})" if val_regime and hkey == "120D" else ""
         drivers = [str(d).strip() for d in (entry.get("top_drivers") or []) if d]
         drv_str = f"; top drivers: {', '.join(drivers[:3])}" if drivers else ""
-        lines.append(f"- {hkey}: {stance}{regime_note} — {zone_str}{cons_str}{drv_str}.")
+        lines.append(f"- {hkey}: {stance}{regime_note} — {zone_str}{cons_str}{conv_str}{asym_str}{drv_str}.")
+
+        raw_mc = entry.get("model_components")
+        if isinstance(raw_mc, dict):
+            mc_parts: list[str] = []
+            for ck, clbl in comp_labels:
+                cv = _safe_float(raw_mc.get(ck))
+                if cv is not None:
+                    mc_parts.append(f"{clbl} {cv * 100:+.1f}%")
+            if len(mc_parts) >= 2:
+                lines.append(f"  Committee debate ({hkey}): {', '.join(mc_parts)}.")
+
+        inval_trigger = str(entry.get("invalidation_trigger") or "").strip()
+        if inval_trigger:
+            lines.append(
+                f"  Invalidation condition ({hkey}): {inval_trigger} "
+                "(in cuprum_daily, cite the macro/structural trigger without quoting raw dollar price levels)."
+            )
+
+    sc = long_term_summary.get("macro_scorecard")
+    if isinstance(sc, dict) and sc.get("pillars"):
+        raw_pillars = sc.get("pillars")
+        pillar_list: list[dict] = []
+        if isinstance(raw_pillars, list):
+            pillar_list = [p for p in raw_pillars if isinstance(p, dict)]
+        elif isinstance(raw_pillars, dict):
+            pillar_list = [p for p in raw_pillars.values() if isinstance(p, dict)]
+        if pillar_list:
+            comp_stance = str(sc.get("composite_stance") or "NEUTRAL").upper()
+            comp_score = _safe_float(sc.get("composite_score"))
+            score_txt = f", score {comp_score:+.2f}" if comp_score is not None else ""
+            lines.append(
+                f"- Structural 5-Pillar Macro Scorecard (composite {comp_stance}{score_txt}):"
+            )
+            for p_obj in pillar_list[:6]:
+                p_lbl = str(p_obj.get("label") or p_obj.get("key") or "Pillar").strip()
+                p_pct = _safe_float(p_obj.get("score_pct"))
+                p_st = str(p_obj.get("stance") or "NEUTRAL").upper()
+                pct_txt = f"{p_pct:.0f}/100" if p_pct is not None else "n/a"
+                metrics_txt: list[str] = []
+                for m in (p_obj.get("metrics") or [])[:3]:
+                    if isinstance(m, dict) and m.get("name") and m.get("formatted_value"):
+                        metrics_txt.append(f"{m['name']} {m['formatted_value']}")
+                m_suffix = f" [key readings: {', '.join(metrics_txt)}]" if metrics_txt else ""
+                lines.append(f"  • {p_lbl}: {pct_txt} ({p_st}){m_suffix}")
 
     return "\n".join(lines) if len(lines) > 1 else ""
 
@@ -1569,16 +1789,17 @@ WRITING RULES:
 - Express returns as rounded percentages with at most one decimal (e.g. "about -3.6% over five sessions").
 - Never mistake a feature's model importance share or VSN focus weight (e.g. 9.8% importance share) for an observed price return or market volatility percentage.
 - In cuprum_daily: may cite driver focus weights as natural rounded percentages (~29%), but never quote dollar price targets ($/lb).
+- Backstage intelligence rule: prefer explaining the underlying model mechanics (volatility-regime branch switching, cooling vs. fresh volatility stress, financial vs. physical LME pillar tension, 5D/60D model-family disagreements, 5-pillar macro scorecard readings, and macro invalidation triggers) rather than parroting headline UI percentages. Translate every internal mechanism into plain market language — never output internal code names (e.g. z_dir, z_phys, rv20, har_vol5, vol_regime_gate, tabm_quantile_return).
 
 **cuprum_daily**:
 An object containing daily in-character companion dialogue for Cuprum ("Külçe Ruh"):
 - "mood": "molten_bull" (if bullish), "patina_bear" (if bearish), or "tempered_neutral" (if neutral)
 - "greeting": "1-sentence morning greeting in Cuprum's voice (<120 chars)"
-- "drivers_reply": "1-2 sentence reply in Cuprum's voice answering 'What\\'s pulling at your wires?' citing dominant driver weights (<200 chars, no dollar targets)"
-- "outlook_reply": "1-2 sentence reply in Cuprum's voice answering 'Will it hold?' explaining if the move will persist over the 5-day window (<200 chars, no dollar targets)"
-- "worry_reply": "1-2 sentence reply in Cuprum's voice answering 'Should I worry?' reflecting the risk level, volatility stress, and crowding (<200 chars, no panic, grounded perspective)"
+- "drivers_reply": "1-2 sentence reply in Cuprum's voice answering 'What\\'s pulling at your wires?' citing dominant driver weights and, when present, volatility-regime branch switching (e.g. mean-reversion replacing copper miners) or financial vs. physical LME spread tension (<200 chars, no dollar targets)"
+- "outlook_reply": "1-2 sentence reply in Cuprum's voice answering 'Will it hold?' weaving in 5D model-family agreement/disagreement (neural TFT vs. structural Ridge vs. Chronos-2) and tail asymmetry or probability-weighted expectation over the 5-day window (<200 chars, no dollar targets)"
+- "worry_reply": "1-2 sentence reply in Cuprum's voice answering 'Should I worry?' reflecting volatility cooling vs. accelerating nuance (trailing volatility vs. forward shock/surge odds), downside vs. upside tail asymmetry, and crowding (<200 chars, no panic, grounded perspective)"
 - "board_read_reply": "1-2 sentence reply in Cuprum's voice answering 'What does the board say?' summarizing its sensory read of the market rhythm (<200 chars)"
-- "long_term_reply": "1-2 sentence reply in Cuprum's voice answering 'What about the longer tide?' weaving together the 20D/60D/120D structural committee consensus, Hold Zones, and macro drivers (<200 chars, no dollar targets)"
+- "long_term_reply": "1-2 sentence reply in Cuprum's voice answering 'What about the longer tide?' contrasting 5D with the 20D/60D/120D structural committee, citing the 5-pillar macro scorecard backdrop, model-family disagreement (e.g. Macro Ridge vs. neural TabM), and the macro invalidation trigger (<200 chars, no dollar targets)"
 - "catalyst_reply": "1-2 sentence reply in Cuprum's voice answering 'Any shocks on the radar?' citing the physical Catalyst Radar cluster or sentiment crowding (<200 chars, no dollar targets)"
 - "memory_notes": {{"YYYY-MM-DD": "1-2 sentence in-character explanation of why the copper market shifted on that attention anchor date (<220 chars, no dollar targets)"}} (optional; up to 5 dates from Historical attention memory anchors, grounded strictly in the provided Price and ±24h Headlines — never invent events not listed above)
 """

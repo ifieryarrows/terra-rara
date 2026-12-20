@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import inspect
 import logging
+import math
 from collections.abc import Mapping
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
@@ -727,19 +728,87 @@ class TFTPredictor:
                 else member_preds[0]
             )
 
+            h_diag = min(int(self.cfg.forecast.primary_horizon_days), int(pred_for_format.shape[0]))
+            tft_raw_weekly_ret: Optional[float] = (
+                float(pred_for_format[:h_diag, median_idx].sum()) if h_diag > 0 else None
+            )
+            if tft_raw_weekly_ret is not None and not math.isfinite(tft_raw_weekly_ret):
+                tft_raw_weekly_ret = None
+
+            ridge_weekly_ret: Optional[float] = None
+            vol_regime_gate_info: Optional[dict[str, Any]] = None
+            hybrid_applied = False
+
             if self._hybrid_blend.get("enabled") and not master_df.empty:
                 from deep_learning.calibration.hybrid import (
                     apply_theta_hybrid_shift_to_path,
+                    predict_causal_linear_prior_details,
                     resolve_hybrid_prior_values,
                 )
 
-                prior_arr = resolve_hybrid_prior_values(
-                    master_df,
-                    np.array([len(master_df) - 1], dtype=int),
-                    self._hybrid_blend,
-                )
-                if prior_arr is not None and len(prior_arr) > 0 and np.isfinite(float(prior_arr[0])):
-                    prior_scalar = float(prior_arr[0])
+                origin_idx = np.array([len(master_df) - 1], dtype=int)
+                prior_scalar: Optional[float] = None
+                if self._hybrid_blend.get("prior_type") == "causal_linear_ridge":
+                    details = predict_causal_linear_prior_details(
+                        master_df,
+                        origin_idx,
+                        self._hybrid_blend.get("linear_prior"),
+                    )
+                    if isinstance(details, dict):
+                        blended_arr = details.get("blended")
+                        if blended_arr is not None and len(blended_arr) > 0 and np.isfinite(float(blended_arr[0])):
+                            prior_scalar = float(blended_arr[0])
+                        if details.get("vol_regime_enabled"):
+                            g_arr = details.get("gate_high_vol")
+                            lo_arr = details.get("low_vol_return")
+                            hi_arr = details.get("high_vol_return")
+                            if (
+                                g_arr is not None and len(g_arr) > 0 and math.isfinite(float(g_arr[0]))
+                                and lo_arr is not None and len(lo_arr) > 0 and math.isfinite(float(lo_arr[0]))
+                                and hi_arr is not None and len(hi_arr) > 0 and math.isfinite(float(hi_arr[0]))
+                                and prior_scalar is not None
+                            ):
+                                g_val = float(g_arr[0])
+                                p_lo_val = float(lo_arr[0])
+                                p_hi_val = float(hi_arr[0])
+                                active_branch = (
+                                    "high_vol_mean_reversion"
+                                    if g_val >= 0.60
+                                    else ("low_vol_miners_spread" if g_val <= 0.40 else "balanced_transition")
+                                )
+                                vol_regime_gate_info = {
+                                    "enabled": True,
+                                    "gate_high_vol": round(g_val, 4),
+                                    "gate_high_vol_pct": round(g_val * 100.0, 1),
+                                    "active_branch": active_branch,
+                                    "low_vol_return": round(p_lo_val, 6),
+                                    "high_vol_return": round(p_hi_val, 6),
+                                    "blended_return": round(prior_scalar, 6),
+                                    "branches_disagree": bool(
+                                        (p_lo_val > 0.001 and p_hi_val < -0.001)
+                                        or (p_lo_val < -0.001 and p_hi_val > 0.001)
+                                    ),
+                                }
+                    if prior_scalar is None:
+                        prior_arr = resolve_hybrid_prior_values(
+                            master_df,
+                            origin_idx,
+                            self._hybrid_blend,
+                        )
+                        if prior_arr is not None and len(prior_arr) > 0 and np.isfinite(float(prior_arr[0])):
+                            prior_scalar = float(prior_arr[0])
+                else:
+                    prior_arr = resolve_hybrid_prior_values(
+                        master_df,
+                        origin_idx,
+                        self._hybrid_blend,
+                    )
+                    if prior_arr is not None and len(prior_arr) > 0 and np.isfinite(float(prior_arr[0])):
+                        prior_scalar = float(prior_arr[0])
+
+                if prior_scalar is not None and math.isfinite(prior_scalar):
+                    ridge_weekly_ret = prior_scalar
+                    hybrid_applied = True
                     if "already_ordered" in inspect.signature(apply_theta_hybrid_shift_to_path).parameters:
                         pred_for_format = apply_theta_hybrid_shift_to_path(
                             pred_for_format,
@@ -775,6 +844,7 @@ class TFTPredictor:
                         )
 
             foundation_applied = False
+            chronos_weekly_ret: Optional[float] = None
             if (
                 self._foundation_prior.get("enabled")
                 and "target_close" in master_df.columns
@@ -810,6 +880,9 @@ class TFTPredictor:
                         ),
                     )
                     if fnd_q is not None and np.isfinite(fnd_q[0]).all():
+                        chronos_val = float(fnd_q[0][median_idx])
+                        if math.isfinite(chronos_val):
+                            chronos_weekly_ret = chronos_val
                         if not all_members_ordered:
                             pred_for_format = monotonic_quantiles_np(
                                 pred_for_format[None, ...],
@@ -1046,6 +1119,36 @@ class TFTPredictor:
             result["volatility_stress"] = volatility_stress
         if tactical_5d is not None:
             result["tactical_5d"] = tactical_5d
+        model_diagnostics: dict[str, Any] = {
+            "tft_raw_return": round(tft_raw_weekly_ret, 6) if tft_raw_weekly_ret is not None else None,
+            "ridge_return": round(ridge_weekly_ret, 6) if ridge_weekly_ret is not None else None,
+            "ridge_prior_type": (
+                str(self._hybrid_blend.get("prior_type") or "none")
+                if self._hybrid_blend.get("enabled")
+                else "none"
+            ),
+            "hybrid_applied": bool(hybrid_applied),
+            "chronos_return": round(chronos_weekly_ret, 6) if chronos_weekly_ret is not None else None,
+            "chronos_applied": bool(foundation_applied),
+            "weights": {
+                "tft": round(float(self._hybrid_blend.get("w_tft", 1.0) or 1.0), 4),
+                "ridge": (
+                    round(
+                        float(self._hybrid_blend.get("w_prior", self._hybrid_blend.get("w_theta", 0.0)) or 0.0),
+                        4,
+                    )
+                    if hybrid_applied
+                    else 0.0
+                ),
+                "chronos": (
+                    round(float(self._foundation_prior.get("weight", 0.0) or 0.0), 4)
+                    if foundation_applied
+                    else 0.0
+                ),
+            },
+            "vol_regime_gate": vol_regime_gate_info,
+        }
+        result["model_diagnostics"] = model_diagnostics
 
         # Surface freshness + instrument identity so the UI can label the
         # baseline unambiguously ("Futures HG=F, close of 2026-04-16").
@@ -1679,6 +1782,7 @@ def generate_tft_analysis(
 
     volatility_stress = prediction.get("volatility_stress")
     tactical_5d = prediction.get("tactical_5d")
+    model_diagnostics = prediction.get("model_diagnostics")
     directional_corridor = _compute_directional_corridor(
         weekly_ret=weekly_ret,
         weekly_q10=weekly_q10,
@@ -1746,10 +1850,12 @@ def generate_tft_analysis(
             "regime": weekly_regime,
             "volatility_stress": volatility_stress,
             "tactical_5d": tactical_5d,
+            "model_diagnostics": model_diagnostics,
             "directional_corridor": directional_corridor,
         },
         "volatility_stress": volatility_stress,
         "tactical_5d": tactical_5d,
+        "model_diagnostics": model_diagnostics,
         "risk_level": risk_level,
         "prediction": prediction,
         "model_metadata": metadata,

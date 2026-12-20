@@ -11,6 +11,7 @@ Faz 2: Integrated news_raw/news_processed pipeline with proper
 import asyncio
 import logging
 import json
+import math
 import os
 import socket
 import uuid
@@ -957,6 +958,14 @@ async def _execute_pipeline_stages_v2(
                         "baseline_staleness_days": tft_report.get("baseline_staleness_days", 0),
                         "volatility_stress": tft_report.get("volatility_stress"),
                         "tactical_5d": tft_report.get("tactical_5d"),
+                        "model_diagnostics": (
+                            tft_report.get("model_diagnostics")
+                            or (
+                                prediction_block.get("model_diagnostics")
+                                if isinstance(prediction_block, dict)
+                                else None
+                            )
+                        ),
                     }
                     update_run_metrics(session, run_id, tft_snapshot_generated=True)
                     session.commit()
@@ -1125,6 +1134,24 @@ async def _execute_pipeline_stages_v2(
                         if not isinstance(h_obj, dict):
                             continue
                         comp = h_obj.get("components") or {}
+                        model_components: dict[str, float] = {}
+                        for ck in (
+                            "macro_ridge_return",
+                            "theta_damped_return",
+                            "lgbm_quantile_return",
+                            "catboost_return",
+                            "tabm_quantile_return",
+                            "sign_magnitude_return",
+                        ):
+                            raw_cv = comp.get(ck)
+                            if raw_cv is None or isinstance(raw_cv, bool):
+                                continue
+                            try:
+                                fv = float(raw_cv)
+                                if math.isfinite(fv):
+                                    model_components[ck] = fv
+                            except (TypeError, ValueError, OverflowError):
+                                continue
                         drivers = [
                             d.get("label")
                             for d in (h_obj.get("key_drivers") or [])[:3]
@@ -1134,16 +1161,65 @@ async def _execute_pipeline_stages_v2(
                             "stance": h_obj.get("stance"),
                             "signal_active": h_obj.get("signal_active"),
                             "valuation_regime": h_obj.get("valuation_regime"),
+                            "expected_return": h_obj.get("expected_return"),
                             "scenario_mid_return": h_obj.get("scenario_mid_return"),
                             "scenario_target_return": h_obj.get("scenario_target_return"),
+                            "conviction": h_obj.get("conviction"),
+                            "conviction_label": h_obj.get("conviction_label"),
+                            "core_asymmetry_ratio": h_obj.get("core_asymmetry_ratio"),
+                            "asymmetry_ratio": h_obj.get("asymmetry_ratio"),
+                            "invalidation_trigger": h_obj.get("invalidation_trigger"),
                             "consensus_agreement": comp.get("consensus_agreement"),
+                            "model_components": model_components if model_components else None,
                             "top_drivers": drivers,
                         }
+                    compact_scorecard: Optional[dict] = None
+                    raw_sc = lt_payload.get("macro_scorecard")
+                    if isinstance(raw_sc, dict):
+                        raw_pillars = raw_sc.get("pillars")
+                        pillar_items: list[tuple[str, dict]] = []
+                        if isinstance(raw_pillars, dict):
+                            pillar_items = [
+                                (str(pk), pv)
+                                for pk, pv in raw_pillars.items()
+                                if isinstance(pv, dict)
+                            ]
+                        elif isinstance(raw_pillars, list):
+                            pillar_items = [
+                                (str(pv.get("key") or f"pillar_{idx}"), pv)
+                                for idx, pv in enumerate(raw_pillars)
+                                if isinstance(pv, dict)
+                            ]
+                        compact_pillars = [
+                            {
+                                "key": p_obj.get("key") or p_key,
+                                "label": p_obj.get("label") or p_key,
+                                "score_pct": p_obj.get("score_pct"),
+                                "stance": p_obj.get("stance"),
+                                "metrics": [
+                                    {
+                                        "name": m.get("name"),
+                                        "formatted_value": m.get("formatted_value"),
+                                        "signal": m.get("signal"),
+                                    }
+                                    for m in (p_obj.get("metrics") or [])[:3]
+                                    if isinstance(m, dict) and m.get("name") and m.get("formatted_value")
+                                ],
+                            }
+                            for p_key, p_obj in pillar_items
+                        ]
+                        if compact_pillars:
+                            compact_scorecard = {
+                                "composite_score": raw_sc.get("composite_score"),
+                                "composite_stance": raw_sc.get("composite_stance"),
+                                "pillars": compact_pillars,
+                            }
                     if compact_horizons:
                         long_term_summary = {
                             "model_version": lt_row.model_version or lt_payload.get("model_version"),
                             "as_of_date": lt_row.as_of_date or lt_payload.get("as_of_date"),
                             "horizons": compact_horizons,
+                            "macro_scorecard": compact_scorecard,
                         }
             except Exception as lt_ctx_exc:
                 logger.debug(f"[run_id={run_id}] Stage 6 long-term context unavailable: {lt_ctx_exc}")
