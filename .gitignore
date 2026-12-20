@@ -91,3 +91,7 @@ Thumbs.db
 *.pkl
 *.json.model
 
+# PyTorch Lightning test logs
+lightning_logs/
+backend/lightning_logs/
+
