@@ -752,3 +752,31 @@
 .cm-news-impact-pill.is-bull { color: var(--cm-positive); }
 .cm-news-impact-pill.is-bear { color: var(--cm-negative); }
 .cm-news-impact-pill.is-flat { color: var(--cm-muted); }
+
+/* Corroborated multi-source catalyst shock contrast */
+.cm-news-card--corroborated {
+  background: linear-gradient(90deg, color-mix(in oklab, var(--cm-copper) 11%, transparent), transparent 58%);
+  box-shadow: inset 2px 0 0 var(--cm-copper);
+}
+.cm-news-corroborated-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.22rem;
+  padding: 0.08rem 0.4rem;
+  border-radius: 999px;
+  font-size: 0.6rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--cm-copper);
+  border: 1px solid color-mix(in oklab, var(--cm-copper) 48%, transparent);
+  background: color-mix(in oklab, var(--cm-copper) 14%, transparent);
+}
+.cm-news-cluster-item.is-corroborated {
+  padding-left: 0.45rem;
+  border-left: 2px solid var(--cm-copper);
+}
+.cm-quant-num {
+  color: var(--cm-text);
+  font-weight: 650;
+}

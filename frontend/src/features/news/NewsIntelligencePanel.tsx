@@ -16,6 +16,7 @@ import NewsDetailDrawer from './NewsDetailDrawer';
 import { NEWS_SENTIMENT_STYLES } from './newsSentiment';
 import { FilterChip } from '../../components/ui/FilterChip';
 import { ViewState } from '../../components/ui/ViewState';
+import { usePreferences } from '../../contexts/PreferencesContext';
 import { RefreshButton } from '../../components/ui/RefreshButton';
 import './news.css';
 
@@ -183,7 +184,22 @@ export const NewsIntelligencePanel: React.FC<NewsIntelligencePanelProps> = ({
         ? Math.max(-1, Math.min(1, stats.data.avg_final_score))
         : null;
   const contrarianCaution = Boolean(sentimentSummary?.signal_context?.contrarian_caution);
-  const catalystClusters = sentimentSummary?.catalyst_radar?.active_clusters ?? [];
+  const { t, locale } = usePreferences();
+  const catalystClusters = useMemo(
+    () => sentimentSummary?.catalyst_radar?.active_clusters ?? [],
+    [sentimentSummary?.catalyst_radar?.active_clusters],
+  );
+  const corroboratedByEvent = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const cluster of catalystClusters) {
+      if (cluster.distinct_sources >= 3 && cluster.event_type) {
+        const key = cluster.event_type.toLowerCase();
+        const prev = map.get(key) ?? 0;
+        if (cluster.distinct_sources > prev) map.set(key, cluster.distinct_sources);
+      }
+    }
+    return map;
+  }, [catalystClusters]);
   const indexTone =
     indexVal == null ? 'cm-tone-neutral' : indexVal > 0.1 ? 'cm-tone-good' : indexVal < -0.1 ? 'cm-tone-bad' : 'cm-tone-neutral';
   const indexLabel =
@@ -387,12 +403,12 @@ export const NewsIntelligencePanel: React.FC<NewsIntelligencePanelProps> = ({
           role="region"
           aria-label="Latest copper headlines"
         >
-          {isLoading && <ViewState kind="loading" title="Loading headlines" compact />}
+          {isLoading && <ViewState kind="loading" title={t('news.loadingHeadlines')} compact />}
 
           {!isLoading && feed.isError && (
             <ViewState
               kind="error"
-              title="News could not be loaded"
+              title={t('news.errorHeadlines')}
               description="Check again to retrieve the latest available headlines."
               action={<RefreshButton onClick={() => feed.refetch()} busy={isRefreshing} label="Retry" />}
               compact
@@ -402,12 +418,12 @@ export const NewsIntelligencePanel: React.FC<NewsIntelligencePanelProps> = ({
           {!isLoading && !feed.isError && items.length === 0 && (
             <ViewState
               kind="empty"
-              title="No matching headlines"
+              title={t('news.emptyHeadlines')}
               description="Try a broader search or reset your filters."
               action={
                 hasActiveFilters && (
                   <button type="button" className="cm-button cm-button--secondary" onClick={resetFilters}>
-                    Show all headlines
+                    {t('news.showAll')}
                   </button>
                 )
               }
@@ -417,15 +433,20 @@ export const NewsIntelligencePanel: React.FC<NewsIntelligencePanelProps> = ({
 
           {items.length > 0 && (
             <ul className="cm-news-wire__rows">
-              {items.map((item) => (
+              {items.map((item) => {
+                const evtKey = item.sentiment?.event_type?.toLowerCase() ?? '';
+                const corroboratedSources = evtKey ? corroboratedByEvent.get(evtKey) ?? null : null;
+                return (
                 <li key={item.id}>
                   <NewsCard
                     item={item}
                     selected={selectedItem?.id === item.id}
                     onSelect={handleSelectCard}
+                    corroboratedSources={corroboratedSources}
                   />
                 </li>
-              ))}
+                );
+              })}
             </ul>
           )}
         </div>
@@ -442,11 +463,11 @@ export const NewsIntelligencePanel: React.FC<NewsIntelligencePanelProps> = ({
             >
               {feed.isFetchingNextPage ? (
                 <>
-                  <RefreshCw size={13} className="cm-spin" aria-hidden="true" /> Loading
+                  <RefreshCw size={13} className="cm-spin" aria-hidden="true" /> {t('news.loadingMore')}
                 </>
               ) : (
                 <>
-                  Load more <ArrowDown size={13} aria-hidden="true" />
+                  {t('news.loadMore')} <ArrowDown size={13} aria-hidden="true" />
                 </>
               )}
             </button>
@@ -461,7 +482,7 @@ export const NewsIntelligencePanel: React.FC<NewsIntelligencePanelProps> = ({
       {/* Right 32%: Sentiment, Event & Publisher Telemetry Rail */}
       <aside className="cm-news-split__rail" aria-label="Sentiment and catalyst telemetry">
         <div className="cm-news-telemetry-block">
-          <span className="cm-news-telemetry-eyebrow">7d Sentiment Index</span>
+          <span className="cm-news-telemetry-eyebrow">{t('news.sentiment7d')}</span>
           <div className="cm-news-telemetry-index cm-tabular">
             <strong className={indexTone}>
               {indexVal !== null ? `${indexVal >= 0 ? '+' : ''}${indexVal.toFixed(2)}` : '—'}
@@ -560,12 +581,17 @@ export const NewsIntelligencePanel: React.FC<NewsIntelligencePanelProps> = ({
 
         <div className="cm-news-telemetry-block">
           <span className="cm-news-telemetry-eyebrow">
-            <Radio size={11} aria-hidden="true" /> Active Catalyst Clusters
+            <Radio size={11} aria-hidden="true" /> {t('news.activeClusters')}
           </span>
           {catalystClusters.length > 0 ? (
             <ul className="cm-news-cluster-list cm-tabular">
-              {catalystClusters.slice(0, 4).map((cluster) => (
-                <li key={`${cluster.event_type}-${cluster.label}`}>
+              {catalystClusters.slice(0, 4).map((cluster) => {
+                const isCorroborated = cluster.distinct_sources >= 3;
+                return (
+                <li
+                  key={`${cluster.event_type}-${cluster.label}`}
+                  className={clsx('cm-news-cluster-item', isCorroborated && 'is-corroborated')}
+                >
                   <div className="cm-news-cluster-top">
                     <strong>{cluster.label}</strong>
                     <span className={cluster.direction === 'BULLISH' ? 'cm-tone-good' : 'cm-tone-bad'}>
@@ -573,13 +599,21 @@ export const NewsIntelligencePanel: React.FC<NewsIntelligencePanelProps> = ({
                     </span>
                   </div>
                   <small>
-                    {cluster.distinct_sources} sources · {cluster.article_count_24h} in 24h · {cluster.article_count_72h} in 72h
+                    {isCorroborated && (
+                      <span className="cm-news-corroborated-badge mr-1.5">
+                        {t('news.corroboratedBadge')}
+                      </span>
+                    )}
+                    {locale === 'tr'
+                      ? `${cluster.distinct_sources} kaynak · 24s ${cluster.article_count_24h} · 72s ${cluster.article_count_72h}`
+                      : `${cluster.distinct_sources} sources · ${cluster.article_count_24h} in 24h · ${cluster.article_count_72h} in 72h`}
                   </small>
                 </li>
-              ))}
+                );
+              })}
             </ul>
           ) : (
-            <p className="cm-news-telemetry-empty">No corroborated shock clusters in current window.</p>
+            <p className="cm-news-telemetry-empty">{t('news.noClusters')}</p>
           )}
         </div>
       </aside>

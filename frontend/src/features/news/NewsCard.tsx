@@ -1,13 +1,16 @@
 import React from 'react';
 import clsx from 'clsx';
-import { Activity, Building2, ChevronRight, Globe, Package, Zap } from 'lucide-react';
+import { Activity, Building2, ChevronRight, Globe, Package, Radio, Zap } from 'lucide-react';
+import { usePreferences } from '../../contexts/PreferencesContext';
 import type { NewsItem } from '../../types';
+import { highlightQuantMetrics } from '../../utils/quantHighlight';
 import { NEWS_SENTIMENT_STYLES, normaliseNewsLabel } from './newsSentiment';
 
 interface NewsCardProps {
   item: NewsItem;
   onSelect: (item: NewsItem) => void;
   selected?: boolean;
+  corroboratedSources?: number | null;
 }
 
 const CHANNEL_LABELS: Record<string, string> = {
@@ -40,7 +43,7 @@ function extractEcosystemTickers(title: string, reasoning: string | null): strin
   return matched;
 }
 
-function catalystBadgeMeta(rawEvent: string | null | undefined): {
+function catalystBadgeMeta(rawEvent: string | null | undefined, locale: 'en' | 'tr'): {
   label: string;
   toneClass: string;
   Icon: typeof Zap;
@@ -48,19 +51,19 @@ function catalystBadgeMeta(rawEvent: string | null | undefined): {
   if (!rawEvent) return null;
   const key = rawEvent.toLowerCase();
   if (key.includes('supply') || key.includes('mine') || key.includes('disruption') || key.includes('strike')) {
-    return { label: 'Supply Shock', toneClass: 'cm-cat-badge--supply', Icon: Zap };
+    return { label: locale === 'tr' ? 'Arz Şoku' : 'Supply Shock', toneClass: 'cm-cat-badge--supply', Icon: Zap };
   }
   if (key.includes('tariff') || key.includes('trade') || key.includes('sanction') || key.includes('policy')) {
-    return { label: 'Policy / Tariff', toneClass: 'cm-cat-badge--policy', Icon: Building2 };
+    return { label: locale === 'tr' ? 'Politika / Tarife' : 'Policy / Tariff', toneClass: 'cm-cat-badge--policy', Icon: Building2 };
   }
   if (key.includes('inventory') || key.includes('warehouse') || key.includes('stock')) {
-    return { label: 'Inventory', toneClass: 'cm-cat-badge--inventory', Icon: Package };
+    return { label: locale === 'tr' ? 'Stok' : 'Inventory', toneClass: 'cm-cat-badge--inventory', Icon: Package };
   }
   if (key.includes('china') || key.includes('stimulus') || key.includes('demand') || key.includes('pmi')) {
-    return { label: 'Demand / China', toneClass: 'cm-cat-badge--demand', Icon: Globe };
+    return { label: locale === 'tr' ? 'Talep / Çin' : 'Demand / China', toneClass: 'cm-cat-badge--demand', Icon: Globe };
   }
   if (key.includes('fx') || key.includes('rate') || key.includes('fed') || key.includes('macro')) {
-    return { label: 'Macro / FX', toneClass: 'cm-cat-badge--macro', Icon: Activity };
+    return { label: locale === 'tr' ? 'Makro / Kur' : 'Macro / FX', toneClass: 'cm-cat-badge--macro', Icon: Activity };
   }
   const formatted = rawEvent
     .split('_')
@@ -84,7 +87,13 @@ function formatRelativeTime(iso: string | null): string {
   return new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 }
 
-export const NewsCard: React.FC<NewsCardProps> = React.memo(({ item, onSelect, selected = false }) => {
+export const NewsCard: React.FC<NewsCardProps> = React.memo(({
+  item,
+  onSelect,
+  selected = false,
+  corroboratedSources = null,
+}) => {
+  const { locale } = usePreferences();
   const sentiment = item.sentiment;
   const label = normaliseNewsLabel(sentiment?.label);
   const style = NEWS_SENTIMENT_STYLES[label];
@@ -98,8 +107,9 @@ export const NewsCard: React.FC<NewsCardProps> = React.memo(({ item, onSelect, s
   const impactAbsRatio = impactScore !== null ? Math.max(0.08, Math.min(1, Math.abs(impactScore))) : 0;
   const channelCode = CHANNEL_LABELS[item.channel] ?? item.channel?.slice(0, 2).toUpperCase() ?? '';
   const reasoning = sentiment?.reasoning?.trim() || null;
-  const catalyst = catalystBadgeMeta(sentiment?.event_type);
+  const catalyst = catalystBadgeMeta(sentiment?.event_type, locale);
   const tickers = extractEcosystemTickers(item.title, reasoning);
+  const isCorroborated = corroboratedSources != null && corroboratedSources >= 3;
 
   return (
     <button
@@ -108,6 +118,7 @@ export const NewsCard: React.FC<NewsCardProps> = React.memo(({ item, onSelect, s
       className={clsx(
         'cm-news-card cm-news-wire-row',
         `cm-news-card--${label.toLowerCase()}`,
+        isCorroborated && 'cm-news-card--corroborated',
         selected && 'cm-news-card--selected',
       )}
     >
@@ -115,7 +126,7 @@ export const NewsCard: React.FC<NewsCardProps> = React.memo(({ item, onSelect, s
         <div className="cm-news-wire-row__meta cm-tabular">
           <div className="cm-news-wire-row__source">
             <span className="truncate" title={item.publisher ?? item.channel}>
-              {item.publisher ?? 'Unknown publisher'}
+              {item.publisher ?? (locale === 'tr' ? 'Bilinmeyen kaynak' : 'Unknown publisher')}
             </span>
             {channelCode && (
               <span className="cm-news-card-channel" title={`Ingestion channel: ${item.channel}`}>
@@ -128,6 +139,22 @@ export const NewsCard: React.FC<NewsCardProps> = React.memo(({ item, onSelect, s
                 <span>{catalyst.label}</span>
               </span>
             )}
+            {isCorroborated && (
+              <span
+                className="cm-news-corroborated-badge"
+                data-testid="news-corroborated-badge"
+                title={locale === 'tr'
+                  ? `Son 24 saatte ${corroboratedSources} bağımsız kaynak tarafından doğrulandı`
+                  : `Corroborated by ${corroboratedSources} distinct sources within 24h`}
+              >
+                <Radio size={9} aria-hidden="true" />
+                <span>
+                  {locale === 'tr'
+                    ? `Doğrulandı · ${corroboratedSources} kaynak`
+                    : `Corroborated · ${corroboratedSources} src`}
+                </span>
+              </span>
+            )}
           </div>
           <span className="cm-news-wire-row__time">{formatRelativeTime(item.published_at)}</span>
         </div>
@@ -136,7 +163,7 @@ export const NewsCard: React.FC<NewsCardProps> = React.memo(({ item, onSelect, s
 
         {reasoning && (
           <p className="cm-news-wire-row__summary" title={reasoning}>
-            {reasoning}
+            {highlightQuantMetrics(reasoning)}
           </p>
         )}
 
@@ -165,7 +192,7 @@ export const NewsCard: React.FC<NewsCardProps> = React.memo(({ item, onSelect, s
                 className="cm-news-wire-row__fallback"
                 title={sentiment.fallback_reason || 'Model service unavailable'}
               >
-                Local fallback
+                {locale === 'tr' ? 'Yerel yedek' : 'Local fallback'}
               </span>
             )}
           </div>

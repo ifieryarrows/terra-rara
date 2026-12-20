@@ -220,4 +220,77 @@ describe('approved waves 1-5 upgrades', () => {
     fireEvent.click(starBtn);
     expect(starBtn).toHaveAttribute('aria-pressed', 'true');
   });
+
+  it('shows corroborated multi-source badge and bolded quant metrics on NewsCard', () => {
+    const item: NewsItem = {
+      id: 99,
+      raw_id: 2,
+      title: 'Chile strike trims output 4.5% across 3 mines',
+      description: null,
+      url: 'https://example.com/news/99',
+      publisher: 'Bloomberg',
+      channel: 'newsapi',
+      source_feed: null,
+      published_at: new Date().toISOString(),
+      fetched_at: new Date().toISOString(),
+      language: 'en',
+      sentiment: {
+        label: 'BULLISH',
+        final_score: 0.72,
+        impact_score_llm: 0.65,
+        confidence: 0.88,
+        relevance: 0.9,
+        event_type: 'supply_disruption',
+        finbert: { pos: 0.75, neu: 0.2, neg: 0.05 },
+        reasoning: 'Output fell 4.5% and inventories dropped 12kt inside 24h.',
+        scored_at: new Date().toISOString(),
+        scoring_mode: 'llm',
+        model_name: null,
+        fallback_reason: null,
+      },
+    };
+    render(
+      <PreferencesProvider>
+        <NewsCard item={item} onSelect={vi.fn()} corroboratedSources={4} />
+      </PreferencesProvider>,
+    );
+    expect(screen.getByTestId('news-corroborated-badge')).toHaveTextContent('Corroborated · 4 src');
+    expect(screen.getByText('4.5%').tagName).toBe('STRONG');
+    expect(screen.getByText('12kt').tagName).toBe('STRONG');
+  });
+
+  it('shows floating vertex tooltip and jumps from Data pillar link to focused Numbers group', () => {
+    render(
+      <PreferencesProvider>
+        <CopperRadarCard
+          scorecard={{
+            composite_score: 0.35,
+            composite_stance: 'BULLISH',
+            pillars: {
+              trend_structure: {
+                key: 'trend_structure',
+                label: 'Trend Structure',
+                score: 0.4,
+                score_pct: 70,
+                stance: 'BULLISH',
+                summary: 'Price sits +3.2% above SMA20.',
+                metrics: [
+                  { name: 'SMA20 Spread', value: 0.032, formatted_value: '+3.2%', signal: 'BULLISH' },
+                ],
+              },
+            },
+          }}
+        />
+      </PreferencesProvider>,
+    );
+    const vertex = screen.getByTestId('radar-vertex-trend_structure');
+    fireEvent.mouseEnter(vertex);
+    expect(screen.getByTestId('radar-vertex-tooltip')).toHaveTextContent('Trend Structure');
+    expect(screen.getByTestId('radar-vertex-tooltip')).toHaveTextContent('70/100');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Data' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Trend Structure' }));
+    expect(screen.getByTestId('copper-radar-numbers')).toBeInTheDocument();
+    expect(screen.getByTestId('radar-numbers-group-trend_structure')).toHaveClass('is-focused');
+  });
 });

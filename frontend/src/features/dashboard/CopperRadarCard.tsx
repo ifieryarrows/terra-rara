@@ -1,7 +1,8 @@
-import { memo, useId, useMemo, useState, type ReactNode } from 'react';
+import { memo, useId, useMemo, useRef, useState } from 'react';
 import clsx from 'clsx';
 import { AlertTriangle, ChevronRight, Info, Star } from 'lucide-react';
 import { usePreferences } from '../../contexts/PreferencesContext';
+import { highlightQuantMetrics } from '../../utils/quantHighlight';
 import type {
   LongTermMacroPillar,
   LongTermMacroScorecard,
@@ -78,23 +79,6 @@ function buildOrganicClosedPath(pts: Array<{ x: number; y: number }>, tension = 
   return `${d} Z`;
 }
 
-const METRIC_HIGHLIGHT_RE = /([+-]?\d+(?:\.\d+)?%|\$\d+(?:\.\d+)?|[+-]?\d+(?:\.\d+)?×)/g;
-
-/** Highlight quantified percentages, prices, and multiples with pure React nodes. */
-function highlightQuantMetrics(text: string): ReactNode {
-  const parts = text.split(METRIC_HIGHLIGHT_RE);
-  if (parts.length <= 1) return text;
-  return parts.map((part, idx) =>
-    idx % 2 === 1 ? (
-      <strong key={idx} className="cm-radar-num cm-tabular">
-        {part}
-      </strong>
-    ) : (
-      part
-    ),
-  );
-}
-
 export interface CopperRadarCardProps {
   scorecard?: LongTermMacroScorecard | null;
   opportunities?: string[];
@@ -123,7 +107,20 @@ export const CopperRadarCard = memo(function CopperRadarCard({
   const uid = useId().replace(/:/g, '');
   const [view, setView] = useState<'radar' | 'data' | 'numbers'>('radar');
   const [activeAxisKey, setActiveAxisKey] = useState<LongTermPillarKey | null>(null);
+  const [focusedPillarKey, setFocusedPillarKey] = useState<LongTermPillarKey | null>(null);
   const [showAllChecks, setShowAllChecks] = useState(false);
+  const groupRefs = useRef<Partial<Record<LongTermPillarKey, HTMLDivElement | null>>>({});
+
+  const handleJumpToNumbers = (key: LongTermPillarKey) => {
+    setFocusedPillarKey(key);
+    setView('numbers');
+    window.requestAnimationFrame(() => {
+      const target = groupRefs.current[key];
+      if (target && typeof target.scrollIntoView === 'function') {
+        target.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }
+    });
+  };
 
   const axes = useMemo<AxisEntry[]>(() => {
     const pillarsMap = scorecard?.pillars ?? {};
@@ -169,6 +166,17 @@ export const CopperRadarCard = memo(function CopperRadarCard({
     () => axes.filter((axis) => (axis.pillar?.metrics?.length ?? 0) > 0),
     [axes],
   );
+  const activeAxisMeta = useMemo(() => {
+    if (!activeAxisKey) return null;
+    const idx = axes.findIndex((a) => a.key === activeAxisKey);
+    if (idx < 0) return null;
+    const axis = axes[idx];
+    if (axis.scorePct === null) return null;
+    const pt = polarPoint(idx, CANONICAL_AXES.length, (axis.scorePct / 100) * RADIUS);
+    const leftPct = Math.max(18, Math.min(82, (pt.x / 380) * 100));
+    const topPct = Math.max(10, Math.min(84, (pt.y / 320) * 100));
+    return { axis, leftPct, topPct, placeAbove: pt.y > CY };
+  }, [activeAxisKey, axes]);
 
   return (
     <div className={clsx('cm-radar-card', className)} data-testid="copper-radar-card">
@@ -218,6 +226,7 @@ export const CopperRadarCard = memo(function CopperRadarCard({
 
       {view === 'radar' ? (
         <div className="cm-radar-visual">
+          <div className="cm-radar-svg-wrap">
           <svg
             viewBox="0 0 380 320"
             className="cm-radar-svg"
@@ -285,11 +294,19 @@ export const CopperRadarCard = memo(function CopperRadarCard({
                   key={`${axis.key}-dot`}
                   cx={pt.x}
                   cy={pt.y}
-                  r={isHighlighted ? 5 : 3.5}
+                  r={isHighlighted ? 5.5 : 3.5}
+                  tabIndex={0}
+                  role="button"
+                  aria-label={`${axis.label}: ${Math.round(axis.scorePct)} out of 100`}
                   className={clsx('cm-radar-vertex', isHighlighted && 'is-highlighted')}
                   data-testid={`radar-vertex-${axis.key}`}
                   onMouseEnter={() => setActiveAxisKey(axis.key)}
                   onMouseLeave={() => setActiveAxisKey(null)}
+                  onFocus={() => setActiveAxisKey(axis.key)}
+                  onBlur={() => setActiveAxisKey(null)}
+                  onClick={() => {
+                    if ((axis.pillar?.metrics?.length ?? 0) > 0) handleJumpToNumbers(axis.key);
+                  }}
                 />
               );
             })}
@@ -324,6 +341,25 @@ export const CopperRadarCard = memo(function CopperRadarCard({
               );
             })}
           </svg>
+          {activeAxisMeta && (
+            <div
+              className={clsx('cm-radar-vertex-tooltip', activeAxisMeta.placeAbove ? 'is-above' : 'is-below')}
+              data-testid="radar-vertex-tooltip"
+              role="tooltip"
+              style={{ left: `${activeAxisMeta.leftPct}%`, top: `${activeAxisMeta.topPct}%` }}
+            >
+              <div className="cm-radar-vertex-tooltip__head cm-tabular">
+                <strong>{activeAxisMeta.axis.label}</strong>
+                <span className={activeAxisMeta.axis.pillar ? stanceToneClass(activeAxisMeta.axis.pillar.stance) : 'cm-tone-neutral'}>
+                  {Math.round(activeAxisMeta.axis.scorePct!)}/100
+                </span>
+              </div>
+              {activeAxisMeta.axis.summary && (
+                <p>{highlightQuantMetrics(activeAxisMeta.axis.summary)}</p>
+              )}
+            </div>
+          )}
+          </div>
 
           {!canRenderPolygon && (
             <p className="cm-radar-missing-note" role="status">
@@ -374,9 +410,23 @@ export const CopperRadarCard = memo(function CopperRadarCard({
               </tr>
             </thead>
             <tbody>
-              {axes.map((axis) => (
+              {axes.map((axis) => {
+                const hasMetrics = (axis.pillar?.metrics?.length ?? 0) > 0;
+                return (
                 <tr key={axis.key} data-testid={`macro-pillar-${axis.key}`}>
-                  <th scope="row">{axis.label}</th>
+                  <th scope="row">
+                    {hasMetrics ? (
+                      <button
+                        type="button"
+                        className="cm-radar-pillar-link"
+                        onClick={() => handleJumpToNumbers(axis.key)}
+                      >
+                        {axis.label}
+                      </button>
+                    ) : (
+                      axis.label
+                    )}
+                  </th>
                   <td className="cm-tabular">
                     {axis.scorePct !== null ? `${Math.round(axis.scorePct)}/100` : '—'}
                   </td>
@@ -385,7 +435,8 @@ export const CopperRadarCard = memo(function CopperRadarCard({
                   </td>
                   <td>{axis.summary ?? 'Unavailable'}</td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
         </div>
@@ -393,7 +444,14 @@ export const CopperRadarCard = memo(function CopperRadarCard({
         <div className="cm-radar-data-wrap cm-radar-numbers" data-testid="copper-radar-numbers">
           {pillarsWithMetrics.length > 0 ? (
             pillarsWithMetrics.map((axis) => (
-              <div key={axis.key} className="cm-radar-numbers__group">
+              <div
+                key={axis.key}
+                ref={(el) => {
+                  groupRefs.current[axis.key] = el;
+                }}
+                className={clsx('cm-radar-numbers__group', focusedPillarKey === axis.key && 'is-focused')}
+                data-testid={`radar-numbers-group-${axis.key}`}
+              >
                 <div className="cm-radar-numbers__head">
                   <span>{axis.label}</span>
                   <span className={clsx('cm-tabular', axis.pillar ? stanceToneClass(axis.pillar.stance) : 'cm-tone-neutral')}>

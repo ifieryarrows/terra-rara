@@ -2586,6 +2586,57 @@
 .cm-radar-label-group.is-highlighted .cm-radar-axis-label { fill: var(--cm-copper); }
 .cm-radar-summary-row.is-highlighted { background: color-mix(in oklab, var(--cm-copper) 8%, transparent); }
 .cm-radar-numbers { display: grid; gap: 0.85rem; }
+.cm-radar-svg-wrap { position: relative; }
+.cm-radar-vertex-tooltip {
+  position: absolute;
+  z-index: 6;
+  width: min(14rem, 76%);
+  padding: 0.45rem 0.6rem;
+  border-radius: 0.45rem;
+  border: 1px solid color-mix(in oklab, var(--cm-copper) 42%, var(--cm-border));
+  background: color-mix(in oklab, var(--cm-surface-raised, var(--cm-surface)) 94%, transparent);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  pointer-events: none;
+  backdrop-filter: blur(8px);
+}
+.cm-radar-vertex-tooltip.is-above { transform: translate(-50%, calc(-100% - 10px)); }
+.cm-radar-vertex-tooltip.is-below { transform: translate(-50%, 10px); }
+.cm-radar-vertex-tooltip__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.45rem;
+  font-size: 0.7rem;
+  color: var(--cm-text);
+}
+.cm-radar-vertex-tooltip p {
+  margin: 0.25rem 0 0;
+  font-size: 0.68rem;
+  line-height: 1.35;
+  color: var(--cm-muted);
+}
+.cm-radar-pillar-link {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--cm-text);
+  font: inherit;
+  text-align: left;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in oklab, var(--cm-copper) 55%, transparent);
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.cm-radar-pillar-link:hover,
+.cm-radar-pillar-link:focus-visible { color: var(--cm-copper); text-decoration-color: var(--cm-copper); }
+.cm-radar-numbers__group.is-focused {
+  padding: 0.45rem 0.55rem;
+  border-radius: 0.45rem;
+  background: color-mix(in oklab, var(--cm-copper) 8%, transparent);
+  box-shadow: inset 2px 0 0 var(--cm-copper);
+}
+.cm-radar-vertex:focus-visible { outline: 2px solid var(--cm-copper); outline-offset: 2px; }
+.cm-quant-num { color: var(--cm-text); font-weight: 650; }
 .cm-radar-numbers__head {
   display: flex;
   justify-content: space-between;
