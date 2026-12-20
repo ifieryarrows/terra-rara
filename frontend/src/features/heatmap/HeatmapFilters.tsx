@@ -1,6 +1,7 @@
-import { memo, useEffect, useState } from 'react';
+import { memo, useEffect, useMemo, useState } from 'react';
 import type { HeatmapMeta } from './heatmap-layout';
 import { FilterChip } from '../../components/ui/FilterChip';
+import { usePreferences } from '../../contexts/PreferencesContext';
 import type { MarketSessionInfo } from './heatmap-utils';
 
 interface Props {
@@ -28,7 +29,9 @@ const HeatmapFilters = memo(function HeatmapFilters({
   hasSnapshot,
   sessionInfo,
 }: Props) {
+  const { t } = usePreferences();
   const [countdown, setCountdown] = useState(0);
+  const [groupQuery, setGroupQuery] = useState('');
   useEffect(() => {
     const tick = () => setCountdown(meta.next_refresh_at
       ? Math.max(0, Math.floor((new Date(meta.next_refresh_at).getTime() - Date.now()) / 1000))
@@ -37,42 +40,57 @@ const HeatmapFilters = memo(function HeatmapFilters({
     const timer = window.setInterval(tick, 1_000);
     return () => window.clearInterval(timer);
   }, [meta.next_refresh_at]);
+  const visibleGroups = useMemo(() => {
+    const q = groupQuery.trim().toLowerCase();
+    if (!q) return availableGroups;
+    return availableGroups.filter((group) => group.toLowerCase().includes(q));
+  }, [availableGroups, groupQuery]);
   const format = (seconds: number) => `${Math.floor(seconds / 60).toString().padStart(2, '0')}:${(seconds % 60).toString().padStart(2, '0')}`;
   const status = !hasSnapshot
-    ? meta.refresh_in_progress ? 'Preparing snapshot' : 'Snapshot unavailable'
-    : meta.refresh_in_progress ? 'Refreshing snapshot' : meta.is_stale ? 'Older snapshot' : 'Available snapshot';
+    ? meta.refresh_in_progress ? t('heatmap.preparing') : t('heatmap.unavailable')
+    : meta.refresh_in_progress ? t('heatmap.refreshing') : meta.is_stale ? t('heatmap.older') : t('heatmap.available');
   const snapshotState = !hasSnapshot ? 'unavailable' : meta.is_stale ? 'stale' : meta.refresh_in_progress ? 'refreshing' : 'available';
 
   return <div className="cm-heatmap-filters">
     <fieldset className="cm-heatmap-filter-group">
-      <legend>View</legend>
-      <div className="cm-heatmap-view-options" role="group" aria-label="Map view">
-        <FilterChip onClick={() => setView('market')} active={view === 'market'}>Market</FilterChip>
-        <FilterChip onClick={() => setView('themes')} active={view === 'themes'}>Themes</FilterChip>
+      <legend>{t('heatmap.view')}</legend>
+      <div className="cm-heatmap-view-options" role="group" aria-label={t('heatmap.mapViewAria')}>
+        <FilterChip onClick={() => setView('market')} active={view === 'market'}>{t('heatmap.market')}</FilterChip>
+        <FilterChip onClick={() => setView('themes')} active={view === 'themes'}>{t('heatmap.themes')}</FilterChip>
       </div>
     </fieldset>
 
     <fieldset className="cm-heatmap-filter-group cm-heatmap-universe">
-      <legend>Universe</legend>
-      <div className="cm-heatmap-group-list" role="group" aria-label="Filter top-level category">
-        <button type="button" className="cm-heatmap-filter-row" aria-pressed={groupFilter === 'ALL'} onClick={() => setGroupFilter('ALL')}>All categories</button>
-        {availableGroups.map((group) => <button key={group} type="button" className="cm-heatmap-filter-row" aria-pressed={groupFilter === group} onClick={() => setGroupFilter(group)}>{group}</button>)}
-        {!availableGroups.length && <span className="cm-heatmap-filter-empty">Categories appear with the next available snapshot.</span>}
+      <legend>{t('heatmap.universe')}</legend>
+      {availableGroups.length > 8 && (
+        <input
+          type="search"
+          className="cm-heatmap-group-search"
+          value={groupQuery}
+          onChange={(event) => setGroupQuery(event.target.value)}
+          placeholder={t('heatmap.filterCategories')}
+          aria-label={t('heatmap.filterCategories')}
+        />
+      )}
+      <div className="cm-heatmap-group-list" role="group" aria-label={t('heatmap.filterTopLevel')}>
+        <button type="button" className="cm-heatmap-filter-row" aria-pressed={groupFilter === 'ALL'} onClick={() => setGroupFilter('ALL')}>{t('heatmap.allCategories')}</button>
+        {visibleGroups.map((group) => <button key={group} type="button" className="cm-heatmap-filter-row" aria-pressed={groupFilter === group} onClick={() => setGroupFilter(group)}>{group}</button>)}
+        {!availableGroups.length && <span className="cm-heatmap-filter-empty">{t('heatmap.categoriesPending')}</span>}
       </div>
     </fieldset>
 
     <fieldset className="cm-heatmap-filter-group">
-      <legend>Tile size</legend>
-      <div className="cm-heatmap-size-options" role="group" aria-label="Cell sizing">
-        <FilterChip onClick={() => setSortFilter('Weight')} active={sortFilter === 'Weight'}>Weight</FilterChip>
-        <FilterChip onClick={() => setSortFilter('Performance')} active={sortFilter === 'Performance'}>Change</FilterChip>
+      <legend>{t('heatmap.tileSize')}</legend>
+      <div className="cm-heatmap-size-options" role="group" aria-label={t('heatmap.cellSizingAria')}>
+        <FilterChip onClick={() => setSortFilter('Weight')} active={sortFilter === 'Weight'}>{t('heatmap.weight')}</FilterChip>
+        <FilterChip onClick={() => setSortFilter('Performance')} active={sortFilter === 'Performance'}>{t('heatmap.change')}</FilterChip>
       </div>
     </fieldset>
 
-    <div className="cm-heatmap-snapshot" aria-label="Snapshot status">
+    <div className="cm-heatmap-snapshot" aria-label={t('heatmap.snapshotStatusAria')}>
       <span className={`cm-heatmap-snapshot-dot is-${snapshotState}`} aria-hidden="true"/>
-      <div><strong>{status}</strong><span>{meta.next_refresh_at ? `Next check ${format(countdown)}` : 'Refresh timing unavailable'}</span></div>
-      {meta.source_delay_minutes > 0 && <small>Quotes delayed {meta.source_delay_minutes} min</small>}
+      <div><strong>{status}</strong><span>{meta.next_refresh_at ? `${t('heatmap.nextCheck')} ${format(countdown)}` : t('heatmap.timingUnavailable')}</span></div>
+      {meta.source_delay_minutes > 0 && <small>{t('heatmap.delayed')} {meta.source_delay_minutes} min</small>}
       {sessionInfo && <small data-hm-session={sessionInfo.session}>{sessionInfo.label}</small>}
     </div>
   </div>;

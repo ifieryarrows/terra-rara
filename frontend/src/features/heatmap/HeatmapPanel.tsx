@@ -26,7 +26,8 @@ import { getMarketSessionState, type MarketSessionInfo } from './heatmap-utils';
 import { useMarketHeatmap } from '../../hooks/useQueries';
 import { ViewState } from '../../components/ui/ViewState';
 import { RefreshButton } from '../../components/ui/RefreshButton';
-import { Maximize2, Minimize2 } from 'lucide-react';
+import { Maximize2, Minimize2, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
+import { usePreferences } from '../../contexts/PreferencesContext';
 import './heatmap.css';
 
 const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
@@ -317,6 +318,7 @@ const HeatmapPopoverHost = memo(forwardRef<HeatmapPopoverHostHandle, HeatmapPopo
 }));
 
 export const HeatmapPanel: React.FC = () => {
+  const { t } = usePreferences();
   const [view, setView] = useState<'market' | 'themes'>('market');
   const { data: rawData, isError, isLoading, refetch, isFetching } = useMarketHeatmap(view);
   const [groupFilter, setGroupFilter] = useState('ALL');
@@ -325,6 +327,7 @@ export const HeatmapPanel: React.FC = () => {
   const [focusedPath, setFocusedPath] = useState<HeatmapFocusEntry[]>([]);
   const [dimensions, setDimensions] = useState({ width: 0, height: 661 });
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [sessionInfo, setSessionInfo] = useState<MarketSessionInfo>(() => getMarketSessionState());
 
   useEffect(() => {
@@ -544,34 +547,58 @@ export const HeatmapPanel: React.FC = () => {
   }, []);
 
   const content = (
-    <section ref={panelRef} role={isFullscreen ? 'dialog' : undefined} aria-modal={isFullscreen || undefined} aria-label={isFullscreen ? 'Fullscreen market map' : 'Market map'} className={`cm-heatmap cm-heatmap--terminal min-w-0 max-w-full font-sans ${isFullscreen ? 'cm-map-fullscreen fixed inset-0 z-50 bg-[#060a11]' : 'relative w-full overflow-hidden'}`} data-cm-route-reveal="surface">
-      <aside className="cm-heatmap-sidebar" aria-label="Market map controls">
+    <section
+      ref={panelRef}
+      role={isFullscreen ? 'dialog' : undefined}
+      aria-modal={isFullscreen || undefined}
+      aria-label={isFullscreen ? t('heatmap.fullscreenAria') : t('heatmap.aria')}
+      className={`cm-heatmap cm-heatmap--terminal ${sidebarCollapsed ? 'is-sidebar-collapsed' : ''} min-w-0 max-w-full font-sans ${isFullscreen ? 'cm-map-fullscreen fixed inset-0 z-50 bg-[#060a11]' : 'relative w-full overflow-hidden'}`}
+      data-cm-route-reveal="surface"
+    >
+      <aside className={`cm-heatmap-sidebar ${sidebarCollapsed ? 'is-collapsed' : ''}`} aria-label={t('heatmap.controlsAria')}>
         <header className="cm-heatmap-sidebar-head">
           <div className="cm-heatmap-sidebar-title-row">
-            <div><span>MARKET MAP</span><h2>Heatmap</h2></div>
-            <button ref={fullscreenButtonRef} type="button" className="cm-heatmap-fullscreen-button" onClick={() => setIsFullscreen((current) => !current)} aria-pressed={isFullscreen} aria-label={isFullscreen ? 'Exit fullscreen' : 'Open fullscreen'} title={isFullscreen ? 'Exit fullscreen' : 'Open fullscreen'}>
-              {isFullscreen ? <Minimize2 size={15} aria-hidden="true"/> : <Maximize2 size={15} aria-hidden="true"/>}
-            </button>
+            {!sidebarCollapsed && <div><span>{t('heatmap.eyebrow')}</span><h2>{t('heatmap.title')}</h2></div>}
+            <div className="cm-heatmap-sidebar-actions">
+              <button
+                type="button"
+                className="cm-heatmap-fullscreen-button cm-heatmap-collapse-button"
+                data-testid="heatmap-sidebar-toggle"
+                onClick={() => setSidebarCollapsed((current) => !current)}
+                aria-expanded={!sidebarCollapsed}
+                aria-label={sidebarCollapsed ? t('heatmap.expandSidebar') : t('heatmap.collapseSidebar')}
+                title={sidebarCollapsed ? t('heatmap.expandSidebar') : t('heatmap.collapseSidebar')}
+              >
+                {sidebarCollapsed ? <PanelLeftOpen size={15} aria-hidden="true" /> : <PanelLeftClose size={15} aria-hidden="true" />}
+              </button>
+              <button ref={fullscreenButtonRef} type="button" className="cm-heatmap-fullscreen-button" onClick={() => setIsFullscreen((current) => !current)} aria-pressed={isFullscreen} aria-label={isFullscreen ? t('heatmap.exitFullscreen') : t('heatmap.openFullscreen')} title={isFullscreen ? t('heatmap.exitFullscreen') : t('heatmap.openFullscreen')}>
+                {isFullscreen ? <Minimize2 size={15} aria-hidden="true"/> : <Maximize2 size={15} aria-hidden="true"/>}
+              </button>
+            </div>
           </div>
-          <p>{rawData
-            ? <>{groups.length} sectors <i aria-hidden="true">/</i> {meta.payload_count ?? 0} instruments</>
-            : isLoading || meta.refresh_in_progress ? 'Loading snapshot…' : 'No available snapshot'}</p>
+          {!sidebarCollapsed && (
+            <p>{rawData
+              ? <>{groups.length} {t('heatmap.sectors')} <i aria-hidden="true">/</i> {meta.payload_count ?? 0} {t('heatmap.instruments')}</>
+              : isLoading || meta.refresh_in_progress ? t('heatmap.loadingSnapshot') : t('heatmap.noSnapshot')}</p>
+          )}
         </header>
 
-        <HeatmapFilters
-          groupFilter={groupFilter}
-          setGroupFilter={setGroupFilter}
-          sortFilter={sortFilter}
-          setSortFilter={setSortFilter}
-          view={view}
-          setView={setView}
-          availableGroups={groups}
-          meta={meta}
-          hasSnapshot={!!rawData}
-          sessionInfo={sessionInfo}
-        />
+        {!sidebarCollapsed && (
+          <HeatmapFilters
+            groupFilter={groupFilter}
+            setGroupFilter={setGroupFilter}
+            sortFilter={sortFilter}
+            setSortFilter={setSortFilter}
+            view={view}
+            setView={setView}
+            availableGroups={groups}
+            meta={meta}
+            hasSnapshot={!!rawData}
+            sessionInfo={sessionInfo}
+          />
+        )}
 
-        {meta.refresh_error && <p className="cm-heatmap-error">Snapshot refresh failed. Showing the last available data.</p>}
+        {!sidebarCollapsed && meta.refresh_error && <p className="cm-heatmap-error">{t('heatmap.refreshError')}</p>}
       </aside>
 
       <div className="cm-heatmap-main">
@@ -651,7 +678,7 @@ export const HeatmapPanel: React.FC = () => {
           />
         </div>
         <footer className="cm-heatmap-footer">
-          <span>Wheel or pinch to zoom <i/> drag to pan <i/> tap or click to inspect <i/> double-click to drill in</span>
+          <span>{t('heatmap.hintZoom')} <i/> {t('heatmap.hintPan')} <i/> {t('heatmap.hintInspect')} <i/> {t('heatmap.hintDrill')}</span>
           <a href="https://www.logo.dev" target="_blank" rel="noopener">Logos by Logo.dev</a>
         </footer>
       </div>
