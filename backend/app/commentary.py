@@ -1625,6 +1625,131 @@ def _clean_dialogue_slot(text: Any, min_len: int = 15) -> Optional[str]:
     return trimmed
 
 
+_TR_KEY_TRANS = str.maketrans("ıİğĞşŞçÇöÖüÜ", "iiggssccoouu")
+
+_COMMENTARY_DICT_KEYS = frozenset(
+    {
+        "risk",
+        "risks",
+        "riskler",
+        "opportunity",
+        "opportunities",
+        "firsatlar",
+        "synthesis",
+        "sentez",
+        "summary",
+        "ozet",
+        "bias",
+        "bias_acknowledgment",
+        "bias_acknowledgement",
+        "bias_warning",
+        "yanlilik_kabulu",
+        "yanlilik_uyarisi",
+    }
+)
+
+
+def _normalize_commentary_dict_key(key: Any) -> str:
+    ascii_lower = str(key or "").strip().translate(_TR_KEY_TRANS).lower()
+    return re.sub(r"[^a-z]+", "_", ascii_lower).strip("_")
+
+
+def _maybe_parse_commentary_dict(value: Any) -> Optional[dict[str, Any]]:
+    """Return a dict when `value` is a structured commentary dict or its JSON/repr string."""
+    candidate: Any = None
+    if isinstance(value, dict):
+        candidate = value
+    elif isinstance(value, str):
+        raw = value.strip()
+        if not raw.startswith("{"):
+            return None
+        # Trim trailing disclaimer/CUPRUM DIALOGUE appended after str(dict) in legacy rows.
+        end_idx = raw.rfind("}")
+        if end_idx == -1:
+            return None
+        snippet = raw[: end_idx + 1].strip()
+        try:
+            candidate = json.loads(snippet)
+        except Exception:
+            try:
+                import ast
+
+                candidate = ast.literal_eval(snippet)
+            except Exception:
+                return None
+    if not isinstance(candidate, dict):
+        return None
+    normalized_keys = {_normalize_commentary_dict_key(k) for k in candidate.keys()}
+    if not (normalized_keys & _COMMENTARY_DICT_KEYS):
+        return None
+    return candidate
+
+
+def _format_commentary_dict_to_text(obj: dict[str, Any]) -> str:
+    """Convert a nested dict returned by an LLM (e.g. IFM K2) into canonical text."""
+    normalized: dict[str, Any] = {}
+    for k, v in obj.items():
+        nk = _normalize_commentary_dict_key(k)
+        if nk not in normalized:
+            normalized[nk] = v
+
+    def _as_bullets(val: Any) -> list[str]:
+        if isinstance(val, list):
+            return [str(item).strip() for item in val if str(item or "").strip()]
+        if isinstance(val, str) and val.strip():
+            return [line.strip().lstrip("•-* ").strip() for line in val.splitlines() if line.strip()]
+        return []
+
+    risks = _as_bullets(
+        normalized.get("risks") or normalized.get("risk") or normalized.get("riskler")
+    )
+    opportunities = _as_bullets(
+        normalized.get("opportunities")
+        or normalized.get("opportunity")
+        or normalized.get("firsatlar")
+    )
+    synthesis_raw = (
+        normalized.get("synthesis")
+        or normalized.get("sentez")
+        or normalized.get("summary")
+        or normalized.get("ozet")
+        or ""
+    )
+    if isinstance(synthesis_raw, list):
+        synthesis = " ".join(str(x).strip() for x in synthesis_raw if str(x or "").strip()).strip()
+    else:
+        synthesis = str(synthesis_raw).strip()
+    bias_raw = (
+        normalized.get("bias_acknowledgment")
+        or normalized.get("bias_acknowledgement")
+        or normalized.get("bias_warning")
+        or normalized.get("yanlilik_kabulu")
+        or normalized.get("yanlilik_uyarisi")
+        or ""
+    )
+    bias = str(bias_raw).strip() if not isinstance(bias_raw, list) else " ".join(str(x).strip() for x in bias_raw if str(x or "").strip()).strip()
+    disclaimer = str(
+        normalized.get("disclaimer")
+        or normalized.get("yasal_uyari")
+        or "This is NOT financial advice."
+    ).strip()
+
+    blocks: list[str] = []
+    if risks:
+        header = f"RISKS ({len(risks)} factors):"
+        blocks.append(header + "\n" + "\n".join(f"• {item}" for item in risks))
+    if opportunities:
+        header = f"OPPORTUNITIES ({len(opportunities)} factors):"
+        blocks.append(header + "\n" + "\n".join(f"• {item}" for item in opportunities))
+    if synthesis:
+        blocks.append(f"SYNTHESIS:\n{synthesis}")
+    if bias:
+        blocks.append(f"BIAS ACKNOWLEDGMENT:\n{bias}")
+    if disclaimer:
+        blocks.append(f"DISCLAIMER:\n{disclaimer}")
+    return "\n\n".join(blocks).strip()
+
+
 def _parse_commentary_payload(content: str) -> tuple[str, str, Optional[dict]]:
     cleaned = _clean_json_content(content)
     payload: Any = None
@@ -1651,7 +1776,14 @@ def _parse_commentary_payload(content: str) -> tuple[str, str, Optional[dict]]:
         raise ValueError("Commentary payload must be a JSON object")
 
     stance = _normalize_stance(payload.get("stance", ""))
-    commentary = str(payload.get("commentary", "")).strip()
+    raw_commentary = payload.get("commentary", "")
+    structured_dict = _maybe_parse_commentary_dict(raw_commentary)
+    if structured_dict is not None:
+        commentary = _format_commentary_dict_to_text(structured_dict)
+    elif isinstance(raw_commentary, list):
+        commentary = "\n".join(str(item).strip() for item in raw_commentary if str(item or "").strip()).strip()
+    else:
+        commentary = str(raw_commentary).strip()
     if not commentary:
         raise ValueError("Commentary text is empty")
 
@@ -1822,7 +1954,7 @@ Return valid JSON with keys "stance", "headline", "cuprum_daily", and "commentar
 
 **headline**: One plain-English sentence (max 160 characters) in Cuprum's voice summarizing the 5-day direction and dominant market driver. No numbers beyond one rounded percentage.
 
-**commentary**: Structure through Cuprum's eyes as follows:
+**commentary**: Must be a single formatted string (NOT a nested JSON object or dict) structured through Cuprum's eyes as follows:
 
 RISKS (3 factors):
 • [Max 12–15 words, single sentence, include >=1 quantitative figure (%, ×, days, or score) grounded in inputs]
@@ -2122,15 +2254,32 @@ def _fmt_tr_num(value: float, digits: int = 2) -> str:
 
 
 def _parse_translations_json(raw: Any) -> dict[str, Any]:
-    if isinstance(raw, dict):
-        return raw
-    if not isinstance(raw, str) or not raw.strip():
+    parsed: Any = raw
+    if isinstance(raw, str):
+        if not raw.strip():
+            return {}
+        try:
+            parsed = json.loads(raw)
+        except Exception:
+            return {}
+    if not isinstance(parsed, dict):
         return {}
-    try:
-        parsed = json.loads(raw)
-        return parsed if isinstance(parsed, dict) else {}
-    except Exception:
-        return {}
+    # Self-heal legacy translated rows whose synthesis accidentally held str(dict).
+    tr_entry = parsed.get("tr")
+    if isinstance(tr_entry, dict) and isinstance(tr_entry.get("synthesis"), str):
+        nested = _maybe_parse_commentary_dict(tr_entry["synthesis"])
+        if nested is not None:
+            rebuilt = parse_commentary_sections(_format_commentary_dict_to_text(nested))
+            tr_fixed = dict(tr_entry)
+            tr_fixed["synthesis"] = rebuilt["synthesis"]
+            if not tr_fixed.get("risks") and rebuilt["risks"]:
+                tr_fixed["risks"] = rebuilt["risks"]
+            if not tr_fixed.get("opportunities") and rebuilt["opportunities"]:
+                tr_fixed["opportunities"] = rebuilt["opportunities"]
+            if not tr_fixed.get("bias_warning") and rebuilt["bias_warning"]:
+                tr_fixed["bias_warning"] = rebuilt["bias_warning"]
+            parsed = {**parsed, "tr": tr_fixed}
+    return parsed
 
 
 def _build_turkish_fallback_translation(
@@ -2345,7 +2494,16 @@ async def _translate_commentary_to_tr(
 
     def _parse_raw(raw_text: str) -> Optional[dict[str, Any]]:
         cleaned = _clean_json_content(raw_text)
-        parsed = json.loads(cleaned)
+        parsed: Any = None
+        try:
+            parsed = json.loads(cleaned)
+        except Exception:
+            try:
+                parsed = json.loads(_repair_json_string(cleaned))
+            except Exception:
+                import ast
+
+                parsed = ast.literal_eval(cleaned)
         return _sanitize_tr_translation(parsed, en_sections, en_cuprum_daily)
 
     ifm_key = get_configured_ifm_key(settings)
@@ -2716,6 +2874,21 @@ def parse_commentary_sections(
     ``Bias warning:``). Never raises: malformed input degrades to empty fields.
     """
     text = commentary if isinstance(commentary, str) else ""
+    if isinstance(commentary, dict):
+        structured = _maybe_parse_commentary_dict(commentary)
+        if structured is not None:
+            text = _format_commentary_dict_to_text(structured)
+    else:
+        # Self-heal legacy DB rows where str(dict) was persisted before normalization.
+        cuprum_tail = ""
+        body = text
+        cuprum_marker = re.search(r"\n\s*CUPRUM\s*(?:DIALOGUE)?\s*:", text, re.IGNORECASE)
+        if cuprum_marker:
+            body = text[: cuprum_marker.start()]
+            cuprum_tail = text[cuprum_marker.start() :]
+        nested_dict = _maybe_parse_commentary_dict(body)
+        if nested_dict is not None:
+            text = _format_commentary_dict_to_text(nested_dict) + cuprum_tail
     segments = _extract_commentary_segments(text)
 
     risks = _clean_section_lines(segments.get("risks") or [], limit=3)

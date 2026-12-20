@@ -172,3 +172,28 @@ def test_generate_and_save_commentary_stores_turkish_fallback_without_llm(monkey
     assert len(tr["risks"]) == 3
     assert len(tr["opportunities"]) >= 1
     assert json.loads(session.query(AICommentary).first().translations_json)["tr"]["headline"]
+
+
+def test_parse_translations_json_self_heals_turkish_dict_string():
+    raw = json.dumps(
+        {
+            "tr": {
+                "synthesis": (
+                    "{'RİSKLER': ['Yüksek oynaklık sürüyor.'], "
+                    "'FIRSATLAR': ['Arz şoku fiyatı destekliyor.'], "
+                    "'SENTEZ': 'Bakır beş günlük pencerede dengeli.', "
+                    "'YANLILIK_KABULÜ': 'Veri gecikmesine duyarlıdır.'}"
+                ),
+                "risks": [],
+                "opportunities": [],
+                "bias_warning": None,
+            }
+        },
+        ensure_ascii=False,
+    )
+    parsed = commentary_module._parse_translations_json(raw)
+    tr = parsed["tr"]
+    assert tr["synthesis"] == "Bakır beş günlük pencerede dengeli."
+    assert tr["risks"] == ["Yüksek oynaklık sürüyor."]
+    assert tr["opportunities"] == ["Arz şoku fiyatı destekliyor."]
+    assert tr["bias_warning"] == "Veri gecikmesine duyarlıdır."

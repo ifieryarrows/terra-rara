@@ -132,3 +132,63 @@ def test_clean_json_content_handles_trailing_extra_data_after_json_object():
     data = json.loads(cleaned)
     assert data["stance"] == "BEARISH"
     assert data["headline"] == "Copper softens."
+
+
+def test_parse_commentary_payload_flattens_nested_dict_commentary():
+    import json
+
+    raw = json.dumps(
+        {
+            "stance": "BULLISH",
+            "headline": "Copper's five-day coil tilts bullish.",
+            "commentary": {
+                "RISKS": [
+                    "Elevated volatility regime keeps the five-day swing cone wide.",
+                    "Crowded bullish sentiment can cool quickly.",
+                    "Chile's Los Bronces suspension could soften.",
+                ],
+                "OPPORTUNITIES": [
+                    "Supply disruption radar is bullish with severity 0.77.",
+                    "Model focus sits on futures volatility at 24%.",
+                    "Contrarian caution is active amid crowded bullish sentiment.",
+                ],
+                "SYNTHESIS": "The five-day primary forecast is a bullish tilt of about +0.3%.",
+                "BIAS_ACKNOWLEDGMENT": "This leans on pre-calibration, non-causal model focus.",
+                "DISCLAIMER": "This is NOT financial advice.",
+            },
+            "cuprum_daily": {
+                "mood": "molten_bull",
+                "greeting": "The forge warms with Chilean supply fear.",
+            },
+        }
+    )
+    stance, commentary, daily = commentary_module._parse_commentary_payload(raw)
+    assert stance == "BULLISH"
+    assert not commentary.lstrip().startswith("{")
+    sections = parse_commentary_sections(commentary)
+    assert len(sections["risks"]) == 3
+    assert len(sections["opportunities"]) == 3
+    assert sections["synthesis"] == "The five-day primary forecast is a bullish tilt of about +0.3%."
+    assert sections["bias_warning"] == "This leans on pre-calibration, non-causal model focus."
+    assert daily["greeting"] == "The forge warms with Chilean supply fear."
+
+
+def test_parse_commentary_sections_self_heals_legacy_python_repr_dict_row():
+    legacy_row = (
+        "{'RISKS': ['Elevated volatility regime keeps the five-day swing cone wide.', "
+        "'Crowded bullish sentiment can cool quickly.', "
+        "\"Chile's Los Bronces suspension could soften.\"], "
+        "'OPPORTUNITIES': ['Supply disruption radar is bullish with severity 0.77.'], "
+        "'SYNTHESIS': 'The five-day primary forecast is a bullish tilt of about +0.3%.', "
+        "'BIAS_ACKNOWLEDGMENT': 'This leans on pre-calibration, non-causal model focus.', "
+        "'DISCLAIMER': 'This is NOT financial advice.'}\n\n"
+        "CUPRUM DIALOGUE:\n"
+        '{"mood": "molten_bull", "greeting": "Copper hums bright today.", "headline": "Copper tilts bullish."}'
+    )
+    sections = parse_commentary_sections(legacy_row)
+    assert len(sections["risks"]) == 3
+    assert sections["risks"][2] == "Chile's Los Bronces suspension could soften."
+    assert sections["opportunities"] == ["Supply disruption radar is bullish with severity 0.77."]
+    assert sections["synthesis"] == "The five-day primary forecast is a bullish tilt of about +0.3%."
+    assert sections["bias_warning"] == "This leans on pre-calibration, non-causal model focus."
+    assert sections["cuprum_daily"]["headline"] == "Copper tilts bullish."
