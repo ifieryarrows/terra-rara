@@ -54,7 +54,7 @@ it('colours a bearish score with the bearish tone', () => {
     event_type: 'mixed_unclear',
   });
 
-  expect(screen.getByText('-0.376').className).toMatch(/rose/);
+  expect(screen.getByText('-0.376').className).toMatch(/cm-tone-bad|rose/);
 });
 
 it('colours a bullish score with the bullish tone', () => {
@@ -67,5 +67,5 @@ it('colours a bullish score with the bullish tone', () => {
     event_type: 'supply_tightening',
   });
 
-  expect(screen.getByText('+0.412').className).toMatch(/emerald/);
+  expect(screen.getByText('+0.412').className).toMatch(/cm-tone-good|emerald/);
 });

@@ -93,15 +93,16 @@ const VsnEncoderSection = memo(function VsnEncoderSection({
   topEncoder: ExplainFeatureEntry[];
   maxEncoderWeight: number;
 }) {
-  const { t } = usePreferences();
+  const { locale, t } = usePreferences();
+  const tr = locale === 'tr';
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
   const totalWeight = topEncoder.reduce((sum, entry) => sum + Math.max(0, finiteNumber(entry.weight) ?? 0), 0);
 
   return (
     <div className="cm-focus-vsn-list">
       <div className="cm-focus-vsn-list__head">
-        <span>Top Encoder Signals</span>
-        <span className="cm-font-mono">Top {topEncoder.length}</span>
+        <span>{tr ? 'Öne Çıkan Encoder Sinyalleri' : 'Top Encoder Signals'}</span>
+        <span className="cm-font-mono">{tr ? `İlk ${topEncoder.length}` : `Top ${topEncoder.length}`}</span>
       </div>
 
       {/* 100% Proportional Stacked Attribution Ribbon (Vercel / Linear DNA — zero speedometers) */}
@@ -158,16 +159,16 @@ const VsnEncoderSection = memo(function VsnEncoderSection({
                       {driverCategoryLabel[entry.category] || driverCategoryLabel.Other}
                     </span>
                   )}
-                  <span className="text-xs text-slate-100 min-w-0 flex-1 truncate" title={entry.description || entry.label || entry.feature}>
+                  <span className="text-xs text-[var(--cm-text)] min-w-0 flex-1 truncate" title={entry.description || entry.label || entry.feature}>
                     {entry.label || entry.feature}
                   </span>
                 </div>
-                <span className="text-xs font-mono text-slate-200 shrink-0 cm-tabular">
+                <span className="text-xs font-mono text-[var(--cm-text)] shrink-0 cm-tabular">
                   {weight === null ? '—' : `${(weight * 100).toFixed(1)}%`}
                 </span>
               </div>
               {recent && !(entry.category === 'Calendar' && finiteNumber(entry.recent?.change) === 0) && (
-                <p className="relative z-10 mt-1 text-[11px] text-slate-400 font-mono cm-tabular">{recent}</p>
+                <p className="relative z-10 mt-1 text-[11px] text-[var(--cm-muted)] font-mono cm-tabular">{recent}</p>
               )}
             </div>
           );
@@ -340,7 +341,8 @@ const AttentionProfileSection = memo(function AttentionProfileSection({
   windowStart: string | null;
   windowEnd: string | null;
 }) {
-  const { t } = usePreferences();
+  const { locale, t } = usePreferences();
+  const tr = locale === 'tr';
   const dockActions = useOptionalCuprumDockActions();
   const [selectedSessionIdx, setSelectedSessionIdx] = useState<number | null>(null);
   const handleSelect = useCallback((index: number) => setSelectedSessionIdx(index), []);
@@ -368,14 +370,15 @@ const AttentionProfileSection = memo(function AttentionProfileSection({
     <div className="cm-focus-attention-shell">
       <div className="space-y-1">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="text-xs text-slate-300 uppercase tracking-widest font-medium">{attentionHeading}</p>
-          <span className="text-xs font-mono text-copper-400">
-            {attentionBars.length}-day lookback
+          <p className="text-xs text-[var(--cm-text)] uppercase tracking-widest font-medium">{attentionHeading}</p>
+          <span className="text-xs font-mono text-[var(--cm-copper)]">
+            {tr ? `${attentionBars.length} günlük pencere` : `${attentionBars.length}-day lookback`}
           </span>
         </div>
-        <p className="text-xs text-slate-400 leading-relaxed">
-          Higher bars show recent trading days the model relied on most
-          {windowStart && windowEnd ? ` (${windowStart} to ${windowEnd})` : ''}.
+        <p className="text-xs text-[var(--cm-muted)] leading-relaxed">
+          {tr
+            ? `Yüksek çubuklar modelin en çok dayandığı son işlem günlerini gösterir${windowStart && windowEnd ? ` (${windowStart} – ${windowEnd})` : ''}.`
+            : `Higher bars show recent trading days the model relied on most${windowStart && windowEnd ? ` (${windowStart} to ${windowEnd})` : ''}.`}
         </p>
       </div>
 
@@ -442,7 +445,7 @@ const AttentionProfileSection = memo(function AttentionProfileSection({
         {activePt && (
           <span
             aria-hidden="true"
-            className="pointer-events-none absolute h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-[#f7dcb8] bg-[#060a11] shadow-[0_0_8px_rgba(247,220,184,0.45)]"
+            className="pointer-events-none absolute h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-[#f7dcb8] bg-[var(--cm-bg)] shadow-[0_0_8px_rgba(247,220,184,0.45)]"
             style={{
               left: `${(activePt.x / STAGE_WIDTH) * 100}%`,
               top: `${(activePt.y / STAGE_HEIGHT) * 100}%`,
@@ -512,20 +515,20 @@ const AttentionProfileSection = memo(function AttentionProfileSection({
         <div className="cm-focus-attention-readout">
           <div className="cm-focus-attention-readout__id">
             <span className="cm-focus-attention-readout__rank">
-              {activeSessionRank <= PEAK_CHIP_LIMIT ? `#${activeSessionRank} Peak` : `#${activeSessionRank} / ${attentionBars.length}`}
+              {activeSessionRank <= PEAK_CHIP_LIMIT ? (tr ? `#${activeSessionRank} Zirve` : `#${activeSessionRank} Peak`) : `#${activeSessionRank} / ${attentionBars.length}`}
             </span>
-            <strong>{activeSession?.date ?? `Session ${activeSessionIdx + 1}`}</strong>
+            <strong>{activeSession?.date ?? (tr ? `Oturum ${activeSessionIdx + 1}` : `Session ${activeSessionIdx + 1}`)}</strong>
             <code className="cm-focus-template-code">
               {activeSessionOffset === 0 ? 'T-0' : `T-${activeSessionOffset}D`}
             </code>
           </div>
           <div className="cm-focus-attention-readout__stats">
             <span>
-              <small>Share</small>
+              <small>{tr ? 'Pay' : 'Share'}</small>
               <strong>{(activeSessionWeight * 100).toFixed(1)}%</strong>
             </span>
             <span>
-              <small>vs avg</small>
+              <small>{tr ? 'ort. göre' : 'vs avg'}</small>
               <strong>{activeRelativeMultiple.toFixed(2)}×</strong>
             </span>
             {activeSession?.date && dockActions && (
@@ -554,6 +557,8 @@ const AttentionProfileSection = memo(function AttentionProfileSection({
  * `error` carries the load failure when one occurred.
  */
 export const ModelFocusPanel = memo(function ModelFocusPanel({ data, error }: { data: ExplainResponse | null; error?: string | null }) {
+  const { locale } = usePreferences();
+  const tr = locale === 'tr';
   const uid = useId().replace(/:/g, '');
 
   const topEncoder = useMemo(() => {
@@ -612,9 +617,9 @@ export const ModelFocusPanel = memo(function ModelFocusPanel({ data, error }: { 
   if (!data || (topEncoder.length === 0 && attentionBars.length === 0)) {
     return (
       <div className="flex flex-col items-center justify-center py-8 text-center gap-2" role={error ? 'alert' : 'status'}>
-        <Brain size={24} className="text-slate-400" aria-hidden="true" />
-        <p className="text-xs text-slate-400">{error ? 'Model focus could not be loaded.' : EMPTY_STATE_TEXT}</p>
-        {error && <p className="text-xs text-slate-500 break-words max-w-full">{error}</p>}
+        <Brain size={24} className="text-[var(--cm-muted)]" aria-hidden="true" />
+        <p className="text-xs text-[var(--cm-muted)]">{error ? (tr ? 'Model odağı yüklenemedi.' : 'Model focus could not be loaded.') : (tr ? 'Model odağı verisi bekleniyor.' : EMPTY_STATE_TEXT)}</p>
+        {error && <p className="text-xs text-[var(--cm-muted)] break-words max-w-full">{error}</p>}
       </div>
     );
   }
@@ -628,8 +633,8 @@ export const ModelFocusPanel = memo(function ModelFocusPanel({ data, error }: { 
   const stepDayNumber = Number.isInteger(horizonIndex) && (horizonIndex as number) >= 0 ? (horizonIndex as number) + 1 : null;
   const attentionHeading =
     stepDayNumber !== null
-      ? `Recent Memory · Day ${stepDayNumber}`
-      : 'Recent Memory';
+      ? (tr ? `Yakın Hafıza · ${stepDayNumber}. Gün` : `Recent Memory · Day ${stepDayNumber}`)
+      : (tr ? 'Yakın Hafıza' : 'Recent Memory');
 
   const windowStart = data.attention?.window?.start || attentionBars[0]?.date || null;
   const windowEnd = data.attention?.window?.end || attentionBars[attentionBars.length - 1]?.date || null;

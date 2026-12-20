@@ -65,14 +65,14 @@ function createHoverStore(): ChartHoverStore {
 
 function impulseToneClass(impulse: string | null | undefined): string {
   const normalized = impulse?.toUpperCase();
-  if (normalized === 'BULLISH') return 'text-emerald-300';
-  if (normalized === 'BEARISH') return 'text-rose-300';
-  return 'text-slate-300';
+  if (normalized === 'BULLISH') return 'cm-tone-good';
+  if (normalized === 'BEARISH') return 'cm-tone-bad';
+  return 'cm-tone-neutral';
 }
 
 function returnToneClass(value: number | null | undefined): string {
-  if (!finite(value) || Math.abs(value * 100) < 0.005) return 'text-slate-300';
-  return value > 0 ? 'text-emerald-300' : 'text-rose-300';
+  if (!finite(value) || Math.abs(value * 100) < 0.005) return 'cm-tone-neutral';
+  return value > 0 ? 'cm-tone-good' : 'cm-tone-bad';
 }
 
 export function PriceTooltip({ active, payload, corridorMode, onActiveRowChange }: {
@@ -81,6 +81,8 @@ export function PriceTooltip({ active, payload, corridorMode, onActiveRowChange 
   corridorMode?: 'bull_target' | 'bear_target' | 'hold_zone';
   onActiveRowChange?: (row: PriceChartRow | null) => void;
 }) {
+  const { locale, t } = usePreferences();
+  const tr = locale === 'tr';
   const row = payload?.[0]?.payload ?? null;
   useEffect(() => {
     if (!onActiveRowChange) return;
@@ -91,49 +93,49 @@ export function PriceTooltip({ active, payload, corridorMode, onActiveRowChange 
   const hasConviction = Array.isArray(row.priceConvictionRange) && row.priceConvictionRange.length === 2;
   const hasReturnRange = finite(row.returnQ10) && finite(row.returnQ90);
   const corridorLabel = corridorMode === 'bull_target'
-    ? 'Bull Zone'
+    ? t('chart.bullZone')
     : corridorMode === 'bear_target'
-      ? 'Bear Zone'
-      : 'Hold Zone (Q25–Q75)';
+      ? t('chart.bearZone')
+      : t('chart.holdZone');
   const horizonTag = row.isForecast
-    ? (finite(row.day) ? `Day ${row.day} Forecast` : 'Forecast · USD')
+    ? (finite(row.day) ? (tr ? `${row.day}. Gün Tahmini` : `Day ${row.day} Forecast`) : (tr ? 'Tahmin · USD' : 'Forecast · USD'))
     : 'USD / lb';
 
   return (
-    <div className="cm-chart-tooltip w-[min(18.5rem,80vw)] rounded-lg border border-white/10 bg-[var(--cm-surface)]/95 px-3.5 py-2.5 text-xs text-slate-100 shadow-lg backdrop-blur-md">
-      <div className="mb-1.5 grid grid-cols-[6.25rem_minmax(0,1fr)] items-center gap-3 border-b border-white/10 pb-1.5 tabular-nums">
-        <p className="font-medium text-slate-100">{formatChartDate(row.date)}</p>
+    <div className="cm-chart-tooltip w-[min(18.5rem,80vw)] rounded-lg border border-[var(--cm-border)] bg-[var(--cm-surface)]/95 px-3.5 py-2.5 text-xs text-[var(--cm-text)] shadow-lg backdrop-blur-md">
+      <div className="mb-1.5 grid grid-cols-[6.25rem_minmax(0,1fr)] items-center gap-3 border-b border-[var(--cm-border)] pb-1.5 tabular-nums">
+        <p className="font-medium text-[var(--cm-text)]">{formatChartDate(row.date)}</p>
         <strong className={row.isForecast ? 'text-right font-semibold tracking-wider text-[var(--cm-forecast)] uppercase' : 'text-right font-semibold tracking-wider text-[var(--cm-copper)] uppercase'}>
           {horizonTag}
         </strong>
       </div>
       <div className="space-y-1 tabular-nums">
-        {finite(row.price) && <p className="text-slate-200">Close: {formatPrice(row.price)}</p>}
+        {finite(row.price) && <p className="text-[var(--cm-text)]">{tr ? 'Kapanış' : 'Close'}: {formatPrice(row.price)}</p>}
         {row.isForecast && (
           <>
             <div className="flex items-baseline justify-between gap-4">
-              <p className="font-medium text-white">Median: {formatPrice(row.priceMedian)}</p>
+              <p className="font-medium text-[var(--cm-text)]">{tr ? 'Medyan' : 'Median'}: {formatPrice(row.priceMedian)}</p>
               {finite(row.cumulativeReturn) && (
                 <span className={returnToneClass(row.cumulativeReturn)}>{formatReturnPct(row.cumulativeReturn)}</span>
               )}
             </div>
             {Array.isArray(row.directionalCorridorRange) && row.directionalCorridorRange.length === 2 && (
-              <p className="text-slate-200 font-medium">
+              <p className="text-[var(--cm-text)] font-medium">
                 {corridorLabel}: {formatPrice(row.directionalCorridorRange[0])} – {formatPrice(row.directionalCorridorRange[1])}
               </p>
             )}
             {hasConviction && corridorMode !== 'hold_zone' && (
-              <p className="text-slate-300">
-                50% Core: {formatPrice(row.priceConvictionRange![0])} – {formatPrice(row.priceConvictionRange![1])}
+              <p className="text-[var(--cm-muted)]">
+                {tr ? '%50 Çekirdek' : '50% Core'}: {formatPrice(row.priceConvictionRange![0])} – {formatPrice(row.priceConvictionRange![1])}
               </p>
             )}
-            <div className="flex items-baseline justify-between gap-3 text-slate-300">
+            <div className="flex items-baseline justify-between gap-3 text-[var(--cm-muted)]">
               <p>Q10: {formatPrice(row.priceQ10)}</p>
               <p>Q90: {formatPrice(row.priceQ90)}</p>
             </div>
             {hasReturnRange && (
-              <p className="border-t border-white/10 pt-1 text-[11px] text-slate-400">
-                80% range: {formatReturnPct(row.returnQ10)} to {formatReturnPct(row.returnQ90)}
+              <p className="border-t border-[var(--cm-border)] pt-1 text-[11px] text-[var(--cm-muted)]">
+                {tr ? '%80 aralık' : '80% range'}: {formatReturnPct(row.returnQ10)} {tr ? 'ile' : 'to'} {formatReturnPct(row.returnQ90)}
               </p>
             )}
           </>
@@ -153,7 +155,8 @@ const ChartHoverReadout = memo(function ChartHoverReadout({
   chart: PreparedPriceChart;
   invalidationStopPrice?: number | null;
 }) {
-  const { t } = usePreferences();
+  const { locale, t } = usePreferences();
+  const tr = locale === 'tr';
   const activeRow = useSyncExternalStore(store.subscribe, store.getSnapshot, () => null);
   const forecastRow = activeRow
     ? (activeRow.isForecast ? activeRow : null)
@@ -168,7 +171,7 @@ const ChartHoverReadout = memo(function ChartHoverReadout({
     ? activeRow.returnQ90
     : (chart.weeklyQ90Return ?? chart.horizonRow?.returnQ90 ?? null);
   const horizonTitle = activeRow
-    ? (finite(activeRow.day) ? `Day ${activeRow.day}` : 'Forecast')
+    ? (finite(activeRow.day) ? (tr ? `${activeRow.day}. Gün` : `Day ${activeRow.day}`) : (tr ? 'Tahmin' : 'Forecast'))
     : t('chart.horizon5d');
 
   const slotDate = activeRow
@@ -187,7 +190,7 @@ const ChartHoverReadout = memo(function ChartHoverReadout({
   let zonePriceText = forecastRow ? `${formatPrice(forecastRow.priceQ10)} – ${formatPrice(forecastRow.priceQ90)}` : '—';
   let zoneRetLow: number | null = finite(q10Ret) ? q10Ret : null;
   let zoneRetHigh: number | null = finite(q90Ret) ? q90Ret : null;
-  let zoneRetTone: string = 'text-slate-400';
+  let zoneRetTone: string = 'text-[var(--cm-muted)]';
 
   if (forecastRow) {
     if (isDirectional) {
@@ -242,36 +245,36 @@ const ChartHoverReadout = memo(function ChartHoverReadout({
           <>
             <span className="cm-chart-readout__tag cm-chart-readout__tag--forecast">{horizonTitle}</span>
             {activeRow?.isForecast && (
-              <span className="text-slate-100">
-                Median <strong className="font-semibold text-white">{formatPrice(forecastRow.priceMedian)}</strong>{' '}
+              <span className="text-[var(--cm-text)]">
+                {tr ? 'Medyan' : 'Median'} <strong className="font-semibold text-[var(--cm-text)]">{formatPrice(forecastRow.priceMedian)}</strong>{' '}
                 <span className={returnToneClass(medianRet)}>{formatReturnPct(medianRet)}</span>
               </span>
             )}
-            <span className="text-slate-400">
+            <span className="text-[var(--cm-muted)]">
               {zoneLabel}
-              <span className="text-slate-200">{zonePriceText}</span>
+              <span className="text-[var(--cm-text)]">{zonePriceText}</span>
               {finite(zoneRetLow) && finite(zoneRetHigh) && (
-                <span className={isDirectional ? zoneRetTone : 'ml-1.5 text-slate-400'}>
-                  {' '}({formatReturnPct(zoneRetLow)} to {formatReturnPct(zoneRetHigh)})
+                <span className={isDirectional ? zoneRetTone : 'ml-1.5 text-[var(--cm-muted)]'}>
+                  {' '}({formatReturnPct(zoneRetLow)} {tr ? '–' : 'to'} {formatReturnPct(zoneRetHigh)})
                 </span>
               )}
               {isDirectional && finite(invalidationStopPrice) && (
                 <>
                   {' · '}
-                  <span className="text-rose-300">Stop {formatPrice(invalidationStopPrice)}</span>
+                  <span className="cm-tone-bad">{t('chart.stop')} {formatPrice(invalidationStopPrice)}</span>
                 </>
               )}
             </span>
           </>
         ) : activeRow ? (
-          <span className="text-slate-100">
-            Close <strong className="font-semibold text-white">{formatPrice(activeRow.price)}</strong>
+          <span className="text-[var(--cm-text)]">
+            {tr ? 'Kapanış' : 'Close'} <strong className="font-semibold text-[var(--cm-text)]">{formatPrice(activeRow.price)}</strong>
           </span>
         ) : (
           <>
             <span className="cm-chart-readout__tag cm-chart-readout__tag--copper">{t('chart.lastClose')}</span>
-            <span className="font-semibold text-white">{formatPrice(chart.lastPrice)}</span>
-            <span className="text-slate-400">
+            <span className="font-semibold text-[var(--cm-text)]">{formatPrice(chart.lastPrice)}</span>
+            <span className="text-[var(--cm-muted)]">
               {chart.degraded ? t('chart.noForecast') : t('chart.histOnly')}
             </span>
           </>
@@ -281,7 +284,7 @@ const ChartHoverReadout = memo(function ChartHoverReadout({
       {/* Next-day diagnostic kept distinct from the 5D horizon */}
       {chart.hasForecast && (chart.t1Impulse || finite(chart.t1Return)) && (
         <div className="cm-chart-readout__t1">
-          <span className="text-slate-400 uppercase tracking-wider">{t('chart.nextDay')}</span>
+          <span className="text-[var(--cm-muted)] uppercase tracking-wider">{t('chart.nextDay')}</span>
           <span className={`font-semibold tracking-wide ${impulseToneClass(chart.t1Impulse)}`}>
             {chart.t1Impulse ?? 'NEUTRAL'}
             {finite(chart.t1Return) ? ` ${formatReturnPct(chart.t1Return)}` : ''}

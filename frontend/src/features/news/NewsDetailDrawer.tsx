@@ -4,6 +4,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { X, ExternalLink, Globe, Radio } from 'lucide-react';
 import clsx from 'clsx';
 import type { NewsItem } from '../../types';
+import { usePreferences } from '../../contexts/PreferencesContext';
 import { useNewsDetail } from '../../hooks/useNews';
 import { NEWS_SENTIMENT_STYLES, normaliseNewsLabel } from './newsSentiment';
 
@@ -24,16 +25,18 @@ function ProbBar({ label, value, color }: { label: string; value: number; color:
   const pct = Math.max(0, Math.min(100, Math.round(value * 100)));
   return (
     <div className="cm-news-detail-probability flex items-center gap-2 text-xs font-mono">
-      <span className="w-10 text-gray-400 uppercase tracking-wider">{label}</span>
+      <span className="w-10 text-[var(--cm-muted)] uppercase tracking-wider">{label}</span>
       <div className="cm-news-detail-probability-track flex-1 h-1.5 overflow-hidden">
         <div className={clsx('h-full', color)} style={{ width: `${pct}%` }} />
       </div>
-      <span className="w-10 text-right text-gray-300">{pct}%</span>
+      <span className="w-10 text-right text-[var(--cm-text)]">{pct}%</span>
     </div>
   );
 }
 
 export const NewsDetailDrawer: React.FC<NewsDetailDrawerProps> = React.memo(({ item, onClose }) => {
+  const { locale } = usePreferences();
+  const tr = locale === 'tr';
   const processedId = item?.id ?? null;
   // Fetch a fresh copy when a card is opened — the feed row may be stale,
   // and the detail endpoint is the authoritative source for reasoning text.
@@ -106,13 +109,13 @@ export const NewsDetailDrawer: React.FC<NewsDetailDrawerProps> = React.memo(({ i
           >
             <div className="cm-news-detail-header sticky top-0 z-10 flex items-center justify-between">
               <div id="news-drawer-title" className="flex items-center gap-2">
-                <Radio size={14} aria-hidden="true"/><span>NEWS INTELLIGENCE</span>
+                <Radio size={14} aria-hidden="true"/><span>{tr ? 'HABER İSTİHBARATI' : 'NEWS INTELLIGENCE'}</span>
               </div>
               <button
                 type="button"
                 onClick={onClose}
-                className="min-h-11 min-w-11 grid place-items-center rounded-lg text-gray-400 hover:text-white hover:bg-white/5 transition-colors"
-                aria-label="Close"
+                className="min-h-11 min-w-11 grid place-items-center rounded-lg text-[var(--cm-muted)] hover:text-[var(--cm-text)] hover:bg-[var(--cm-surface-raised)] transition-colors"
+                aria-label={tr ? 'Kapat' : 'Close'}
               >
                 <X size={16} />
               </button>
@@ -122,7 +125,7 @@ export const NewsDetailDrawer: React.FC<NewsDetailDrawerProps> = React.memo(({ i
               <div className="cm-news-detail-meta flex items-center gap-2 flex-wrap text-xs font-mono">
                 <span className="cm-news-detail-publisher inline-flex items-center gap-1">
                   <Globe size={10} aria-hidden="true"/>
-                  {displayed.publisher ?? 'Unknown publisher'}
+                  {displayed.publisher ?? (tr ? 'Bilinmeyen kaynak' : 'Unknown publisher')}
                 </span>
                 <span className="cm-news-detail-channel tracking-wider uppercase">
                   {displayed.channel}
@@ -134,7 +137,7 @@ export const NewsDetailDrawer: React.FC<NewsDetailDrawerProps> = React.memo(({ i
                 )}
                 {displayed.published_at && (
                   <span>
-                    {new Date(displayed.published_at).toLocaleString('en-US', {
+                    {new Date(displayed.published_at).toLocaleString(tr ? 'tr-TR' : 'en-US', {
                       month: 'short',
                       day: 'numeric',
                       hour: '2-digit',
@@ -156,8 +159,8 @@ export const NewsDetailDrawer: React.FC<NewsDetailDrawerProps> = React.memo(({ i
               {displayed.sentiment && (
                 <div className="cm-news-detail-sentiment space-y-3">
                   <div className="flex items-center justify-between">
-                    <span className="text-xs uppercase tracking-widest text-gray-400 font-semibold">
-                      Sentiment
+                    <span className="text-xs uppercase tracking-widest text-[var(--cm-muted)] font-semibold">
+                      {tr ? 'Duyarlılık' : 'Sentiment'}
                     </span>
                     <span
                       className={clsx(
@@ -170,34 +173,34 @@ export const NewsDetailDrawer: React.FC<NewsDetailDrawerProps> = React.memo(({ i
                   </div>
 
                   <div className="cm-news-detail-stats grid grid-cols-2 gap-3 text-xs font-mono">
-                    <Stat label="Final score" value={displayed.sentiment.final_score} signed tone={sentimentTone} />
-                    <Stat label="LLM impact" value={displayed.sentiment.impact_score_llm} signed tone={sentimentTone} />
-                    <Stat label="Confidence" value={displayed.sentiment.confidence} percent />
-                    <Stat label="Relevance" value={displayed.sentiment.relevance} percent />
+                    <Stat label={tr ? 'Nihai skor' : 'Final score'} value={displayed.sentiment.final_score} signed tone={sentimentTone} />
+                    <Stat label={tr ? 'LLM etkisi' : 'LLM impact'} value={displayed.sentiment.impact_score_llm} signed tone={sentimentTone} />
+                    <Stat label={tr ? 'Güven' : 'Confidence'} value={displayed.sentiment.confidence} percent />
+                    <Stat label={tr ? 'Alaka' : 'Relevance'} value={displayed.sentiment.relevance} percent />
                   </div>
 
-                  <div className="text-xs font-mono text-gray-400 flex items-center justify-between">
-                    <span>Event type</span>
-                    <span className="text-gray-200">{formatEventType(displayed.sentiment.event_type)}</span>
+                  <div className="text-xs font-mono text-[var(--cm-muted)] flex items-center justify-between">
+                    <span>{tr ? 'Olay türü' : 'Event type'}</span>
+                    <span className="text-[var(--cm-text)]">{formatEventType(displayed.sentiment.event_type)}</span>
                   </div>
 
                   {displayed.sentiment.finbert && (
                     <div className="cm-news-detail-probabilities space-y-1.5 pt-2">
-                      <div className="text-xs uppercase tracking-widest text-slate-400 mb-1">
-                        FinBERT probabilities
+                      <div className="text-xs uppercase tracking-widest text-[var(--cm-muted)] mb-1">
+                        {tr ? 'FinBERT olasılıkları' : 'FinBERT probabilities'}
                       </div>
-                      <ProbBar label="Pos" value={displayed.sentiment.finbert.pos} color="bg-[#74c7a9]/80" />
-                      <ProbBar label="Neu" value={displayed.sentiment.finbert.neu} color="bg-[#dda174]/70" />
-                      <ProbBar label="Neg" value={displayed.sentiment.finbert.neg} color="bg-[#db8296]/80" />
+                      <ProbBar label={tr ? 'Poz' : 'Pos'} value={displayed.sentiment.finbert.pos} color="bg-[#74c7a9]/80" />
+                      <ProbBar label={tr ? 'Nötr' : 'Neu'} value={displayed.sentiment.finbert.neu} color="bg-[#dda174]/70" />
+                      <ProbBar label={tr ? 'Neg' : 'Neg'} value={displayed.sentiment.finbert.neg} color="bg-[#db8296]/80" />
                     </div>
                   )}
 
                   {displayed.sentiment.reasoning && (
                     <div className="cm-news-detail-rationale pt-3">
-                      <div className="text-xs uppercase tracking-widest text-slate-400 mb-1">
-                        LLM rationale
+                      <div className="text-xs uppercase tracking-widest text-[var(--cm-muted)] mb-1">
+                        {tr ? 'LLM gerekçesi' : 'LLM rationale'}
                       </div>
-                      <p className="text-xs text-gray-300 leading-relaxed whitespace-pre-wrap">
+                      <p className="text-xs text-[var(--cm-text)] leading-relaxed whitespace-pre-wrap">
                         {displayed.sentiment.reasoning}
                       </p>
                     </div>
@@ -212,7 +215,7 @@ export const NewsDetailDrawer: React.FC<NewsDetailDrawerProps> = React.memo(({ i
                   rel="noopener noreferrer"
                   className="cm-news-detail-source inline-flex items-center gap-2"
                 >
-                  Read full article
+                  {tr ? 'Haberi kaynağında oku' : 'Read full article'}
                   <ExternalLink size={14} />
                 </a>
               )}
@@ -242,7 +245,7 @@ function Stat({
   tone?: 'positive' | 'negative' | 'neutral';
 }) {
   let display = '—';
-  let toneClass = 'text-gray-200';
+  let toneClass = 'text-[var(--cm-text)]';
   if (typeof value === 'number' && Number.isFinite(value)) {
     if (percent) {
       display = `${Math.round(value * 100)}%`;
@@ -252,9 +255,9 @@ function Stat({
       display = value.toFixed(3);
     }
   }
-  if (tone === 'positive') toneClass = 'text-emerald-300';
-  else if (tone === 'negative') toneClass = 'text-rose-300';
-  else if (tone === 'neutral') toneClass = 'text-gray-300';
+  if (tone === 'positive') toneClass = 'cm-tone-good';
+  else if (tone === 'negative') toneClass = 'cm-tone-bad';
+  else if (tone === 'neutral') toneClass = 'text-[var(--cm-muted)]';
   return (
     <div className="cm-news-detail-stat">
       <div className="text-xs uppercase tracking-widest">{label}</div>
