@@ -1,7 +1,8 @@
 import { useMemo, useState } from 'react';
-import { Layers, ShieldCheck } from 'lucide-react';
+import { ShieldCheck } from 'lucide-react';
 import clsx from 'clsx';
 import type {
+  CommentaryResponse,
   LongTermHorizonForecast,
   LongTermHorizonKey,
   LongTermMacroPillar,
@@ -14,6 +15,7 @@ import { useLongTermOutlook } from '../../hooks/useQueries';
 import { SegmentedTabs, type SegmentedTabOption } from '../../components/ui/SegmentedTabs';
 import { ViewState } from '../../components/ui/ViewState';
 import { RefreshButton } from '../../components/ui/RefreshButton';
+import { CopperRadarCard } from '../dashboard/CopperRadarCard';
 
 const CANONICAL_PILLAR_ORDER = [
   'trend_structure',
@@ -25,10 +27,6 @@ const CANONICAL_PILLAR_ORDER = [
 
 function finite(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value);
-}
-
-function clamp01(value: number): number {
-  return Math.max(0, Math.min(1, value));
 }
 
 function formatPrice(value: number | null | undefined): string {
@@ -50,32 +48,16 @@ function formatSignedDecimalReturn(decimalValue: number | null | undefined, digi
 function stanceMeta(stance?: LongTermStance | string | null): {
   glyph: string;
   textClass: string;
-  barColor: string;
   label: string;
 } {
   const norm = stance?.toUpperCase();
   if (norm === 'BULLISH' || norm === 'OVERWEIGHT' || norm === 'STRONG_OVERWEIGHT') {
-    return {
-      glyph: '▲',
-      textClass: 'text-[#74c7a9]',
-      barColor: 'bg-[#74c7a9]/80',
-      label: norm.replace('_', ' '),
-    };
+    return { glyph: '▲', textClass: 'cm-tone-good', label: norm.replace('_', ' ') };
   }
   if (norm === 'BEARISH' || norm === 'UNDERWEIGHT' || norm === 'STRONG_UNDERWEIGHT') {
-    return {
-      glyph: '▼',
-      textClass: 'text-[#db8296]',
-      barColor: 'bg-[#db8296]/80',
-      label: norm.replace('_', ' '),
-    };
+    return { glyph: '▼', textClass: 'cm-tone-bad', label: norm.replace('_', ' ') };
   }
-  return {
-    glyph: '■',
-    textClass: 'text-[#dda174]',
-    barColor: 'bg-[#dda174]/80',
-    label: 'NEUTRAL',
-  };
+  return { glyph: '■', textClass: 'cm-tone-copper', label: 'NEUTRAL' };
 }
 
 function positionOnRange(value: number, low: number, high: number): number {
@@ -100,6 +82,7 @@ function horizonBadge(key: string, forecast?: LongTermHorizonForecast): string {
 
 export interface LongTermOutlookPanelProps {
   data?: LongTermOutlookResponse | null;
+  commentary?: CommentaryResponse | null;
   isLoading?: boolean;
   isError?: boolean;
   isFetching?: boolean;
@@ -108,6 +91,7 @@ export interface LongTermOutlookPanelProps {
 
 export function LongTermOutlookPanel({
   data,
+  commentary = null,
   isLoading = false,
   isError = false,
   isFetching = false,
@@ -240,10 +224,10 @@ export function LongTermOutlookPanel({
     finite(comp.sign_magnitude_return);
   const moveToneClass =
     Math.abs(activeForecast.expected_return_pct) < 0.005
-      ? 'text-slate-200'
+      ? 'cm-tone-neutral'
       : activeForecast.expected_return_pct > 0
-        ? 'text-[#74c7a9]'
-        : 'text-[#db8296]';
+        ? 'cm-tone-good'
+        : 'cm-tone-bad';
 
   const probSum = activeForecast.prob_bullish + activeForecast.prob_neutral + activeForecast.prob_bearish;
   const normScale = probSum > 0 ? 100 / probSum : 0;
@@ -258,8 +242,6 @@ export function LongTermOutlookPanel({
       ? positionOnRange(activeForecast.reference_price, activeForecast.price_q25, activeForecast.price_q75)
       : null;
 
-  const scorecard = data.macro_scorecard;
-  const compositeStance = stanceMeta(scorecard?.composite_stance);
   const isRegimeMode =
     activeForecast.display_mode === 'regime_valuation' ||
     (activeForecast.display_mode == null &&
@@ -316,12 +298,15 @@ export function LongTermOutlookPanel({
       : isBearish
         ? activeForecast.price_q75
         : null;
-  const zoneToneClass = isBullish ? 'text-[#74c7a9]' : 'text-[#db8296]';
+  const zoneToneClass = isBullish ? 'cm-tone-good' : 'cm-tone-bad';
+
+  const pillarsWithMetrics = orderedPillars.filter((pillar) => pillar.metrics && pillar.metrics.length > 0);
+  const hasRightTables = pillarsWithMetrics.length > 0 || activeForecast.key_drivers.length > 0;
 
   return (
-    <div className="space-y-6" data-testid="long-term-outlook-panel">
-      {/* Top Bar: Horizon Switcher + Clean Backtest Proof */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.07] pb-3">
+    <div className="cm-macro-shell" data-testid="long-term-outlook-panel">
+      {/* Top Structural Selector Bar (1px bottom hairline) */}
+      <div className="cm-lt-topbar">
         <SegmentedTabs
           value={activeHorizonKey}
           onChange={setSelectedHorizon}
@@ -332,314 +317,283 @@ export function LongTermOutlookPanel({
         />
 
         {activeValidation ? (
-          <div
-            className="flex flex-wrap items-center gap-3 text-xs text-slate-300 cm-tabular"
-            data-testid="long-term-validation-badge"
-          >
-            <span className="inline-flex items-center gap-1.5 text-[#74c7a9] font-medium">
+          <div className="cm-lt-proof cm-tabular" data-testid="long-term-validation-badge">
+            <span className="cm-lt-proof__badge">
               <ShieldCheck size={13} aria-hidden="true" />
               <span>Backtested</span>
             </span>
-            <span className="text-slate-400">
-              Accuracy <strong className="text-slate-100">{(activeValidation.directional_accuracy * 100).toFixed(1)}%</strong>
+            <span>
+              Accuracy <strong>{(activeValidation.directional_accuracy * 100).toFixed(1)}%</strong>
             </span>
             {finite(activeValidation.scenario_profit_factor) ? (
-              <span className="text-slate-400">
+              <span>
                 Profit Factor{' '}
-                <strong className={activeValidation.scenario_profit_factor >= 1.3 ? 'cm-tone-good' : 'text-slate-100'}>
+                <strong className={activeValidation.scenario_profit_factor >= 1.3 ? 'cm-tone-good' : ''}>
                   {activeValidation.scenario_profit_factor.toFixed(2)}
                 </strong>
               </span>
             ) : (
-              <span className="text-slate-400">
+              <span>
                 Sharpe{' '}
                 <strong className={activeValidation.sharpe_ratio >= 0 ? 'cm-tone-good' : 'cm-tone-bad'}>
                   {activeValidation.sharpe_ratio.toFixed(2)}
                 </strong>
               </span>
             )}
-            <span className="text-slate-400">
-              80% Band <strong className="text-slate-100">{(activeValidation.pi80_coverage * 100).toFixed(0)}%</strong>
+            <span>
+              80% Band <strong>{(activeValidation.pi80_coverage * 100).toFixed(0)}%</strong>
             </span>
           </div>
         ) : (
-          <span className="text-xs text-slate-400">Backtest summary pending</span>
+          <span className="cm-muted-note">Backtest summary pending</span>
         )}
       </div>
 
-      {/* Main Forecast Grid: Target / Range (Left) vs Scenario Odds & Drivers (Right) */}
-      <div
-        className="grid gap-6 items-start"
-        style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 19rem), 1fr))' }}
-      >
-        <div className="space-y-5 min-w-0">
-          <div className="cm-weekly-headline-row">
-            <div>
-              <div className="mb-1.5 flex flex-wrap items-center gap-2 text-xs text-slate-400 uppercase tracking-widest">
-                <span>
-                  {isRegimeMode
-                    ? `${activeForecast.horizon_label} Regime`
-                    : isActiveSignal
-                      ? `${activeForecast.horizon_label} ${isBullish ? 'Bull' : 'Bear'} Target`
-                      : `${activeForecast.horizon_label} Hold Zone`}
-                </span>
-                {isRegimeMode && activeHorizonKey !== '120D' && (
-                  <span className="text-xs text-[#dda174] normal-case tracking-normal">· Regime only</span>
-                )}
-                {activeForecast.target_date && (
-                  <span className="text-xs text-slate-400 normal-case tracking-normal cm-tabular">
-                    · Target {activeForecast.target_date}
-                  </span>
-                )}
-              </div>
-
-              {isRegimeMode ? (
-                <div className="flex flex-wrap items-baseline gap-3">
-                  <span
-                    className={clsx('text-3xl font-light tracking-tight', stance.textClass)}
-                    data-testid="lt-valuation-regime"
-                  >
-                    {valuationLabel}
-                  </span>
-                  {isActiveSignal ? (
-                    <span className={clsx('text-base font-medium cm-tabular', zoneToneClass)} data-testid="lt-scenario-zone">
-                      {formatPrice(zoneStartPrice)} – {formatPrice(zoneEndPrice)} ({formatSignedDecimalReturn(zoneStartRet)} to{' '}
-                      {formatSignedDecimalReturn(zoneEndRet)})
-                    </span>
-                  ) : (
-                    <span className="text-base font-medium text-slate-300 cm-tabular" data-testid="lt-hold-zone">
-                      Hold Zone {formatPrice(activeForecast.price_q25)} – {formatPrice(activeForecast.price_q75)}
-                    </span>
-                  )}
-                </div>
-              ) : isActiveSignal ? (
-                <div className="flex flex-wrap items-baseline gap-3" data-testid="lt-scenario-zone">
-                  <span className={clsx('text-3xl sm:text-4xl font-light tracking-tight cm-tabular', zoneToneClass)}>
-                    {formatPrice(zoneStartPrice)} – {formatPrice(zoneEndPrice)}
-                  </span>
-                  <span className={clsx('text-base sm:text-lg font-medium cm-tabular', zoneToneClass)}>
-                    {formatSignedDecimalReturn(zoneStartRet)} to {formatSignedDecimalReturn(zoneEndRet)}
-                  </span>
-                </div>
-              ) : (
-                <div className="flex flex-wrap items-baseline gap-3" data-testid="lt-hold-zone">
-                  <span className="text-3xl font-light tracking-tight text-slate-200">Hold Zone</span>
-                  <span className="text-lg font-medium text-slate-300 cm-tabular">
-                    {formatPrice(activeForecast.price_q25)} – {formatPrice(activeForecast.price_q75)}
-                  </span>
-                </div>
-              )}
-
-              <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-400 cm-tabular">
-                <span>
-                  Median{' '}
-                  <strong className={clsx('font-medium', moveToneClass)} data-testid="lt-target-price">
-                    {formatPrice(activeForecast.target_price_q50)}
-                  </strong>{' '}
-                  (
-                  <span className={moveToneClass} data-testid="lt-expected-move">
-                    {formatSignedPct(activeForecast.expected_return_pct)}
-                  </span>
-                  )
-                </span>
-                <span>· Spot {formatPrice(activeForecast.reference_price)}</span>
-                {isActiveSignal && invPrice != null ? (
-                  <span>· Invalidation {formatPrice(invPrice)}</span>
-                ) : (
-                  <span>· No clear edge</span>
-                )}
-              </div>
-            </div>
-
-            <div className="flex flex-col items-end gap-1">
-              <div className={clsx('cm-consensus-readout', stance.textClass)} data-testid="lt-stance-readout">
-                <span aria-hidden="true">{stance.glyph}</span>
-                <span>{stance.label}</span>
-              </div>
-              <span className="text-[11px] text-slate-400 cm-tabular" data-testid="lt-edge-cue">
-                {stance.label === 'NEUTRAL' ? 'No clear edge' : 'Active setup'}
-              </span>
-            </div>
+      {/* Structural Summary Band (borderless hairline strip) */}
+      <div className="cm-macro-summary">
+        <div className="cm-macro-summary__lead">
+          <div className="cm-lt-kicker">
+            <span>
+              {isRegimeMode
+                ? `${activeForecast.horizon_label} Regime`
+                : isActiveSignal
+                  ? `${activeForecast.horizon_label} ${isBullish ? 'Bull' : 'Bear'} Target`
+                  : `${activeForecast.horizon_label} Hold Zone`}
+            </span>
+            {isRegimeMode && activeHorizonKey !== '120D' && (
+              <span className="cm-tone-copper normal-case tracking-normal">· Regime only</span>
+            )}
+            {activeForecast.target_date && (
+              <span className="normal-case tracking-normal cm-font-mono">· Target {activeForecast.target_date}</span>
+            )}
           </div>
 
-          {/* Core Range (50%) with 80% Range Context */}
-          <div className="cm-weekly-range">
-            <div className="cm-weekly-range-head">
-              <span>Core Range (50%)</span>
-              <span className="cm-tabular">
-                {finite(displayAsymmetry) ? `R/R ${displayAsymmetry.toFixed(2)}x · ` : ''}
-                80% Range: {formatPrice(activeForecast.price_q10)} – {formatPrice(activeForecast.price_q90)}
+          {isRegimeMode ? (
+            <div className="cm-macro-headline-row">
+              <span className={clsx('cm-lt-headline cm-display-serif', stance.textClass)} data-testid="lt-valuation-regime">
+                {valuationLabel}
+              </span>
+              {isActiveSignal ? (
+                <span className={clsx('cm-macro-zone-sub cm-tabular', zoneToneClass)} data-testid="lt-scenario-zone">
+                  {formatPrice(zoneStartPrice)} – {formatPrice(zoneEndPrice)} ({formatSignedDecimalReturn(zoneStartRet)} to{' '}
+                  {formatSignedDecimalReturn(zoneEndRet)})
+                </span>
+              ) : (
+                <span className="cm-macro-zone-sub cm-tabular" data-testid="lt-hold-zone">
+                  Hold Zone {formatPrice(activeForecast.price_q25)} – {formatPrice(activeForecast.price_q75)}
+                </span>
+              )}
+            </div>
+          ) : isActiveSignal ? (
+            <div className="cm-macro-headline-row" data-testid="lt-scenario-zone">
+              <span className={clsx('cm-lt-headline cm-tabular', zoneToneClass)}>
+                {formatPrice(zoneStartPrice)} – {formatPrice(zoneEndPrice)}
+              </span>
+              <span className={clsx('cm-macro-zone-sub cm-tabular', zoneToneClass)}>
+                {formatSignedDecimalReturn(zoneStartRet)} to {formatSignedDecimalReturn(zoneEndRet)}
               </span>
             </div>
-
-            <div className="cm-quantile-spectrum">
-              <div className="cm-quantile-bound">
-                <small>{isBearish ? 'BEAR TARGET' : isBullish ? 'INVALIDATION' : 'CORE LOW'}</small>
-                <span className="cm-tabular text-[#db8296]">{formatPrice(activeForecast.price_q25)}</span>
-                <small className="cm-tabular">{formatSignedDecimalReturn(activeForecast.return_q25)}</small>
-              </div>
-
-              <div className="cm-quantile-bar-wrap" aria-hidden="true">
-                <div className="cm-quantile-bar-track">
-                  <div className="cm-quantile-bar-fill opacity-75" />
-                  {refTickPct !== null && (
-                    <span
-                      className="cm-quantile-zero-tick"
-                      style={{ left: `${refTickPct}%` }}
-                      title={`Reference ${formatPrice(activeForecast.reference_price)}`}
-                    />
-                  )}
-                  <span className="cm-quantile-median-dot" style={{ left: `${q50Pct}%` }} />
-                </div>
-              </div>
-
-              <div className="cm-quantile-bound cm-quantile-bound--high">
-                <small>{isBullish ? 'BULL TARGET' : isBearish ? 'INVALIDATION' : 'CORE HIGH'}</small>
-                <span className="cm-tabular text-[#74c7a9]">{formatPrice(activeForecast.price_q75)}</span>
-                <small className="cm-tabular">{formatSignedDecimalReturn(activeForecast.return_q75)}</small>
-              </div>
+          ) : (
+            <div className="cm-macro-headline-row" data-testid="lt-hold-zone">
+              <span className="cm-lt-headline cm-display-serif">Hold Zone</span>
+              <span className="cm-macro-zone-sub cm-tabular">
+                {formatPrice(activeForecast.price_q25)} – {formatPrice(activeForecast.price_q75)}
+              </span>
             </div>
-            {activeForecast.invalidation_trigger && (
-              <p className="mt-2 text-xs text-slate-400 cm-tabular" data-testid="lt-invalidation-trigger">
-                {activeForecast.invalidation_trigger}
-              </p>
+          )}
+
+          <div className="cm-lt-subline cm-tabular">
+            <span>
+              Median{' '}
+              <strong className={moveToneClass} data-testid="lt-target-price">
+                {formatPrice(activeForecast.target_price_q50)}
+              </strong>{' '}
+              (<span className={moveToneClass} data-testid="lt-expected-move">
+                {formatSignedPct(activeForecast.expected_return_pct)}
+              </span>)
+            </span>
+            <span>· Spot {formatPrice(activeForecast.reference_price)}</span>
+            {isActiveSignal && invPrice != null ? (
+              <span>· Invalidation {formatPrice(invPrice)}</span>
+            ) : (
+              <span>· No clear edge</span>
             )}
           </div>
         </div>
 
-        {/* Right Column: Scenario Odds + Key Drivers */}
-        <div className="space-y-4 min-w-0">
-          <div className="space-y-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-medium tracking-wider text-slate-300 uppercase">
-                Scenario Odds
-              </span>
-              <span className="text-xs text-slate-300 cm-tabular" data-testid="lt-conviction-readout">
-                {activeForecast.conviction_label} conviction · {Math.round(activeForecast.conviction * 100)}%
-              </span>
+        <div className="cm-macro-summary__range">
+          <div className="cm-weekly-range-head">
+            <span>Core Range (50%)</span>
+            <span className="cm-tabular">
+              {finite(displayAsymmetry) ? `R/R ${displayAsymmetry.toFixed(2)}x · ` : ''}
+              80% Range: {formatPrice(activeForecast.price_q10)} – {formatPrice(activeForecast.price_q90)}
+            </span>
+          </div>
+          <div className="cm-quantile-spectrum">
+            <div className="cm-quantile-bound">
+              <small>{isBearish ? 'BEAR TARGET' : isBullish ? 'INVALIDATION' : 'CORE LOW'}</small>
+              <span className="cm-tabular cm-tone-bad">{formatPrice(activeForecast.price_q25)}</span>
+              <small className="cm-tabular">{formatSignedDecimalReturn(activeForecast.return_q25)}</small>
             </div>
-
-            <div
-              className="flex h-2 w-full overflow-hidden rounded-full bg-white/[0.06]"
-              role="img"
-              aria-label={`Scenario odds: Bullish ${bullPct.toFixed(0)}%, Neutral ${neuPct.toFixed(0)}%, Bearish ${bearPct.toFixed(0)}%`}
-            >
-              <div className="h-full bg-[#74c7a9]/80" style={{ width: `${bullPct}%` }} />
-              <div className="h-full bg-[#dda174]/80" style={{ width: `${neuPct}%` }} />
-              <div className="h-full bg-[#db8296]/80" style={{ width: `${bearPct}%` }} />
-            </div>
-
-            <div className="grid grid-cols-3 gap-2 text-xs cm-tabular">
-              <div>
-                <span className="text-slate-400 block text-xs">Bullish</span>
-                <strong className="text-[#74c7a9] font-medium">{bullPct.toFixed(0)}%</strong>
-              </div>
-              <div className="text-center">
-                <span className="text-slate-400 block text-xs">Neutral</span>
-                <strong className="text-[#dda174] font-medium">{neuPct.toFixed(0)}%</strong>
-              </div>
-              <div className="text-right">
-                <span className="text-slate-400 block text-xs">Bearish</span>
-                <strong className="text-[#db8296] font-medium">{bearPct.toFixed(0)}%</strong>
+            <div className="cm-quantile-bar-wrap" aria-hidden="true">
+              <div className="cm-quantile-bar-track">
+                <div className="cm-quantile-bar-fill opacity-75" />
+                {refTickPct !== null && (
+                  <span
+                    className="cm-quantile-zero-tick"
+                    style={{ left: `${refTickPct}%` }}
+                    title={`Reference ${formatPrice(activeForecast.reference_price)}`}
+                  />
+                )}
+                <span className="cm-quantile-median-dot" style={{ left: `${q50Pct}%` }} />
               </div>
             </div>
-
-            <p className="text-xs text-slate-400">
-              Sideways band: ±{activeForecast.regime_threshold_pct.toFixed(1)}% from spot.
+            <div className="cm-quantile-bound cm-quantile-bound--high">
+              <small>{isBullish ? 'BULL TARGET' : isBearish ? 'INVALIDATION' : 'CORE HIGH'}</small>
+              <span className="cm-tabular cm-tone-good">{formatPrice(activeForecast.price_q75)}</span>
+              <small className="cm-tabular">{formatSignedDecimalReturn(activeForecast.return_q75)}</small>
+            </div>
+          </div>
+          {activeForecast.invalidation_trigger && (
+            <p className="cm-macro-invalidation cm-tabular" data-testid="lt-invalidation-trigger">
+              {activeForecast.invalidation_trigger}
             </p>
+          )}
+        </div>
+
+        <div className="cm-macro-summary__odds">
+          <div className="cm-macro-rating-row">
+            <span className={clsx('cm-consensus-readout', stance.textClass)} data-testid="lt-stance-readout">
+              <span aria-hidden="true">{stance.glyph}</span>
+              <span>{stance.label}</span>
+            </span>
+            <span className="cm-macro-edge-cue" data-testid="lt-edge-cue">
+              {stance.label === 'NEUTRAL' ? 'No clear edge' : 'Active setup'}
+            </span>
           </div>
 
-          {activeForecast.key_drivers.length > 0 && (
-            <div className="border-t border-white/[0.06] pt-3 space-y-2">
-              <span className="text-xs font-medium tracking-wider text-slate-400 uppercase block">
-                Key Market Drivers
-              </span>
-              <div className="space-y-1.5">
-                {activeForecast.key_drivers.slice(0, 4).map((drv) => {
-                  const drvMeta = stanceMeta(drv.direction);
-                  return (
-                    <div key={drv.feature} className="flex items-center justify-between gap-2 text-xs">
-                      <span className="text-slate-200 truncate" title={`${drv.feature} (z=${drv.z_score >= 0 ? '+' : ''}${drv.z_score.toFixed(1)})`}>
-                        {drv.label}
-                      </span>
-                      <span className={clsx('shrink-0 font-medium cm-tabular', drvMeta.textClass)}>
-                        {drvMeta.glyph} {formatSignedDecimalReturn(drv.contribution_return)}
+          <div
+            className="cm-tactical-prob-bar"
+            role="img"
+            aria-label={`Scenario odds: Bullish ${bullPct.toFixed(0)}%, Neutral ${neuPct.toFixed(0)}%, Bearish ${bearPct.toFixed(0)}%`}
+          >
+            <span className="cm-tactical-prob-seg cm-tactical-prob-seg--bull" style={{ flexGrow: Math.max(0.01, bullPct) }} />
+            <span className="cm-tactical-prob-seg cm-tactical-prob-seg--flat" style={{ flexGrow: Math.max(0.01, neuPct) }} />
+            <span className="cm-tactical-prob-seg cm-tactical-prob-seg--bear" style={{ flexGrow: Math.max(0.01, bearPct) }} />
+          </div>
+
+          <div className="cm-macro-odds-meta cm-tabular">
+            <span className="cm-tone-good">Bull {bullPct.toFixed(0)}%</span>
+            <span className="cm-tone-copper">Neu {neuPct.toFixed(0)}%</span>
+            <span className="cm-tone-bad">Bear {bearPct.toFixed(0)}%</span>
+          </div>
+
+          <div className="cm-macro-conviction cm-tabular" data-testid="lt-conviction-readout">
+            {activeForecast.conviction_label} conviction · {Math.round(activeForecast.conviction * 100)}%
+            <small> · ±{activeForecast.regime_threshold_pct.toFixed(1)}% band</small>
+          </div>
+        </div>
+      </div>
+
+      {/* Middle 55% / 45% Split separated by ONE vertical 1px hairline */}
+      <div className="cm-macro-split" data-testid="long-term-macro-scorecard">
+        <div className="cm-macro-split__left">
+          <CopperRadarCard
+            scorecard={data.macro_scorecard}
+            opportunities={commentary?.sections?.opportunities}
+            risks={commentary?.sections?.risks}
+            biasWarning={commentary?.sections?.bias_warning}
+          />
+        </div>
+
+        <div className="cm-macro-split__right">
+          <div className="cm-macro-tables-head">
+            <span className="cm-radar-card__eyebrow">Macro Backdrop</span>
+            <h3>Fundamental Indicators</h3>
+          </div>
+
+          {hasRightTables ? (
+            <div className="cm-macro-tables-stack">
+              {pillarsWithMetrics.map((pillar) => {
+                const pMeta = stanceMeta(pillar.stance);
+                return (
+                  <div key={pillar.key} className="cm-macro-table-group">
+                    <div className="cm-macro-table-group__head">
+                      <span>{pillar.label}</span>
+                      <span className={clsx('cm-tabular', pMeta.textClass)}>
+                        {pMeta.glyph} {pillar.score_pct}/100
                       </span>
                     </div>
-                  );
-                })}
-              </div>
+                    <table className="cm-hairline-table">
+                      <caption className="sr-only">{pillar.label} metrics</caption>
+                      <tbody>
+                        {pillar.metrics.map((metric) => {
+                          const mTone = stanceMeta(metric.signal);
+                          return (
+                            <tr key={metric.name}>
+                              <th scope="row">{metric.name}</th>
+                              <td className="cm-tabular">{metric.formatted_value}</td>
+                              <td className={clsx('cm-hairline-table__sig', mTone.textClass)}>
+                                <span aria-hidden="true">{mTone.glyph}</span> {metric.signal}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                );
+              })}
+
+              {activeForecast.key_drivers.length > 0 && (
+                <div className="cm-macro-table-group">
+                  <div className="cm-macro-table-group__head">
+                    <span>Active Committee Key Drivers</span>
+                    <span className="cm-font-mono">{activeHorizonKey}</span>
+                  </div>
+                  <table className="cm-hairline-table">
+                    <caption className="sr-only">Active committee key drivers</caption>
+                    <thead>
+                      <tr>
+                        <th scope="col">Driver</th>
+                        <th scope="col">Z-Score</th>
+                        <th scope="col">Contrib.</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {activeForecast.key_drivers.map((drv) => {
+                        const drvMeta = stanceMeta(drv.direction);
+                        return (
+                          <tr key={drv.feature}>
+                            <th scope="row" title={drv.feature}>
+                              <span className="cm-driver-label">{drv.label}</span>
+                              {drv.pillar && <small className="cm-driver-pillar">{drv.pillar.replace(/_/g, ' ')}</small>}
+                            </th>
+                            <td className="cm-tabular">
+                              {drv.z_score >= 0 ? '+' : ''}
+                              {drv.z_score.toFixed(2)}σ
+                            </td>
+                            <td className={clsx('cm-tabular cm-hairline-table__sig', drvMeta.textClass)}>
+                              {drvMeta.glyph} {formatSignedDecimalReturn(drv.contribution_return)}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </div>
+          ) : (
+            <p className="cm-macro-empty-note">
+              Detailed pillar indicator rows and active committee drivers will appear once populated in the snapshot.
+            </p>
           )}
         </div>
       </div>
 
-      {/* Macro Backdrop */}
-      {orderedPillars.length > 0 && (
-        <div className="border-t border-white/[0.07] pt-5 space-y-3" data-testid="long-term-macro-scorecard">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <Layers size={14} className="text-[#dda174]" aria-hidden="true" />
-              <h3 className="text-xs font-semibold tracking-wider text-slate-300 uppercase">
-                Macro Backdrop
-              </h3>
-            </div>
-            {scorecard && (
-              <span className={clsx('text-xs font-medium cm-tabular', compositeStance.textClass)}>
-                Overall {compositeStance.glyph} {compositeStance.label}
-              </span>
-            )}
-          </div>
-
-          <div className="cm-metric-grid">
-            {orderedPillars.map((pillar) => {
-              const pMeta = stanceMeta(pillar.stance);
-              return (
-                <div
-                  key={pillar.key}
-                  className="border-t border-white/[0.07] pt-3 space-y-2.5 min-w-0"
-                  data-testid={`macro-pillar-${pillar.key}`}
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <span className="text-xs font-medium text-slate-100">{pillar.label}</span>
-                    <span className={clsx('text-xs font-semibold shrink-0 cm-tabular', pMeta.textClass)}>
-                      {pMeta.glyph} {pillar.score_pct}/100
-                    </span>
-                  </div>
-
-                  <div className="h-1 w-full overflow-hidden rounded-full bg-white/[0.06]" aria-hidden="true">
-                    <div
-                      className={clsx('h-full w-full origin-left rounded-full', pMeta.barColor)}
-                      style={{ transform: `scaleX(${clamp01(pillar.score_pct / 100)})` }}
-                    />
-                  </div>
-
-                  <p className="text-xs leading-relaxed text-slate-400">{pillar.summary}</p>
-
-                  {pillar.metrics.length > 0 && (
-                    <div className="space-y-1 pt-1 border-t border-white/[0.06]">
-                      {pillar.metrics.slice(0, 3).map((m) => {
-                        const mTone = stanceMeta(m.signal);
-                        return (
-                          <div key={m.name} className="flex items-center justify-between gap-2 text-xs">
-                            <span className="text-slate-400 truncate">{m.name}</span>
-                            <span className={clsx('font-medium shrink-0 cm-tabular', mTone.textClass)}>
-                              {m.formatted_value}
-                            </span>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      )}
-
-      {/* Technical Committee, Validation & Data Provenance tucked into native disclosure */}
-      <details className="cm-chart-table" data-testid="lt-technical-details">
+      {/* Technical Committee, Validation & Data Provenance disclosure */}
+      <details className="cm-chart-table cm-macro-disclosure" data-testid="lt-technical-details">
         <summary>Model &amp; backtest details</summary>
         <div className="mt-3 space-y-4">
           <div className="cm-weekly-meta-grid">
@@ -707,42 +661,42 @@ export function LongTermOutlookPanel({
           </div>
 
           {activeValidation && (
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 border-t border-white/[0.06] pt-3 text-xs text-slate-400 cm-tabular">
+            <div className="cm-macro-val-strip cm-tabular">
               <span>
                 Purged WF · {activeValidation.n_folds}F · gap {activeValidation.purge_gap_weeks}w · √
                 {Math.round(activeValidation.annualisation)}
               </span>
-              <span>MAE/Naive <strong className="text-slate-200">{activeValidation.mae_vs_naive_zero.toFixed(3)}</strong></span>
+              <span>MAE/Naive <strong>{activeValidation.mae_vs_naive_zero.toFixed(3)}</strong></span>
               {finite(activeValidation.magnitude_ratio) && (
-                <span>MagR <strong className="text-slate-200">{activeValidation.magnitude_ratio.toFixed(2)}</strong></span>
+                <span>MagR <strong>{activeValidation.magnitude_ratio.toFixed(2)}</strong></span>
               )}
-              <span>Sharpe <strong className="text-slate-200">{activeValidation.sharpe_ratio.toFixed(2)}</strong></span>
+              <span>Sharpe <strong>{activeValidation.sharpe_ratio.toFixed(2)}</strong></span>
               {finite(activeValidation.sized_sharpe_ratio) && (
-                <span>Sized Sh <strong className="text-slate-200">{activeValidation.sized_sharpe_ratio.toFixed(2)}</strong></span>
+                <span>Sized Sh <strong>{activeValidation.sized_sharpe_ratio.toFixed(2)}</strong></span>
               )}
               {finite(activeValidation.crps_skill) && (
-                <span>CRPS <strong className="text-slate-200">{activeValidation.crps_skill >= 0 ? '+' : ''}{(activeValidation.crps_skill * 100).toFixed(1)}%</strong></span>
+                <span>CRPS <strong>{activeValidation.crps_skill >= 0 ? '+' : ''}{(activeValidation.crps_skill * 100).toFixed(1)}%</strong></span>
               )}
               {finite(activeValidation.ccc) && (
-                <span>CCC <strong className="text-slate-200">{activeValidation.ccc >= 0 ? '+' : ''}{activeValidation.ccc.toFixed(2)}</strong></span>
+                <span>CCC <strong>{activeValidation.ccc >= 0 ? '+' : ''}{activeValidation.ccc.toFixed(2)}</strong></span>
               )}
               {finite(activeValidation.scenario_rh40 ?? activeValidation.real_hit_40) && (
-                <span>RH40 <strong className="text-slate-200">{(((activeValidation.scenario_rh40 ?? activeValidation.real_hit_40) as number) * 100).toFixed(0)}%</strong></span>
+                <span>RH40 <strong>{(((activeValidation.scenario_rh40 ?? activeValidation.real_hit_40) as number) * 100).toFixed(0)}%</strong></span>
               )}
               {finite(activeValidation.delta_cer_bps) && (
-                <span>ΔCER <strong className="text-slate-200">{activeValidation.delta_cer_bps > 0 ? '+' : ''}{activeValidation.delta_cer_bps.toFixed(0)}bps</strong></span>
+                <span>ΔCER <strong>{activeValidation.delta_cer_bps > 0 ? '+' : ''}{activeValidation.delta_cer_bps.toFixed(0)}bps</strong></span>
               )}
             </div>
           )}
 
           {(data.data_window || data.as_of_date) && (
-            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.06] pt-2 text-xs text-slate-400 cm-tabular">
+            <div className="cm-macro-provenance cm-tabular">
               <span>
                 {data.data_window
                   ? `${data.data_window.start_date ?? '—'} to ${data.data_window.end_date ?? '—'} · ${data.data_window.weekly_bars} weeks (${data.data_window.years_covered.toFixed(1)}y)${data.data_window.fred_macro_enabled ? ' · FRED' : ''}${data.data_window.physical_data_enabled ? ' · LME' : ''}${data.data_window.cot_positioning_enabled ? ' · COT' : ''}`
                   : 'Weekly macro committee'}
               </span>
-              <span>
+              <span className="cm-font-mono">
                 {data.model_version ?? 'lt_committee_v5'}
                 {data.as_of_date ? ` · As of ${data.as_of_date}` : ''}
               </span>
@@ -756,8 +710,10 @@ export function LongTermOutlookPanel({
 
 export function ConnectedLongTermOutlookPanel({
   symbol = DEFAULT_COPPER_SYMBOL,
+  commentary = null,
 }: {
   symbol?: string;
+  commentary?: CommentaryResponse | null;
 }) {
   const { data, isLoading, isError, isFetching, refetch } = useLongTermOutlook(symbol);
   const ltFeed = useMemo(() => ({ longTermOutlook: data ?? null }), [data]);
@@ -765,6 +721,7 @@ export function ConnectedLongTermOutlookPanel({
   return (
     <LongTermOutlookPanel
       data={data}
+      commentary={commentary}
       isLoading={isLoading}
       isError={isError}
       isFetching={isFetching}

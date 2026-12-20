@@ -615,7 +615,7 @@ function setupBrowserStubs() {
   });
 }
 
-describe('OverviewPage unboxed workspace streams, horizon separation & Cuprum integration', () => {
+describe('OverviewPage 4-tab cockpit, horizon separation, Radar & Ask Cuprum integration', () => {
   beforeEach(() => {
     window.localStorage.clear();
     setupBrowserStubs();
@@ -646,7 +646,7 @@ describe('OverviewPage unboxed workspace streams, horizon separation & Cuprum in
     expect(skeleton).toHaveAttribute('data-cm-dashboard-ready', 'false');
   });
 
-  it('enforces honest 5D (√52) primary view without legacy XGBoost drivers, switches interactive SegmentedTabs lenses, and mounts global Cuprum', async () => {
+  it('enforces 5D (√52) primary view without legacy XGBoost drivers, switches all 4 tabs, handles Ask Cuprum & hash deep links', async () => {
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false, staleTime: 60_000 } },
     });
@@ -663,7 +663,7 @@ describe('OverviewPage unboxed workspace streams, horizon separation & Cuprum in
       </QueryClientProvider>,
     );
 
-    // Wait for dashboard ready state + lazy panels
+    // Wait for dashboard ready state
     await waitFor(() => {
       const root = container.querySelector('[data-cm-dashboard-ready="true"]');
       expect(root).not.toBeNull();
@@ -674,78 +674,72 @@ describe('OverviewPage unboxed workspace streams, horizon separation & Cuprum in
     expect(screen.queryByText('T+1 Daily Drivers · XGBoost')).not.toBeInTheDocument();
     expect(container.querySelector('#market-drivers')).not.toBeInTheDocument();
 
-    // Strict 5D vs Market Stress separation + non-causal focus disclosure + Long-Term Outlook
-    expect(screen.getByText('5D Outlook')).toBeInTheDocument();
-    expect(screen.getByText('5-Day Bias & Range')).toBeInTheDocument();
+    // Default tab is 5D Desk — clean 2-row entity header, chart canvas, research brief, single elevated ticket
+    const tablist = screen.getByRole('tablist', { name: 'Workspace desk tabs' });
+    expect(within(tablist).getByRole('tab', { name: '5D Desk' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('heading', { name: 'COMEX Copper' })).toBeVisible();
     expect(screen.getByTestId('tft-5d-bias-headline')).toHaveTextContent('+ BULLISH BIAS');
-    expect(screen.queryByText(/\$4\.64/)).not.toBeInTheDocument();
-    expect(screen.getByText('Market Stress')).toBeInTheDocument();
-    expect(screen.queryByText('T+1 TFT Step 1')).not.toBeInTheDocument();
-    expect(screen.getByText(/Descriptive · Not causal/i)).toBeInTheDocument();
     expect(screen.getByText('Quality Gate Passed')).toBeInTheDocument();
-    expect(screen.getByTestId('news-sentiment-readout')).toHaveTextContent(/▲\s*Bullish/);
-    expect(screen.getByRole('meter', { name: /7-day news sentiment/i })).toHaveAttribute('value', '0.34');
-
-    // Long-Term Outlook (1M / 1Q) lazy surface resolves cleanly
-    const ltPanel = await screen.findByTestId('long-term-outlook-panel', {}, { timeout: 12_000 });
-    expect(ltPanel).toBeInTheDocument();
-    expect(within(ltPanel).getByTestId('lt-target-price')).toHaveTextContent('$4.68');
-    fireEvent.click(within(ltPanel).getByRole('tab', { name: /1 Quarter \(60D\)/i }));
-    expect(within(ltPanel).getByTestId('lt-target-price')).toHaveTextContent('$4.82');
-
-    // Global Cuprum dock mounted via AppShell with synced telemetry context
-    const cuprumStage = await screen.findByTestId('cuprum-companion-stage', {}, { timeout: 12_000 });
-    expect(cuprumStage).toBeInTheDocument();
-
-    // Stream lens SegmentedTabs filtering across views
-    const lensTablist = screen.getByRole('tablist', { name: /Filter dashboard sections/i });
-    expect(lensTablist).toBeInTheDocument();
-
     expect(container.querySelector('#price-forecast')).toBeInTheDocument();
     expect(container.querySelector('#weekly-outlook')).toBeInTheDocument();
     expect(container.querySelector('#model-reliability')).toBeInTheDocument();
-    expect(container.querySelector('#long-term-outlook')).toBeInTheDocument();
-    expect(container.querySelector('#neural-analysis')).toBeInTheDocument();
-    expect(container.querySelector('#news-intelligence')).toBeInTheDocument();
-    expect(container.querySelector('#market-map')).toBeInTheDocument();
-
-    // Switch to 5D Forecast
-    fireEvent.click(within(lensTablist).getByRole('tab', { name: /5D Forecast/i }));
-    expect(container.querySelector('#price-forecast')).toBeInTheDocument();
-    expect(container.querySelector('#weekly-outlook')).toBeInTheDocument();
-    expect(container.querySelector('#long-term-outlook')).toBeInTheDocument();
     expect(container.querySelector('#news-intelligence')).not.toBeInTheDocument();
     expect(container.querySelector('#market-map')).not.toBeInTheDocument();
 
-    // Switch to Long-Term lens
-    fireEvent.click(within(lensTablist).getByRole('tab', { name: /Long-Term/i }));
-    expect(container.querySelector('#long-term-outlook')).toBeInTheDocument();
-    expect(container.querySelector('#price-forecast')).not.toBeInTheDocument();
+    // Cuprum closed by default on workspace; Ask Cuprum prompt pill opens it directly
+    expect(screen.queryByTestId('cuprum-companion-stage')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Ask Cuprum: What's driving copper\?/i }));
+    const cuprumStage = await screen.findByTestId('cuprum-companion-stage', {}, { timeout: 12_000 });
+    expect(cuprumStage).toHaveAttribute('data-minimized', 'false');
 
-    // Switch to Key Signals (5D Model Focus)
-    fireEvent.click(within(lensTablist).getByRole('tab', { name: /Key Signals/i }));
-    expect(container.querySelector('#neural-analysis')).toBeInTheDocument();
+    // Switch to Fundamentals & Macro tab
+    fireEvent.click(within(tablist).getByRole('tab', { name: 'Fundamentals & Macro' }));
+    const ltPanel = await screen.findByTestId('long-term-outlook-panel', {}, { timeout: 12_000 });
+    expect(ltPanel).toBeInTheDocument();
+    expect(within(ltPanel).getByTestId('lt-target-price')).toHaveTextContent('$4.68');
+    expect(screen.getByTestId('copper-radar-card')).toBeInTheDocument();
+    fireEvent.click(within(ltPanel).getByRole('tab', { name: /1 Quarter \(60D\)/i }));
+    expect(within(ltPanel).getByTestId('lt-target-price')).toHaveTextContent('$4.82');
+
+    // Unboxed ModelFocusPanel lives in Fundamentals & Macro with non-causal disclaimer
+    expect(screen.getByText(/Descriptive · Pre-calibration · Not causal/i)).toBeInTheDocument();
     expect(await within(container.querySelector('#neural-analysis') as HTMLElement).findByText('COMEX Warehouse Draws', {}, { timeout: 8_000 })).toBeInTheDocument();
     expect(container.querySelector('#price-forecast')).not.toBeInTheDocument();
 
-    // Switch to News
-    fireEvent.click(within(lensTablist).getByRole('tab', { name: /^News$/i }));
+    // Switch to News & Catalysts tab
+    fireEvent.click(within(tablist).getByRole('tab', { name: 'News & Catalysts' }));
     expect(container.querySelector('#news-intelligence')).toBeInTheDocument();
-    expect(container.querySelector('#market-drivers')).not.toBeInTheDocument();
+    expect(await screen.findByText('COMEX copper stocks decline on tight smelter supply', {}, { timeout: 8_000 })).toBeInTheDocument();
+    expect(screen.getByText('7d Sentiment Index')).toBeVisible();
 
-    // Switch to Market Map
-    fireEvent.click(within(lensTablist).getByRole('tab', { name: /Market Map/i }));
+    // Switch to Market Map tab
+    fireEvent.click(within(tablist).getByRole('tab', { name: 'Market Map' }));
     expect(container.querySelector('#market-map')).toBeInTheDocument();
     expect(container.querySelector('#news-intelligence')).not.toBeInTheDocument();
 
-    // Restore Overview
-    fireEvent.click(within(lensTablist).getByRole('tab', { name: /Overview/i }));
+    // Restore 5D Desk
+    fireEvent.click(within(tablist).getByRole('tab', { name: '5D Desk' }));
     expect(container.querySelector('#price-forecast')).toBeInTheDocument();
-    expect(container.querySelector('#long-term-outlook')).toBeInTheDocument();
-    expect(container.querySelector('#news-intelligence')).toBeInTheDocument();
-    expect(container.querySelector('#market-map')).toBeInTheDocument();
     expect(screen.queryByTestId('har-gjr-stress-readout')).not.toBeInTheDocument();
   }, 25_000);
+
+  it('activates the matching tab when landing via deep-link hash (#long-term-outlook)', async () => {
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: 60_000 } },
+    });
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={['/dashboard#long-term-outlook']}>
+          <OverviewPage />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    const ltPanel = await screen.findByTestId('long-term-outlook-panel', {}, { timeout: 12_000 });
+    expect(ltPanel).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Fundamentals & Macro' })).toHaveAttribute('aria-selected', 'true');
+  }, 15_000);
 
   it('renders the Market Stress readout when volatility_stress is present', async () => {
     vi.mocked(api.fetchTFTAnalysis).mockResolvedValue({
@@ -779,7 +773,8 @@ describe('OverviewPage unboxed workspace streams, horizon separation & Cuprum in
     expect(stressEl).toHaveTextContent(/1\.74× normal/);
     expect(stressEl).toHaveTextContent(/±5\.4% 5D swing/);
     expect(stressEl).toHaveTextContent(/0\.70× size/);
-    expect(screen.getByText('70%')).toBeInTheDocument();
+    expect(within(screen.getByLabelText('Market stress summary')).getByText(/High Stress · 70%/)).toBeInTheDocument();
+    expect(screen.queryByText('5D Bias')).not.toBeInTheDocument();
   }, 15_000);
 
   it('renders RANGE-BOUND / NO CLEAR EDGE and neutral tone when 5D median sits inside the noise band', async () => {
@@ -826,12 +821,11 @@ describe('OverviewPage unboxed workspace streams, horizon separation & Cuprum in
       </QueryClientProvider>,
     );
 
-    expect(await screen.findByText('NO CLEAR EDGE')).toBeInTheDocument();
-    expect(screen.getByTestId('tft-5d-bias-headline')).toHaveTextContent('RANGE-BOUND');
+    const headline = await screen.findByTestId('tft-5d-bias-headline');
+    expect(headline).toHaveTextContent('RANGE-BOUND');
     expect(screen.getByTestId('tft-5d-cone-skew')).toHaveTextContent('Upside Skew 6.37×');
     expect(screen.queryByText('SLIGHT BULLISH')).not.toBeInTheDocument();
-    expect(screen.getByText(/No strong directional edge/i)).toBeInTheDocument();
-    expect(screen.getAllByText(/±2\.8% 5D swing/i).length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByText(/±2\.8% 5D swing/i)).toBeInTheDocument();
     expect(screen.getByText(/1\.00× size/i)).toBeInTheDocument();
   }, 15_000);
 
@@ -882,5 +876,204 @@ describe('OverviewPage unboxed workspace streams, horizon separation & Cuprum in
     expect(callout).toHaveTextContent(/Active Catalyst · Supply Disruption/i);
     expect(callout).toHaveTextContent(/3 sources \/ 24h/i);
     expect(callout).toHaveTextContent(/statistical 5D price cone may understate near-term gap risk/i);
+  }, 15_000);
+
+  it('renders Tactical5DScenarioCard with probabilities, active target, invalidation, and R/R when tactical_5d is enabled', async () => {
+    vi.mocked(api.fetchTFTAnalysis).mockResolvedValue({
+      ...TFT_FIXTURE,
+      tactical_5d: {
+        enabled: true,
+        engine_version: 'tactical_5d_v8',
+        stance: 'BULLISH',
+        signal_active: true,
+        prob_bull: 0.56,
+        prob_range: 0.24,
+        prob_bear: 0.20,
+        primary_scenario_return: 0.032,
+        primary_scenario_price: 4.67,
+        invalidation_return: -0.015,
+        invalidation_price: 4.46,
+        risk_reward_ratio: 2.13,
+        skew_tilt: 0.14,
+      },
+    });
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: 60_000 } },
+    });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={['/dashboard']}>
+          <OverviewPage />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    const tacticalCard = await screen.findByTestId('tactical-5d-scenario-readout');
+    expect(tacticalCard).toHaveTextContent(/5-Day Scenarios:\s*Bullish/i);
+    expect(tacticalCard).toHaveTextContent(/Active Setup/i);
+    expect(tacticalCard).toHaveTextContent(/Bull 56% · Flat 24% · Bear 20%/i);
+    expect(tacticalCard).toHaveTextContent(/Target\+3\.20% \(\$4\.67\)/i);
+    expect(tacticalCard).toHaveTextContent(/Invalidation-1\.50% \(\$4\.46\)/i);
+    expect(tacticalCard).toHaveTextContent(/Risk \/ Reward2\.13×/i);
+    expect(screen.getByTestId('tft-5d-bias-headline')).toHaveTextContent('+ BULLISH SETUP');
+    expect(screen.getByTestId('tft-5d-corridor')).toHaveTextContent(/Bull Target Zone/i);
+    expect(screen.getByTestId('tft-5d-corridor')).toHaveTextContent(/Stop \$4\.46/i);
+  }, 15_000);
+
+  it('unifies Ticket and Chart on Hold Zone when tactical_5d is inactive despite slight positive median', async () => {
+    vi.mocked(api.fetchTFTAnalysis).mockResolvedValue({
+      ...TFT_FIXTURE,
+      direction: 'BULLISH',
+      signal_state: 'STRONG_BULLISH',
+      primary_forecast_return: 0.0048,
+      primary_forecast_q10: -0.0385,
+      primary_forecast_q90: 0.0519,
+      weekly_forecast: {
+        ...TFT_FIXTURE.weekly_forecast!,
+        expected_return: 0.0048,
+        q10_return: -0.0385,
+        q90_return: 0.0519,
+        signal_state: 'STRONG_BULLISH',
+        directional_corridor: null,
+      },
+      prediction: {
+        ...TFT_FIXTURE.prediction!,
+        reference_price: 5.383,
+        reference_price_date: '2026-11-12',
+        weekly_return: 0.0048,
+        weekly_return_q10_calibrated: -0.0385,
+        weekly_return_q90_calibrated: 0.0519,
+        daily_forecasts: Array.from({ length: 5 }, (_, idx) => ({
+          day: idx + 1,
+          forecast_date: `2026-11-${13 + idx}`,
+          daily_return: 0.001,
+          cumulative_return: (idx + 1) * 0.00096,
+          price_median: 5.383 * (1 + (idx + 1) * 0.00096),
+          price_q10: 5.176,
+          price_q90: 5.662,
+          price_q02: 5.05,
+          price_q98: 5.8,
+        })),
+      },
+      tactical_5d: {
+        enabled: true,
+        engine_version: 'tactical_5d_v8',
+        stance: 'RANGE_BOUND',
+        signal_active: false,
+        prob_bull: 0.3738,
+        prob_range: 0.2811,
+        prob_bear: 0.3451,
+      },
+    });
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: 60_000 } },
+    });
+    const { container } = render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={['/dashboard']}>
+          <OverviewPage />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    const headline = await screen.findByTestId('tft-5d-bias-headline');
+    expect(headline).toHaveTextContent('HOLD ZONE');
+    expect(headline).not.toHaveTextContent('BULLISH BIAS');
+    expect(screen.getByTestId('tft-5d-median-drift')).toHaveTextContent('Median +0.48%');
+    expect(screen.getByTestId('tft-5d-corridor')).toHaveTextContent(/Hold Zone \(Q25–Q75\)/i);
+    expect(screen.getByTestId('tft-5d-corridor')).toHaveTextContent(/\$5\.29–\$5\.54/i);
+    const readout = container.querySelector('.cm-chart-readout');
+    expect(readout).toHaveTextContent(/Hold Zone \(Q25–Q75\)/i);
+  }, 15_000);
+
+  it('renders ResearchBriefPanel with structured synthesis, opportunities, risks, and Catalyst Radar v2 status', async () => {
+    vi.mocked(api.fetchCommentary).mockResolvedValue({
+      ...COMMENTARY_FIXTURE,
+      generation_mode: 'ifm_k2',
+      model_name: 'IFM/K2-Horizon-375B-A23B',
+      sections: {
+        synthesis: 'Tightening physical balances support upside skew over the next five sessions.',
+        opportunities: ['LME warehouse drawdowns accelerated for a third straight week.'],
+        risks: ['Stronger US Dollar Index remains the primary macro headwind.'],
+        bias_warning: 'Headline momentum is elevated ahead of macro data.',
+      },
+    });
+    vi.mocked(api.fetchSentimentSummary).mockResolvedValue({
+      ...SENTIMENT_SUMMARY_FIXTURE,
+      catalyst_radar: {
+        status: 'WATCH',
+        cone_override_warning: false,
+        dominant_cluster: {
+          event_type: 'mine_disruption',
+          label: 'Mine Disruption',
+          direction: 'BULLISH',
+          article_count_72h: 3,
+          article_count_24h: 1,
+          distinct_sources: 2,
+          avg_impact: 0.62,
+          max_abs_impact: 0.74,
+          avg_relevance: 0.89,
+          avg_confidence: 0.81,
+          severity_score: 0.64,
+          corroborated: true,
+          latest_published_at: '2026-11-12T09:00:00Z',
+          top_headlines: [],
+        },
+        active_clusters: [],
+        window_hours: 72,
+        active_window_hours: 24,
+        total_high_impact_articles: 3,
+        generated_at: '2026-11-12T10:00:00Z',
+      },
+    });
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: 60_000 } },
+    });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={['/dashboard']}>
+          <OverviewPage />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    const brief = await screen.findByTestId('research-brief-panel');
+    expect(brief).toHaveTextContent(/Tightening physical balances support upside skew/i);
+    expect(brief).toHaveTextContent(/LME warehouse drawdowns accelerated/i);
+    expect(brief).toHaveTextContent(/Stronger US Dollar Index/i);
+    expect(brief).toHaveTextContent(/Headline momentum is elevated/i);
+    expect(brief).toHaveTextContent(/WATCH/i);
+    expect(brief).toHaveTextContent(/Mine Disruption/i);
+    expect(brief).toHaveTextContent(/Severity 64%/i);
+  }, 15_000);
+
+  it('renders bearish 7d sentiment index and contrarian caution inside News & Catalysts tab', async () => {
+    vi.mocked(api.fetchSentimentSummary).mockResolvedValue({
+      ...SENTIMENT_SUMMARY_FIXTURE,
+      index: -0.4,
+      label: 'Bearish',
+      signal_context: {
+        contrarian_caution: true,
+      },
+    });
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: 60_000 } },
+    });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={['/dashboard?tab=news']}>
+          <OverviewPage />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    const telemetryRail = await screen.findByLabelText('Sentiment and catalyst telemetry', {}, { timeout: 10_000 });
+    expect(within(telemetryRail).getByText('-0.40')).toBeVisible();
+    expect(within(telemetryRail).getByText('Bearish')).toBeVisible();
+    expect(within(telemetryRail).getByText(/Contrarian caution/i)).toBeVisible();
   }, 15_000);
 });

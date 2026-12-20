@@ -1,10 +1,12 @@
-import { memo, useCallback, useEffect, useId, useMemo, useState, useSyncExternalStore } from 'react';
+import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Area, CartesianGrid, ComposedChart, Line, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import type { HistoryDataPoint, TFTAnalysisResponse } from '../../types';
+import type { HistoryDataPoint, Tactical5DScenarioBlock, TFTAnalysisResponse } from '../../types';
 import { chartTokens as theme } from '../../design/chart-tokens';
 import { DataTable } from '../../components/ui/DataTable';
 import { ViewState } from '../../components/ui/ViewState';
 import { finite, formatChartDate, formatPrice, formatReturnPct, preparePriceChart, type PriceChartRow } from './chart-data';
+
+import { DESK_COMMAND_EVENT } from '../dashboard/deskCommands';
 
 const HISTORY_WINDOWS = [30, 90, 180] as const;
 type PreparedPriceChart = ReturnType<typeof preparePriceChart>;
@@ -72,9 +74,10 @@ function returnToneClass(value: number | null | undefined): string {
   return value > 0 ? 'text-emerald-300' : 'text-rose-300';
 }
 
-export function PriceTooltip({ active, payload, onActiveRowChange }: {
+export function PriceTooltip({ active, payload, corridorMode, onActiveRowChange }: {
   active?: boolean;
   payload?: Array<{ payload: PriceChartRow }>;
+  corridorMode?: 'bull_target' | 'bear_target' | 'hold_zone';
   onActiveRowChange?: (row: PriceChartRow | null) => void;
 }) {
   const row = payload?.[0]?.payload ?? null;
@@ -86,15 +89,20 @@ export function PriceTooltip({ active, payload, onActiveRowChange }: {
   if (!active || !row) return null;
   const hasConviction = Array.isArray(row.priceConvictionRange) && row.priceConvictionRange.length === 2;
   const hasReturnRange = finite(row.returnQ10) && finite(row.returnQ90);
+  const corridorLabel = corridorMode === 'bull_target'
+    ? 'Bull Zone'
+    : corridorMode === 'bear_target'
+      ? 'Bear Zone'
+      : 'Hold Zone (Q25–Q75)';
   const horizonTag = row.isForecast
     ? (finite(row.day) ? `Day ${row.day} Forecast` : 'Forecast · USD')
     : 'USD / lb';
 
   return (
-    <div className="cm-chart-tooltip w-[min(18.5rem,80vw)] rounded-lg border border-white/10 bg-[#060a11]/94 px-3.5 py-2.5 text-xs text-slate-100 backdrop-blur-md">
+    <div className="cm-chart-tooltip w-[min(18.5rem,80vw)] rounded-lg border border-white/10 bg-[var(--cm-surface)]/95 px-3.5 py-2.5 text-xs text-slate-100 shadow-lg backdrop-blur-md">
       <div className="mb-1.5 grid grid-cols-[6.25rem_minmax(0,1fr)] items-center gap-3 border-b border-white/10 pb-1.5 tabular-nums">
         <p className="font-medium text-slate-100">{formatChartDate(row.date)}</p>
-        <strong className={row.isForecast ? 'text-right font-semibold tracking-wider text-[#8eadde] uppercase' : 'text-right font-semibold tracking-wider text-[#dda174] uppercase'}>
+        <strong className={row.isForecast ? 'text-right font-semibold tracking-wider text-[var(--cm-forecast)] uppercase' : 'text-right font-semibold tracking-wider text-[var(--cm-copper)] uppercase'}>
           {horizonTag}
         </strong>
       </div>
@@ -108,7 +116,12 @@ export function PriceTooltip({ active, payload, onActiveRowChange }: {
                 <span className={returnToneClass(row.cumulativeReturn)}>{formatReturnPct(row.cumulativeReturn)}</span>
               )}
             </div>
-            {hasConviction && (
+            {Array.isArray(row.directionalCorridorRange) && row.directionalCorridorRange.length === 2 && (
+              <p className="text-slate-200 font-medium">
+                {corridorLabel}: {formatPrice(row.directionalCorridorRange[0])} – {formatPrice(row.directionalCorridorRange[1])}
+              </p>
+            )}
+            {hasConviction && corridorMode !== 'hold_zone' && (
               <p className="text-slate-300">
                 50% Core: {formatPrice(row.priceConvictionRange![0])} – {formatPrice(row.priceConvictionRange![1])}
               </p>
@@ -133,9 +146,11 @@ export function PriceTooltip({ active, payload, onActiveRowChange }: {
 const ChartHoverReadout = memo(function ChartHoverReadout({
   store,
   chart,
+  invalidationStopPrice,
 }: {
   store: ChartHoverStore;
   chart: PreparedPriceChart;
+  invalidationStopPrice?: number | null;
 }) {
   const activeRow = useSyncExternalStore(store.subscribe, store.getSnapshot, () => null);
   const forecastRow = activeRow
@@ -160,37 +175,100 @@ const ChartHoverReadout = memo(function ChartHoverReadout({
       ? formatChartDate(forecastRow.date, true)
       : (chart.lastDate ? formatChartDate(chart.lastDate, true) : '—');
 
+  const isHoveringForecast = Boolean(activeRow?.isForecast && forecastRow);
+  const toRet = (px: number) => (finite(chart.refPrice) && chart.refPrice > 0 ? px / chart.refPrice - 1 : null);
+  const isBull = chart.corridorMode === 'bull_target';
+  const isBear = chart.corridorMode === 'bear_target';
+  const isDirectional = isBull || isBear;
+
+  let zoneLabel = '80% Range ';
+  let zonePriceText = forecastRow ? `${formatPrice(forecastRow.priceQ10)} – ${formatPrice(forecastRow.priceQ90)}` : '—';
+  let zoneRetLow: number | null = finite(q10Ret) ? q10Ret : null;
+  let zoneRetHigh: number | null = finite(q90Ret) ? q90Ret : null;
+  let zoneRetTone: string = 'text-slate-400';
+
+  if (forecastRow) {
+    if (isDirectional) {
+      zoneLabel = isBull ? 'Bull Zone ' : 'Bear Zone ';
+      zoneRetTone = returnToneClass(isBull ? 1 : -1);
+      const hoveredRange = isHoveringForecast && Array.isArray(forecastRow.directionalCorridorRange) && forecastRow.directionalCorridorRange.length === 2
+        ? forecastRow.directionalCorridorRange
+        : null;
+      if (hoveredRange && finite(hoveredRange[0]) && finite(hoveredRange[1])) {
+        zonePriceText = `${formatPrice(hoveredRange[0])} – ${formatPrice(hoveredRange[1])}`;
+        zoneRetLow = toRet(hoveredRange[0]);
+        zoneRetHigh = toRet(hoveredRange[1]);
+      } else if (chart.corridorSummary && finite(chart.corridorSummary.zone_low_price) && finite(chart.corridorSummary.zone_high_price)) {
+        zonePriceText = `${formatPrice(chart.corridorSummary.zone_low_price)} – ${formatPrice(chart.corridorSummary.zone_high_price)}`;
+        zoneRetLow = finite(chart.corridorSummary.zone_low_return) ? chart.corridorSummary.zone_low_return : toRet(chart.corridorSummary.zone_low_price);
+        zoneRetHigh = finite(chart.corridorSummary.zone_high_return) ? chart.corridorSummary.zone_high_return : toRet(chart.corridorSummary.zone_high_price);
+      } else if (Array.isArray(forecastRow.directionalCorridorRange) && finite(forecastRow.directionalCorridorRange[0]) && finite(forecastRow.directionalCorridorRange[1])) {
+        zonePriceText = `${formatPrice(forecastRow.directionalCorridorRange[0])} – ${formatPrice(forecastRow.directionalCorridorRange[1])}`;
+        zoneRetLow = toRet(forecastRow.directionalCorridorRange[0]);
+        zoneRetHigh = toRet(forecastRow.directionalCorridorRange[1]);
+      }
+    } else {
+      const hoveredHold = isHoveringForecast && Array.isArray(forecastRow.directionalCorridorRange) && forecastRow.directionalCorridorRange.length === 2
+        ? forecastRow.directionalCorridorRange
+        : (isHoveringForecast && finite(forecastRow.priceQ25) && finite(forecastRow.priceQ75)
+          ? [forecastRow.priceQ25, forecastRow.priceQ75] as [number, number]
+          : null);
+      if (hoveredHold && finite(hoveredHold[0]) && finite(hoveredHold[1])) {
+        zoneLabel = 'Hold Zone (Q25–Q75) ';
+        zonePriceText = `${formatPrice(hoveredHold[0])} – ${formatPrice(hoveredHold[1])}`;
+        zoneRetLow = toRet(hoveredHold[0]);
+        zoneRetHigh = toRet(hoveredHold[1]);
+      } else if (chart.corridorSummary && finite(chart.corridorSummary.hold_low_price) && finite(chart.corridorSummary.hold_high_price)) {
+        zoneLabel = 'Hold Zone (Q25–Q75) ';
+        zonePriceText = `${formatPrice(chart.corridorSummary.hold_low_price)} – ${formatPrice(chart.corridorSummary.hold_high_price)}`;
+        zoneRetLow = finite(chart.corridorSummary.hold_low_return) ? chart.corridorSummary.hold_low_return : toRet(chart.corridorSummary.hold_low_price);
+        zoneRetHigh = finite(chart.corridorSummary.hold_high_return) ? chart.corridorSummary.hold_high_return : toRet(chart.corridorSummary.hold_high_price);
+      } else if (finite(forecastRow.priceQ25) && finite(forecastRow.priceQ75)) {
+        zoneLabel = 'Hold Zone (Q25–Q75) ';
+        zonePriceText = `${formatPrice(forecastRow.priceQ25)} – ${formatPrice(forecastRow.priceQ75)}`;
+        zoneRetLow = toRet(forecastRow.priceQ25);
+        zoneRetHigh = toRet(forecastRow.priceQ75);
+      }
+    }
+  }
+
   return (
-    <div className="mb-2 flex shrink-0 flex-wrap items-center justify-between gap-x-6 gap-y-2 border-b border-white/[0.07] pb-2.5 text-xs tabular-nums">
-      <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
-        <span className="inline-block w-[6.5rem] shrink-0 font-medium text-slate-200">{slotDate}</span>
+    <div className="cm-chart-readout tabular-nums">
+      <div className="cm-chart-readout__left">
+        <span className="cm-chart-readout__date">{slotDate}</span>
         {forecastRow ? (
           <>
-            <span className="inline-block w-[6.5rem] shrink-0 text-[11px] font-semibold tracking-wider text-[#8eadde] uppercase">{horizonTitle}</span>
+            <span className="cm-chart-readout__tag cm-chart-readout__tag--forecast">{horizonTitle}</span>
             {activeRow?.isForecast && (
-              <span className="inline-block min-w-[11rem] shrink-0 text-slate-100">
+              <span className="text-slate-100">
                 Median <strong className="font-semibold text-white">{formatPrice(forecastRow.priceMedian)}</strong>{' '}
                 <span className={returnToneClass(medianRet)}>{formatReturnPct(medianRet)}</span>
               </span>
             )}
             <span className="text-slate-400">
-              80% Range{' '}
-              <span className="text-slate-200">{formatPrice(forecastRow.priceQ10)} – {formatPrice(forecastRow.priceQ90)}</span>
-              {finite(q10Ret) && finite(q90Ret) && (
-                <span className="ml-1.5 text-slate-400">({formatReturnPct(q10Ret)} to {formatReturnPct(q90Ret)})</span>
+              {zoneLabel}
+              <span className="text-slate-200">{zonePriceText}</span>
+              {finite(zoneRetLow) && finite(zoneRetHigh) && (
+                <span className={isDirectional ? zoneRetTone : 'ml-1.5 text-slate-400'}>
+                  {' '}({formatReturnPct(zoneRetLow)} to {formatReturnPct(zoneRetHigh)})
+                </span>
+              )}
+              {isDirectional && finite(invalidationStopPrice) && (
+                <>
+                  {' · '}
+                  <span className="text-rose-300">Stop {formatPrice(invalidationStopPrice)}</span>
+                </>
               )}
             </span>
           </>
         ) : activeRow ? (
-          <span className="inline-block min-w-[11rem] shrink-0 text-slate-100">
+          <span className="text-slate-100">
             Close <strong className="font-semibold text-white">{formatPrice(activeRow.price)}</strong>
           </span>
         ) : (
           <>
-            <span className="inline-block w-[6.5rem] shrink-0 text-[11px] font-semibold tracking-wider text-[#dda174] uppercase">
-              Last Close
-            </span>
-            <span className="inline-block min-w-[11rem] shrink-0 font-semibold text-white">{formatPrice(chart.lastPrice)}</span>
+            <span className="cm-chart-readout__tag cm-chart-readout__tag--copper">Last Close</span>
+            <span className="font-semibold text-white">{formatPrice(chart.lastPrice)}</span>
             <span className="text-slate-400">
               {chart.degraded ? '5D forecast unavailable' : 'Historical closes only'}
             </span>
@@ -200,8 +278,8 @@ const ChartHoverReadout = memo(function ChartHoverReadout({
 
       {/* Next-day diagnostic kept distinct from the 5D horizon */}
       {chart.hasForecast && (chart.t1Impulse || finite(chart.t1Return)) && (
-        <div className="flex items-center gap-2 border-l border-white/10 pl-3.5 text-[11px]">
-          <span className="tracking-wider text-slate-400 uppercase">Next Day</span>
+        <div className="cm-chart-readout__t1">
+          <span className="text-slate-400 uppercase tracking-wider">Next Day</span>
           <span className={`font-semibold tracking-wide ${impulseToneClass(chart.t1Impulse)}`}>
             {chart.t1Impulse ?? 'NEUTRAL'}
             {finite(chart.t1Return) ? ` ${formatReturnPct(chart.t1Return)}` : ''}
@@ -212,10 +290,20 @@ const ChartHoverReadout = memo(function ChartHoverReadout({
   );
 });
 
-const ChartDataDisclosure = memo(function ChartDataDisclosure({ rows }: { rows: PriceChartRow[] }) {
+const ChartDataDisclosure = memo(function ChartDataDisclosure({
+  rows,
+  detailsRef,
+}: {
+  rows: PriceChartRow[];
+  detailsRef: React.RefObject<HTMLDetailsElement>;
+}) {
   const [tableOpen, setTableOpen] = useState(false);
   return (
-    <details className="cm-chart-table" onToggle={event => setTableOpen(event.currentTarget.open)}>
+    <details
+      ref={detailsRef}
+      className="cm-chart-table"
+      onToggle={event => setTableOpen(event.currentTarget.open)}
+    >
       <summary>View chart data</summary>
       {tableOpen && (
         <DataTable caption="Values in USD for the selected historical window and available daily forecast. Hidden chart series remain in this table.">
@@ -248,25 +336,77 @@ const ChartDataDisclosure = memo(function ChartDataDisclosure({ rows }: { rows: 
   );
 });
 
-export const PriceForecastChart = memo(function PriceForecastChart({ history, forecast, historyError }: {
-  history: HistoryDataPoint[]; forecast: TFTAnalysisResponse | null; historyError?: boolean; forecastError?: boolean;
+export const PriceForecastChart = memo(function PriceForecastChart({
+  history,
+  forecast,
+  historyError,
+  tactical5d,
+  referenceDate,
+}: {
+  history: HistoryDataPoint[];
+  forecast: TFTAnalysisResponse | null;
+  historyError?: boolean;
+  forecastError?: boolean;
+  tactical5d?: Tactical5DScenarioBlock | null;
+  referenceDate?: string | null;
 }) {
   const id = useId();
   const uid = id.replace(/:/g, '');
+  const detailsRef = useRef<HTMLDetailsElement>(null);
   const reducedMotion = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
   const [count, setCount] = useState(30);
   const [medianVisible, setMedianVisible] = useState(true);
-  const [rangeVisible, setRangeVisible] = useState(true);
-  const chart = useMemo(() => preparePriceChart(history, forecast, count), [history, forecast, count]);
+  const [riskConeVisible, setRiskConeVisible] = useState(false);
+  const [stopVisible, setStopVisible] = useState(true);
+  const chart = useMemo(() => preparePriceChart(history, forecast, count, tactical5d), [history, forecast, count, tactical5d]);
   const [animateSeries, setAnimateSeries] = useState(true);
   const hoverStore = useMemo(createHoverStore, []);
-  const yDecimals = chart.domain[1] - chart.domain[0] < 0.08 ? 3 : 2;
+
+  // Listen to global command palette events for chart window & data table
+  useEffect(() => {
+    const onCommand = (event: Event) => {
+      const detail = (event as CustomEvent<{ type?: string; value?: number }>).detail;
+      if (!detail) return;
+      if (detail.type === 'window' && (detail.value === 30 || detail.value === 90 || detail.value === 180)) {
+        setAnimateSeries(false);
+        setCount(detail.value);
+      } else if (detail.type === 'chart-data' && detailsRef.current) {
+        detailsRef.current.open = true;
+        detailsRef.current.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }
+    };
+    window.addEventListener(DESK_COMMAND_EVENT, onCommand);
+    return () => window.removeEventListener(DESK_COMMAND_EVENT, onCommand);
+  }, []);
+
+  const isDirectionalActive = chart.hasForecast && (chart.corridorMode === 'bull_target' || chart.corridorMode === 'bear_target');
+  const invalidationStopPrice = isDirectionalActive
+    ? (tactical5d?.enabled && tactical5d.signal_active && finite(tactical5d.invalidation_price)
+      ? tactical5d.invalidation_price
+      : (finite(chart.corridorSummary?.invalidation_price) ? chart.corridorSummary.invalidation_price : null))
+    : null;
+
+  const yDomain = useMemo<[number, number]>(() => {
+    const baseDomain = riskConeVisible ? chart.domain : chart.focusedDomain;
+    let [min, max] = baseDomain;
+    if (stopVisible && invalidationStopPrice != null && finite(chart.lastPrice)) {
+      if (Math.abs(invalidationStopPrice - chart.lastPrice) / chart.lastPrice <= 0.25) {
+        min = Math.min(min, invalidationStopPrice);
+        max = Math.max(max, invalidationStopPrice);
+      }
+      const pad = (max - min) * 0.06;
+      if (pad > 0 && (min < baseDomain[0] || max > baseDomain[1])) {
+        return [min - pad, max + pad];
+      }
+    }
+    return [min, max];
+  }, [chart.domain, chart.focusedDomain, chart.lastPrice, invalidationStopPrice, riskConeVisible, stopVisible]);
+
+  const yDecimals = yDomain[1] - yDomain[0] < 0.08 ? 3 : 2;
   const horizonDate = chart.horizonRow?.date;
   const forecastCount = chart.rows.filter(r => r.isForecast).length;
   const animateActive = !reducedMotion && animateSeries;
 
-  // Draw the entry animation once — including the moment the forecast lands —
-  // then let refreshes redraw in place without synchronous useLayoutEffect thrashing.
   useEffect(() => {
     if (!animateSeries || chart.rows.length === 0) return;
     const delay = chart.hasForecast ? 1600 : 2500;
@@ -286,8 +426,8 @@ export const PriceForecastChart = memo(function PriceForecastChart({ history, fo
     }
     return (
       <g key={`bridge-${payload.date}`}>
-        <circle cx={cx} cy={cy} r={6.5} fill="rgba(221, 161, 116, 0.22)" />
-        <circle cx={cx} cy={cy} r={3.5} fill="#dda174" stroke="#060a11" strokeWidth={1.5} />
+        <circle cx={cx} cy={cy} r={6} fill="rgba(226, 154, 95, 0.22)" />
+        <circle cx={cx} cy={cy} r={3.5} fill="#e29a5f" stroke="#06090f" strokeWidth={1.5} />
       </g>
     );
   }, [chart.hasForecast, chart.lastDate]);
@@ -299,8 +439,8 @@ export const PriceForecastChart = memo(function PriceForecastChart({ history, fo
     }
     return (
       <g key={`horizon-${payload.date}`}>
-        <circle cx={cx} cy={cy} r={8} fill="rgba(142, 173, 222, 0.2)" />
-        <circle cx={cx} cy={cy} r={4} fill="#8eadde" stroke="#060a11" strokeWidth={1.75} />
+        <circle cx={cx} cy={cy} r={7.5} fill="rgba(110, 168, 254, 0.2)" />
+        <circle cx={cx} cy={cy} r={4} fill="#6ea8fe" stroke="#06090f" strokeWidth={1.75} />
       </g>
     );
   }, [horizonDate]);
@@ -328,18 +468,12 @@ export const PriceForecastChart = memo(function PriceForecastChart({ history, fo
   }
 
   return (
-    <div className="cm-price-chart">
-      {/* Corner reticle accents for precision observatory coordinate framing */}
-      <span className="cm-reticle cm-reticle--tl" aria-hidden="true">+</span>
-      <span className="cm-reticle cm-reticle--tr" aria-hidden="true">+</span>
-      <span className="cm-reticle cm-reticle--bl" aria-hidden="true">+</span>
-      <span className="cm-reticle cm-reticle--br" aria-hidden="true">+</span>
-
-      {/* Window selector & series legend */}
-      <div className="cm-chart-toolbar cm-chart-telemetry-bar">
-        <div className="cm-telemetry-segment cm-telemetry-segment--window">
+    <div className="cm-price-chart cm-price-chart--legend">
+      {/* Single unified 38px Robinhood Legend-style toolbar */}
+      <div className="cm-chart-legend-bar">
+        <div className="cm-chart-toolbar">
           <fieldset className="cm-chart-window">
-            <legend>WINDOW</legend>
+            <legend className="sr-only">History window</legend>
             <div className="cm-chart-window-options">
               {HISTORY_WINDOWS.map(size => (
                 <button
@@ -358,28 +492,42 @@ export const PriceForecastChart = memo(function PriceForecastChart({ history, fo
             </div>
           </fieldset>
         </div>
-      </div>
 
-      <div className="cm-chart-legend" role="group" aria-label="Chart series">
-        <button
-          type="button"
-          aria-pressed={medianVisible}
-          disabled={!chart.hasForecast}
-          onClick={() => setMedianVisible(value => !value)}
-        >
-          <i className="cm-chart-key cm-chart-key--median cm-laser-indicator cm-laser-indicator--median" aria-hidden="true" />
-          Forecast median
-        </button>
-        <button
-          type="button"
-          aria-pressed={rangeVisible}
-          disabled={!chart.hasForecast}
-          title="Outer 80% range and inner 50% core band"
-          onClick={() => setRangeVisible(value => !value)}
-        >
-          <i className="cm-chart-key cm-chart-key--range cm-laser-indicator cm-laser-indicator--range" aria-hidden="true" />
-          80% range
-        </button>
+        <div className="cm-chart-legend" role="group" aria-label="Chart series">
+          <button
+            type="button"
+            aria-pressed={medianVisible}
+            disabled={!chart.hasForecast}
+            onClick={() => setMedianVisible(value => !value)}
+          >
+            <i className="cm-chart-key cm-chart-key--median" aria-hidden="true" />
+            Forecast median
+          </button>
+          <button
+            type="button"
+            aria-pressed={riskConeVisible}
+            disabled={!chart.hasForecast}
+            title="Show outer Q10–Q90 risk cone and symmetric Q25–Q75 core band"
+            onClick={() => setRiskConeVisible(value => !value)}
+          >
+            <i className="cm-chart-key cm-chart-key--range" aria-hidden="true" />
+            80% Risk Cone
+          </button>
+          {invalidationStopPrice != null && (
+            <button
+              type="button"
+              aria-pressed={stopVisible}
+              title="Toggle opposite-side invalidation Stop line"
+              onClick={() => setStopVisible(value => !value)}
+            >
+              <i className="cm-chart-key cm-chart-key--stop" aria-hidden="true" />
+              Stop
+            </button>
+          )}
+          {referenceDate && (
+            <span className="cm-chart-asof cm-tabular">As of {referenceDate}</span>
+          )}
+        </div>
       </div>
 
       <div
@@ -388,46 +536,58 @@ export const PriceForecastChart = memo(function PriceForecastChart({ history, fo
         aria-label="Copper historical prices and daily forecast"
         aria-describedby={`${id}-help`}
       >
-        <ChartHoverReadout store={hoverStore} chart={chart} />
+        <ChartHoverReadout store={hoverStore} chart={chart} invalidationStopPrice={invalidationStopPrice} />
 
         <div className="min-h-0 w-full flex-1">
           <ResponsiveContainer width="100%" height="100%" debounce={60}>
             <ComposedChart
               accessibilityLayer
               data={chart.rows}
-              margin={{ top: 22, right: 8, left: 0, bottom: 4 }}
+              margin={{ top: 14, right: 8, left: 0, bottom: 2 }}
               onMouseMove={handleChartMouseMove}
               onMouseLeave={handleChartMouseLeave}
             >
               <defs>
                 <linearGradient id={`${uid}-copper-area`} x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor="#dda174" stopOpacity={0.2} />
-                  <stop offset="65%" stopColor="#dda174" stopOpacity={0.04} />
-                  <stop offset="100%" stopColor="#dda174" stopOpacity={0} />
+                  <stop offset="0%" stopColor="#e29a5f" stopOpacity={0.22} />
+                  <stop offset="65%" stopColor="#e29a5f" stopOpacity={0.04} />
+                  <stop offset="100%" stopColor="#e29a5f" stopOpacity={0} />
                 </linearGradient>
                 <linearGradient id={`${uid}-fan-outer`} x1="0" y1="0" x2="1" y2="0">
-                  <stop offset="0%" stopColor="#8eadde" stopOpacity={0.05} />
-                  <stop offset="100%" stopColor="#8eadde" stopOpacity={0.13} />
+                  <stop offset="0%" stopColor="#6ea8fe" stopOpacity={0.03} />
+                  <stop offset="100%" stopColor="#6ea8fe" stopOpacity={0.08} />
                 </linearGradient>
                 <linearGradient id={`${uid}-fan-inner`} x1="0" y1="0" x2="1" y2="0">
-                  <stop offset="0%" stopColor="#8eadde" stopOpacity={0.11} />
-                  <stop offset="100%" stopColor="#8eadde" stopOpacity={0.23} />
+                  <stop offset="0%" stopColor="#6ea8fe" stopOpacity={0.08} />
+                  <stop offset="100%" stopColor="#6ea8fe" stopOpacity={0.16} />
+                </linearGradient>
+                <linearGradient id={`${uid}-corridor-bull`} x1="0" y1="0" x2="1" y2="0">
+                  <stop offset="0%" stopColor="#34d399" stopOpacity={0.20} />
+                  <stop offset="100%" stopColor="#34d399" stopOpacity={0.42} />
+                </linearGradient>
+                <linearGradient id={`${uid}-corridor-bear`} x1="0" y1="0" x2="1" y2="0">
+                  <stop offset="0%" stopColor="#f47286" stopOpacity={0.20} />
+                  <stop offset="100%" stopColor="#f47286" stopOpacity={0.42} />
+                </linearGradient>
+                <linearGradient id={`${uid}-corridor-hold`} x1="0" y1="0" x2="1" y2="0">
+                  <stop offset="0%" stopColor="#e29a5f" stopOpacity={0.10} />
+                  <stop offset="100%" stopColor="#e29a5f" stopOpacity={0.22} />
                 </linearGradient>
               </defs>
 
-              <CartesianGrid stroke="rgba(142, 173, 222, 0.06)" vertical={false} strokeDasharray="3 6" />
+              <CartesianGrid stroke="rgba(142, 155, 176, 0.08)" vertical={false} strokeDasharray="3 6" />
               <XAxis
                 dataKey="date"
                 tick={{ fill: theme.text, fontSize: 11 }}
                 tickFormatter={value => formatChartDate(value, true)}
                 axisLine={false}
                 tickLine={false}
-                minTickGap={30}
+                minTickGap={32}
                 interval="preserveStartEnd"
               />
               <YAxis
                 orientation="right"
-                domain={chart.domain}
+                domain={yDomain}
                 tick={{ fill: theme.text, fontSize: 11 }}
                 axisLine={false}
                 tickLine={false}
@@ -435,27 +595,27 @@ export const PriceForecastChart = memo(function PriceForecastChart({ history, fo
                 width={62}
               />
               <Tooltip
-                cursor={{ stroke: 'rgba(221, 161, 116, 0.4)', strokeWidth: 1, strokeDasharray: '3 3' }}
-                content={<PriceTooltip onActiveRowChange={hoverStore.set} />}
+                cursor={{ stroke: 'rgba(226, 154, 95, 0.4)', strokeWidth: 1, strokeDasharray: '3 3' }}
+                content={<PriceTooltip corridorMode={chart.corridorMode} onActiveRowChange={hoverStore.set} />}
                 isAnimationActive={false}
                 wrapperStyle={{ zIndex: 20, pointerEvents: 'none' }}
               />
 
-              {/* Historical close curve & subtle gradient fill */}
+              {/* Historical close curve */}
               <Area
                 isAnimationActive={animateActive}
                 type="linear"
                 dataKey="price"
                 stroke={theme.copper}
                 fill={`url(#${uid}-copper-area)`}
-                strokeWidth={2.2}
+                strokeWidth={2}
                 dot={renderBridgeDot}
-                activeDot={{ r: 4.5, fill: '#dda174', stroke: '#060a11', strokeWidth: 2 }}
+                activeDot={{ r: 4.5, fill: '#e29a5f', stroke: '#06090f', strokeWidth: 2 }}
                 connectNulls={false}
               />
 
-              {/* Outer Q10–Q90 & inner Q25–Q75 quantile envelopes */}
-              {rangeVisible && (
+              {/* Optional outer Q10–Q90 & symmetric Q25–Q75 risk envelopes (hidden by default) */}
+              {riskConeVisible && (
                 <>
                   <Area
                     isAnimationActive={false}
@@ -493,35 +653,72 @@ export const PriceForecastChart = memo(function PriceForecastChart({ history, fo
                 </>
               )}
 
+              {/* Primary LT-style 5D Directional Quantile Corridor (always shown when forecast is active) */}
+              {chart.hasForecast && (
+                <Area
+                  isAnimationActive={false}
+                  type="linear"
+                  dataKey="directionalCorridorRange"
+                  stroke={
+                    chart.corridorMode === 'bull_target'
+                      ? '#34d399'
+                      : chart.corridorMode === 'bear_target'
+                        ? '#f47286'
+                        : '#e29a5f'
+                  }
+                  strokeWidth={chart.corridorMode === 'hold_zone' ? 1.15 : 1.35}
+                  strokeOpacity={chart.corridorMode === 'hold_zone' ? 0.55 : 0.9}
+                  fill={`url(#${uid}-corridor-${chart.corridorMode === 'bull_target' ? 'bull' : chart.corridorMode === 'bear_target' ? 'bear' : 'hold'})`}
+                  connectNulls={false}
+                  tooltipType="none"
+                />
+              )}
+
               {/* Crisp Q50 median trajectory */}
               {medianVisible && (
                 <Line
                   isAnimationActive={animateActive}
                   type="linear"
                   dataKey="priceMedian"
-                  stroke="#8eadde"
-                  strokeWidth={2.4}
+                  stroke="#6ea8fe"
+                  strokeWidth={2.2}
                   strokeDasharray="5 3"
                   dot={renderHorizonDot}
-                  activeDot={{ r: 5, fill: '#8eadde', stroke: '#060a11', strokeWidth: 2 }}
+                  activeDot={{ r: 5, fill: '#6ea8fe', stroke: '#06090f', strokeWidth: 2 }}
                   connectNulls={false}
+                />
+              )}
+
+              {/* Opposite-side thin invalidation Stop line on active directional days */}
+              {stopVisible && invalidationStopPrice != null && (
+                <ReferenceLine
+                  y={invalidationStopPrice}
+                  stroke="rgba(244, 114, 134, 0.65)"
+                  strokeWidth={1}
+                  strokeDasharray="3 4"
+                  label={{
+                    value: `Stop $${invalidationStopPrice.toFixed(2)}`,
+                    position: chart.corridorMode === 'bear_target' ? 'insideTopLeft' : 'insideBottomLeft',
+                    fill: '#f47286',
+                    fontSize: 10,
+                  }}
                 />
               )}
 
               {chart.hasForecast && (
                 <ReferenceLine
                   x={chart.lastDate}
-                  stroke="rgba(221, 161, 116, 0.38)"
+                  stroke="rgba(226, 154, 95, 0.36)"
                   strokeDasharray="3 4"
-                  label={{ value: 'Last close', position: 'insideBottomLeft', fill: '#dda174', fontSize: 11 }}
+                  label={{ value: 'Last close', position: 'insideBottomLeft', fill: '#e29a5f', fontSize: 10 }}
                 />
               )}
               {chart.hasForecast && forecastCount >= 3 && horizonDate && (
                 <ReferenceLine
                   x={horizonDate}
-                  stroke="rgba(142, 173, 222, 0.28)"
+                  stroke="rgba(110, 168, 254, 0.28)"
                   strokeDasharray="2 4"
-                  label={{ value: '5D', position: 'insideTopRight', fill: '#8eadde', fontSize: 11 }}
+                  label={{ value: '5D', position: 'insideTopRight', fill: '#6ea8fe', fontSize: 10 }}
                 />
               )}
             </ComposedChart>
@@ -529,13 +726,14 @@ export const PriceForecastChart = memo(function PriceForecastChart({ history, fo
         </div>
       </div>
 
-      <p id={`${id}-help`} className="cm-chart-note cm-telemetry-note">
-        <span>
-          Inner band shows the 50% core; outer band shows the 80% likely range. Prices can move outside either band.
-        </span>
-      </p>
-
-      <ChartDataDisclosure rows={chart.rows} />
+      <div className="cm-chart-footer">
+        <p id={`${id}-help`} className="cm-chart-note">
+          {isDirectionalActive
+            ? 'Showing the active one-sided target corridor and opposite-side Stop. Toggle 80% Risk Cone for the full Q10–Q90 range.'
+            : 'Showing the calm Hold Zone (Q25–Q75). Toggle 80% Risk Cone for the full Q10–Q90 range.'}
+        </p>
+        <ChartDataDisclosure rows={chart.rows} detailsRef={detailsRef} />
+      </div>
     </div>
   );
 });

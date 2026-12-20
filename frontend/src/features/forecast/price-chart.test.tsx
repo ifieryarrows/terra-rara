@@ -5,7 +5,7 @@ import userEvent from '@testing-library/user-event';
 import '@testing-library/jest-dom/vitest';
 import { afterEach, expect, it, vi } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
-import type { HistoryDataPoint, TFTAnalysisResponse } from '../../types';
+import type { HistoryDataPoint, Tactical5DScenarioBlock, TFTAnalysisResponse } from '../../types';
 import { preparePriceChart } from './chart-data';
 import { PriceForecastChart, PriceTooltip } from './PriceForecastChart';
 import { ModelReliability } from './ModelReliability';
@@ -105,7 +105,7 @@ it('lets readers change periods and series and inspect all available table value
 it('labels historical-only, unavailable and loading failures without inventing forecast values', () => {
   const { rerender } = render(<PriceForecastChart history={history} forecast={null}/>);
   expect(screen.getByRole('button', { name: 'Forecast median' })).toBeDisabled();
-  expect(screen.getByRole('button', { name: '80% range' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: '80% Risk Cone' })).toBeDisabled();
   rerender(<PriceForecastChart history={[]} forecast={null} historyError/>);
   expect(screen.getByRole('alert')).toHaveTextContent('Price history could not be loaded');
   rerender(<PriceForecastChart history={[]} forecast={null}/>);
@@ -148,4 +148,107 @@ it('renders complete reliability telemetry including Sharpe, PI80, and gate stat
   expect(screen.getByText('0.84')).toBeVisible();
   expect(screen.queryByText('RMSE / MAE')).not.toBeInTheDocument();
   expect(screen.getAllByText('VR 0.92').length).toBeGreaterThanOrEqual(1);
+});
+
+it('hides the 80% Risk Cone by default and keeps focusedDomain tighter than full Q10-Q90 domain', async () => {
+  const user = userEvent.setup();
+  const wideForecast = {
+    direction: 'NEUTRAL',
+    primary_forecast_return: 0.004,
+    primary_forecast_q10: -0.09,
+    primary_forecast_q90: 0.10,
+    prediction: {
+      reference_price: 4.099,
+      reference_price_date: history[99].date,
+      weekly_return: 0.004,
+      daily_forecasts: [
+        { day: 5, forecast_date: '2026-04-17', cumulative_return: 0.004, price_median: 4.115, price_q10: 3.73, price_q90: 4.51 },
+      ],
+    },
+  } as TFTAnalysisResponse;
+
+  const chart = preparePriceChart(history, wideForecast, 30);
+  expect(chart.focusedDomain[0]).toBeGreaterThan(chart.domain[0]);
+  expect(chart.focusedDomain[1]).toBeLessThan(chart.domain[1]);
+
+  render(<PriceForecastChart history={history} forecast={wideForecast} />);
+  const coneBtn = screen.getByRole('button', { name: '80% Risk Cone' });
+  expect(coneBtn).toHaveAttribute('aria-pressed', 'false');
+  await user.click(coneBtn);
+  expect(coneBtn).toHaveAttribute('aria-pressed', 'true');
+});
+
+it('shows explicit Hold Zone (Q25–Q75) readout without Stop button on Hold Zone days', () => {
+  const holdForecast = {
+    direction: 'NEUTRAL',
+    primary_forecast_return: 0.003,
+    primary_forecast_q10: -0.03,
+    primary_forecast_q90: 0.036,
+    prediction: {
+      reference_price: 4.099,
+      reference_price_date: history[99].date,
+      weekly_return: 0.003,
+      daily_forecasts: [
+        { day: 5, forecast_date: '2026-04-17', cumulative_return: 0.003, price_median: 4.111, price_q10: 3.976, price_q90: 4.247 },
+      ],
+    },
+  } as TFTAnalysisResponse;
+
+  const { container } = render(<PriceForecastChart history={history} forecast={holdForecast} />);
+  const readout = container.querySelector('.cm-chart-readout') as HTMLElement;
+  expect(within(readout).getByText(/Hold Zone \(Q25–Q75\)/)).toBeVisible();
+  expect(within(readout).queryByText(/80% Range/)).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Stop' })).not.toBeInTheDocument();
+});
+
+it('renders one-sided Bull/Bear directional corridor and Stop toggle on active tactical days', () => {
+  const baseForecast = {
+    direction: 'BULLISH',
+    primary_forecast_return: 0.025,
+    primary_forecast_q10: -0.015,
+    primary_forecast_q90: 0.065,
+    prediction: {
+      reference_price: 4.099,
+      reference_price_date: history[99].date,
+      weekly_return: 0.025,
+      daily_forecasts: [
+        { day: 5, forecast_date: '2026-04-17', cumulative_return: 0.025, price_median: 4.2015, price_q10: 4.038, price_q90: 4.365 },
+      ],
+    },
+  } as TFTAnalysisResponse;
+
+  const bullTac: Tactical5DScenarioBlock = {
+    enabled: true,
+    signal_active: true,
+    stance: 'BULLISH',
+    primary_scenario_price: 4.31,
+    invalidation_price: 4.06,
+  };
+  const bullChart = preparePriceChart(history, baseForecast, 30, bullTac);
+  expect(bullChart.corridorMode).toBe('bull_target');
+  expect(bullChart.horizonRow!.directionalCorridorRange![0]).toBeGreaterThan(bullChart.horizonRow!.priceMedian!);
+  expect(bullChart.horizonRow!.directionalCorridorRange![1]).toBeGreaterThan(bullChart.horizonRow!.directionalCorridorRange![0]);
+
+  const { rerender } = render(<PriceForecastChart history={history} forecast={baseForecast} tactical5d={bullTac} />);
+  expect(screen.getByText(/Bull Zone/)).toBeVisible();
+  expect(screen.getByText(/Stop \$4\.0600/)).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Stop' })).toHaveAttribute('aria-pressed', 'true');
+  expect(screen.queryByRole('button', { name: 'Levels' })).not.toBeInTheDocument();
+
+  const bearTac: Tactical5DScenarioBlock = {
+    enabled: true,
+    signal_active: true,
+    stance: 'BEARISH',
+    primary_scenario_price: 3.99,
+    invalidation_price: 4.28,
+  };
+  const bearChart = preparePriceChart(history, baseForecast, 30, bearTac);
+  expect(bearChart.corridorMode).toBe('bear_target');
+  expect(bearChart.horizonRow!.directionalCorridorRange![1]).toBeLessThan(bearChart.horizonRow!.priceMedian!);
+  expect(bearChart.horizonRow!.directionalCorridorRange![0]).toBeLessThan(bearChart.horizonRow!.directionalCorridorRange![1]);
+
+  rerender(<PriceForecastChart history={history} forecast={baseForecast} tactical5d={bearTac} />);
+  expect(screen.getByText(/Bear Zone/)).toBeVisible();
+  expect(screen.getByText(/Stop \$4\.2800/)).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Stop' })).toHaveAttribute('aria-pressed', 'true');
 });
