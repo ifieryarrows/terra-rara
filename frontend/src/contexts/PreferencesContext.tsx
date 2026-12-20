@@ -134,13 +134,15 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
     applyLocaleToDocument(locale);
     if (!isLocaleLoaded(locale)) {
       let active = true;
-      void loadLocale(locale).then(() => {
-        if (active) {
-          startTransition(() => {
-            setCatalogTick((v) => v + 1);
-          });
-        }
-      });
+      void loadLocale(locale)
+        .then(() => {
+          if (active) {
+            startTransition(() => {
+              setCatalogTick((v) => v + 1);
+            });
+          }
+        })
+        .catch(() => undefined);
       return () => {
         active = false;
       };
@@ -179,9 +181,11 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
         if (isLocaleLoaded(next)) {
           setLocaleState(next);
         } else {
-          void loadLocale(next).then(() => {
-            startTransition(() => setLocaleState(next));
-          });
+          void loadLocale(next)
+            .then(() => {
+              startTransition(() => setLocaleState(next));
+            })
+            .catch(() => undefined);
         }
       }
     };
@@ -217,11 +221,13 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
       return;
     }
     setLocaleState(next);
-    void loadLocale(next).then(() => {
-      startTransition(() => {
-        setCatalogTick((v) => v + 1);
-      });
-    });
+    void loadLocale(next)
+      .then(() => {
+        startTransition(() => {
+          setCatalogTick((v) => v + 1);
+        });
+      })
+      .catch(() => undefined);
   }, []);
 
   const prefetchLocale = useCallback((next: Locale) => {

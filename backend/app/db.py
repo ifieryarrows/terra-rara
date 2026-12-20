@@ -44,6 +44,7 @@ PRODUCTION_FLOW_AI_COMMENTARY_COLUMNS = (
     ("generation_mode", "VARCHAR(32) DEFAULT 'unknown'", "VARCHAR(32) DEFAULT 'unknown'"),
     ("fallback_reason", "VARCHAR(64)", "VARCHAR(64)"),
     ("attempts_json", "TEXT", "TEXT"),
+    ("translations_json", "TEXT", "TEXT"),
 )
 
 PRODUCTION_FLOW_PIPELINE_COLUMNS = (

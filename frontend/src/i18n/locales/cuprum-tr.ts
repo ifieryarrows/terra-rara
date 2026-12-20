@@ -315,6 +315,13 @@ function joinWithin(parts: string[], budget: number = SPEECH_BUDGET): string {
   return speech;
 }
 
+function formatListTr(items: readonly string[]): string {
+  if (items.length === 0) return '';
+  if (items.length === 1) return items[0];
+  if (items.length === 2) return `${items[0]} ve ${items[1]}`;
+  return `${items.slice(0, -1).join(', ')} ve ${items[items.length - 1]}`;
+}
+
 function fmtPctTr(value: number): string {
   return `%${formatNumber('tr', value, 1, { useGrouping: false })}`;
 }
@@ -552,6 +559,7 @@ function composeReplyTr(
       return joinWithin(parts);
     }
     case 'sense-worry': {
+      if (ctx.cuprumDaily?.worry_reply) return joinWithin([ctx.cuprumDaily.worry_reply]);
       const knot = b.risks[0] ? `${capitalizeTr(b.risks[0])}.` : '';
       const stressNote =
         b.volStress?.regime === 'HIGH_STRESS'
@@ -649,6 +657,7 @@ function composeReplyTr(
       return joinWithin(parts);
     }
     case 'driver-outlook': {
+      if (ctx.cuprumDaily?.outlook_reply) return joinWithin([ctx.cuprumDaily.outlook_reply]);
       const cast = b.drivers;
       if (cast.length === 0) {
         return 'Yalnızca bu pencereyi görüyorum, içinde yüksek ses yok. Pano konuşunca yine sor.';
@@ -679,10 +688,12 @@ function composeReplyTr(
       return `Görüp durduğum kapı şu: ${door}. Seni içinden itecek değilim.`;
     }
     case 'board-read': {
+      if (ctx.cuprumDaily?.board_read_reply) return joinWithin([ctx.cuprumDaily.board_read_reply]);
       const reading = b.synthesis ?? 'pano uğulduyor ve dinlememi istiyor';
       return `Pano şöyle okunuyor: ${reading}. Kullandığı sayıları görmem; yalnızca biçimini hissederim.`;
     }
     case 'wires': {
+      if (ctx.cuprumDaily?.drivers_reply) return joinWithin([ctx.cuprumDaily.drivers_reply]);
       const cast = b.drivers;
       if (cast.length === 0) {
         return 'Teller şu an sessiz. Teraziyi oynatacak kadar sert çeken bir şey yok.';
@@ -712,13 +723,14 @@ function composeReplyTr(
       return joinWithin(parts);
     }
     case 'long-term': {
+      if (ctx.cuprumDaily?.long_term_reply) return joinWithin([ctx.cuprumDaily.long_term_reply]);
       const lt = b.longTerm;
       if (!lt) {
         return 'Beş günlük uğultuyu duyuyorum ama uzun yapısal gelgit henüz tellerime ulaşmadı.';
       }
       const bearCount = Object.values(lt.stances).filter((s) => s === 'BEARISH').length;
       const bullCount = Object.values(lt.stances).filter((s) => s === 'BULLISH').length;
-      const activeText = lt.activeHorizons.join(' ve ') || 'komite';
+      const activeText = formatListTr(lt.activeHorizons) || 'komite';
       const tideLine =
         bearCount > bullCount
           ? `Beş günlük parazitin altında uzun gelgit ${activeText} boyunca serin tarafa eğiliyor.`
@@ -735,6 +747,7 @@ function composeReplyTr(
       return joinWithin(parts);
     }
     case 'catalyst': {
+      if (ctx.cuprumDaily?.catalyst_reply) return joinWithin([ctx.cuprumDaily.catalyst_reply]);
       const cat = b.catalyst;
       if (!cat) {
         return 'Katalizör telleri bende hâlâ sessiz. Fiziksel maden veya stok şoku işaretlenmedi.';
@@ -812,15 +825,31 @@ function resolveNodeTr(
   ctx: CuprumContext,
   runtime: CuprumRuntime,
 ): ResolvedCuprumNode | null {
-  // Never leak English cuprumDaily / memoryNotes overrides into Turkish mode.
-  const trCtx: CuprumContext = {
-    ...ctx,
-    cuprumDaily: null,
-    memoryNotes: null,
-  };
+  // Never leak English cuprumDaily / memoryNotes overrides into Turkish mode;
+  // only honor them when marked `cuprumDailyLocalized` (from translations.tr).
+  const trCtx: CuprumContext = ctx.cuprumDailyLocalized
+    ? ctx
+    : {
+        ...ctx,
+        cuprumDaily: null,
+        memoryNotes: null,
+      };
 
   if (nodeId.startsWith('memory:')) {
     const dateKey = nodeId.slice('memory:'.length).trim();
+    const localizedNote = trCtx.memoryNotes?.[dateKey]?.trim();
+    if (localizedNote) {
+      return {
+        id: nodeId,
+        speech: joinWithin([localizedNote]),
+        action: `Ocak hafızasında ${dateKey} izini sürüyor.`,
+        choices: [
+          { id: 'mem-drivers', label: 'Tellerini neler çekiyor?', next: 'drivers', effect: 'curious' },
+          { id: 'mem-catalyst', label: 'Radarda şok var mı?', next: 'catalyst', effect: 'curious' },
+          { id: 'mem-back', label: 'Geri', next: 'root' },
+        ],
+      };
+    }
     const series = trCtx.attentionSeries ?? [];
     const point = series.find((p) => p.date === dateKey);
     const avg =
@@ -858,7 +887,9 @@ function resolveNodeTr(
       if (trCtx.dataState === 'loading') speech = 'Teller hâlâ sıcak. Bir an ver.';
       else if (trCtx.dataState === 'error') speech = 'İpin ucunu bir anlığına kaçırdım. Yine de yanımda otur.';
       else if (trCtx.dataState === 'empty') speech = 'Pano sessiz. Yine de buradayım.';
-      else if (runtime.freshData && runtime.turn === 0) {
+      else if (runtime.turn === 0 && trCtx.cuprumDaily?.greeting) {
+        speech = joinWithin([trCtx.cuprumDaily.greeting]);
+      } else if (runtime.freshData && runtime.turn === 0) {
         speech = 'Son baktığından beri rüzgâr döndü. Ne anlama geldiğine hâlâ karar veriyorum.';
       } else if (runtime.turn > 0) {
         speech = runtime.bond >= 5 ? BOND_RETURN_LINES_TR[trCtx.mood] : RETURN_LINES_TR[trCtx.mood];

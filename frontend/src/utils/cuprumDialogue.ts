@@ -33,6 +33,8 @@ export interface CuprumContext extends CuprumVoiceContext {
   hasBiasWarning: boolean;
   updatedAt: string | null;
   memoryNotes?: Record<string, string> | null;
+  /** True when `cuprumDaily` / `memoryNotes` already match the active locale. */
+  cuprumDailyLocalized?: boolean;
   attentionSeries?: ExplainAttentionPoint[];
 }
 
@@ -928,7 +930,12 @@ export function buildCuprumContext(
     explain?.variable_selection?.encoder?.[0] ??
     null;
   const sections = commentary?.sections ?? null;
-  const cuprumDaily = locale === 'tr' ? null : (companion?.cuprum_daily ?? sections?.cuprum_daily ?? null);
+  const trDaily =
+    locale === 'tr' ? (commentary?.translations?.tr?.cuprum_daily ?? null) : null;
+  const cuprumDaily =
+    locale === 'tr'
+      ? trDaily
+      : (companion?.cuprum_daily ?? sections?.cuprum_daily ?? null);
   const briefing = buildCuprumBriefing(
     commentary,
     explain,
@@ -960,6 +967,7 @@ export function buildCuprumContext(
     updatedAt: commentary?.generated_at ?? null,
     cuprumDaily,
     memoryNotes: cuprumDaily?.memory_notes ?? null,
+    cuprumDailyLocalized: locale === 'tr' ? Boolean(trDaily) : true,
     attentionSeries: explain?.attention?.series ?? [],
   };
 }

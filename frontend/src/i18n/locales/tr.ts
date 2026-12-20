@@ -268,8 +268,8 @@ export const TR_MESSAGES = {
 
   // Research brief & catalyst radar
   'brief.eyebrow': 'Masa Sentezi & Katalizör Radarı',
-  'brief.title': 'Masa Araştırma Özeti',
-  'brief.aria': 'Masa Araştırma Özeti',
+  'brief.title': 'Masa Sentezi',
+  'brief.aria': 'Masa Sentezi ve Katalizör Radarı',
   'brief.compact': 'Daralt',
   'brief.expand': 'Genişlet',
   'brief.quietRadar': 'Son zaman penceresinde doğrulanmış dış bakır şoku yok:',
@@ -282,6 +282,7 @@ export const TR_MESSAGES = {
   'brief.sourceFallback': 'Kural Tabanlı Yedek',
   'brief.sourceAi': 'YZ Sentezi',
   'brief.sourceDefault': 'Masa Özeti',
+  'brief.trPending': 'TR bekleniyor · EN gösteriliyor',
   'brief.statusActive': 'KATALİZÖR AKTİF',
   'brief.statusWatch': 'İZLEMEDE',
   'brief.statusQuiet': 'SAKİN',

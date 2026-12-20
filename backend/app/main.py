@@ -1285,6 +1285,7 @@ async def get_commentary(
             "fallback_reason": result.get("fallback_reason"),
             "sections": sections,
             "companion_state": companion_state,
+            "translations": result.get("translations") or {},
         }
     else:
         return {
@@ -1298,6 +1299,7 @@ async def get_commentary(
             "fallback_reason": "not_generated",
             "sections": sections,
             "companion_state": companion_state,
+            "translations": {},
         }
 
 

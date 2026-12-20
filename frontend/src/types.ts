@@ -193,6 +193,15 @@ export interface CompanionState {
   cuprum_daily?: CuprumDailyDialogue | null;
 }
 
+export interface CommentaryLocalePayload {
+  headline?: string | null;
+  synthesis?: string | null;
+  risks?: string[] | null;
+  opportunities?: string[] | null;
+  bias_warning?: string | null;
+  cuprum_daily?: CuprumDailyDialogue | null;
+}
+
 export interface CommentaryResponse {
   symbol: string;
   commentary: string | null;
@@ -204,6 +213,7 @@ export interface CommentaryResponse {
   fallback_reason?: string | null;
   sections?: CommentarySections | null;
   companion_state?: CompanionState | null;
+  translations?: Partial<Record<'tr', CommentaryLocalePayload>> | null;
 }
 
 export interface TFTDailyForecast {

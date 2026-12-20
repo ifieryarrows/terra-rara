@@ -280,6 +280,7 @@ export const EN_MESSAGES = {
   'brief.sourceFallback': 'Rule Fallback',
   'brief.sourceAi': 'AI Synthesis',
   'brief.sourceDefault': 'Desk Brief',
+  'brief.trPending': 'TR pending · showing EN',
   'brief.statusActive': 'CATALYST ACTIVE',
   'brief.statusWatch': 'WATCH',
   'brief.statusQuiet': 'QUIET',

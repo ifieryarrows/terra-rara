@@ -5,9 +5,9 @@ import { AlertTriangle, ShieldCheck } from 'lucide-react';
 import { ViewState } from '../../components/ui/ViewState';
 import { usePreferences } from '../../contexts/PreferencesContext';
 import {
-  localizeConeWarningMessage,
+  formatCatalystExhaustion,
+  formatCatalystWarning,
   localizeEventType,
-  localizeExhaustionMessage,
   localizeRiskLevel,
   localizeStance,
 } from '../../i18n/domain';
@@ -359,17 +359,8 @@ export const Tactical5DTicket = memo(function Tactical5DTicket({
                   )}
                   <span>
                     {(() => {
-                      const localizedWarn = localizeConeWarningMessage(
-                        catalystRadar.cone_warning_message,
-                        catalystRadar.dominant_cluster,
-                        readyLocale,
-                        t,
-                      );
-                      const localizedExh = localizeExhaustionMessage(
-                        catalystRadar.exhaustion_message,
-                        readyLocale,
-                        t,
-                      );
+                      const localizedWarn = formatCatalystWarning(catalystRadar, readyLocale, t);
+                      const localizedExh = formatCatalystExhaustion(catalystRadar, readyLocale, t);
                       if (catalystRadar.dominant_cluster) {
                         const dc = catalystRadar.dominant_cluster;
                         const dcLabel = dc.event_type ? localizeEventType(dc.event_type, readyLocale, t) : dc.label;

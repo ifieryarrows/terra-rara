@@ -246,6 +246,8 @@ class AICommentary(Base):
     generation_mode = Column(String(32), nullable=False, default="llm")
     fallback_reason = Column(String(64), nullable=True)
     attempts_json = Column(Text, nullable=True)
+    # Optional localized commentary/companion payloads (e.g. {"tr": {...}})
+    translations_json = Column(Text, nullable=True)
     
     def __repr__(self):
         return f"<AICommentary(symbol={self.symbol}, generated_at={self.generated_at})>"

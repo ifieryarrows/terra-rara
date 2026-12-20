@@ -479,3 +479,66 @@ def test_user_prompt_fstring_builds_cleanly_with_backstage_rules(monkeypatch: py
     assert "Backstage intelligence rule:" in captured["prompt"]
     assert "TFT-ASRO 5-DAY PRIMARY HORIZON & XAI FOCUS" not in captured["prompt"]
     assert "LONG-TERM STRUCTURAL COMMITTEE" not in captured["prompt"]
+
+
+def test_parse_commentary_payload_normalizes_mood_and_cleans_memory_notes() -> None:
+    import json
+
+    raw_payload = json.dumps(
+        {
+            "stance": "BULLISH",
+            "headline": "Copper hums higher as supply tightens across the coil.",
+            "commentary": (
+                "RISKS (3 factors):\n• Elevated vol lingers near 88% percentile.\n"
+                "OPPORTUNITIES (3 factors):\n• Supply shock scores 0.77.\n"
+                "SYNTHESIS:\nBalanced wire.\nBIAS ACKNOWLEDGMENT:\nLimits apply.\n"
+                "This is NOT financial advice."
+            ),
+            "cuprum_daily": {
+                "mood": "optimistic",
+                "greeting": "Morning, watcher.",
+                "memory_notes": {
+                    "2026-11-30": (
+                        "Price 1d -1.00%, range 2.3%, vol 1.0x; headlines Vale trims iron ore outlook. "
+                        "Explanation: Market attention centered on miners pivoting toward copper after a sharp monthly swing, keeping the coils active."
+                    ),
+                    "2026-12-01": (
+                        "Price +0.77%, range 2.0%, vol 0.7x; headlines Japanese smelters eyeing 2027 TC/RCs. "
+                        "Explanation: " + ("Supply terms shifted sharply across Asian smelters while mine plans drew steady attention " * 5)
+                    ),
+                },
+            },
+        }
+    )
+    stance, _comm, daily = commentary_module._parse_commentary_payload(raw_payload)
+    assert stance == "BULLISH"
+    assert daily is not None
+    assert daily["mood"] == "molten_bull"
+    assert "2026-11-30" in daily["memory_notes"]
+    note_1 = daily["memory_notes"]["2026-11-30"]
+    assert "Price 1d" not in note_1
+    assert "Explanation:" not in note_1
+    assert note_1.startswith("Market attention centered on miners")
+    assert len(note_1) <= 220
+
+    note_2 = daily["memory_notes"]["2026-12-01"]
+    assert "Explanation:" not in note_2
+    assert len(note_2) <= 220
+    assert note_2.endswith("…")
+
+    # Completely unrecognized mood falls back to stance deterministically
+    unknown_mood_payload = json.dumps(
+        {
+            "stance": "BEARISH",
+            "headline": "Copper cools under a heavy green cloud today.",
+            "commentary": "SYNTHESIS:\nCooler tone.\nThis is NOT financial advice.",
+            "cuprum_daily": {
+                "mood": "brooding_mystic",
+                "greeting": "Watch the patina.",
+            },
+        }
+    )
+    _, _, daily_bear = commentary_module._parse_commentary_payload(unknown_mood_payload)
+    assert daily_bear is not None
+    assert daily_bear["mood"] == "patina_bear"
+

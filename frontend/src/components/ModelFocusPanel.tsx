@@ -6,6 +6,8 @@ import { usePreferences } from '../contexts/PreferencesContext';
 import {
   localizeDriverCategory,
   localizeExplainNotes,
+  localizeFeatureDescription,
+  localizeFeatureLabel,
   localizeHorizonLabel,
   localizeRecentBasis,
 } from '../i18n/domain';
@@ -130,7 +132,7 @@ const VsnEncoderSection = memo(function VsnEncoderSection({
                 key={`seg-${entry.feature || idx}`}
                 className={clsx('cm-attr-ribbon__seg', hoveredIdx === idx && 'is-active', hoveredIdx !== null && hoveredIdx !== idx && 'is-dimmed')}
                 style={{ flexGrow: sharePct, background: color }}
-                title={`${entry.label || entry.feature}: ${fmt.pct(w, 1)}`}
+                title={`${localizeFeatureLabel(entry.feature, entry.label, readyLocale)}: ${fmt.pct(w, 1)}`}
                 onMouseEnter={() => setHoveredIdx(idx)}
                 onMouseLeave={() => setHoveredIdx(null)}
               />
@@ -166,8 +168,8 @@ const VsnEncoderSection = memo(function VsnEncoderSection({
                       {localizeDriverCategory(entry.category, readyLocale, t)}
                     </span>
                   )}
-                  <span className="text-xs text-[var(--cm-text)] min-w-0 flex-1 truncate" title={entry.description || entry.label || entry.feature}>
-                    {entry.label || entry.feature}
+                  <span className="text-xs text-[var(--cm-text)] min-w-0 flex-1 truncate" title={localizeFeatureDescription(entry.feature, entry.description, readyLocale) || localizeFeatureLabel(entry.feature, entry.label, readyLocale)}>
+                    {localizeFeatureLabel(entry.feature, entry.label, readyLocale)}
                   </span>
                 </div>
                 <span className="text-xs font-mono text-[var(--cm-text)] shrink-0 cm-tabular">

@@ -512,12 +512,21 @@ export function LongTermOutlookPanel({
       {/* Middle 55% / 45% Split separated by ONE vertical 1px hairline */}
       <div className="cm-macro-split" data-testid="long-term-macro-scorecard">
         <div className="cm-macro-split__left">
-          <CopperRadarCard
-            scorecard={data.macro_scorecard}
-            opportunities={commentary?.sections?.opportunities}
-            risks={commentary?.sections?.risks}
-            biasWarning={commentary?.sections?.bias_warning}
-          />
+          {(() => {
+            const trPayload = readyLocale === 'tr' ? commentary?.translations?.tr : null;
+            const hasTrList = Boolean(
+              trPayload &&
+                ((trPayload.opportunities?.length ?? 0) > 0 || (trPayload.risks?.length ?? 0) > 0),
+            );
+            return (
+              <CopperRadarCard
+                scorecard={data.macro_scorecard}
+                opportunities={hasTrList ? (trPayload?.opportunities ?? undefined) : commentary?.sections?.opportunities}
+                risks={hasTrList ? (trPayload?.risks ?? undefined) : commentary?.sections?.risks}
+                biasWarning={trPayload?.bias_warning ?? commentary?.sections?.bias_warning}
+              />
+            );
+          })()}
         </div>
 
         <div className="cm-macro-split__right">

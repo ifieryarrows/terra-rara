@@ -3,6 +3,7 @@
 from sqlalchemy import create_engine, text
 
 from app.db import (
+    _ensure_production_flow_schema,
     _ensure_tft_model_metadata_schema,
     _ensure_weekly_sentiment_schema,
 )
@@ -95,3 +96,21 @@ def test_tft_promotion_migration_adds_gate_column_idempotently():
         assert "quality_gate_passed" in _sqlite_columns(
             conn, "tft_model_metadata"
         )
+
+
+def test_production_flow_migration_adds_commentary_translations_json_idempotently():
+    engine = create_engine("sqlite:///:memory:")
+
+    with engine.begin() as conn:
+        for ddl in (
+            "CREATE TABLE ai_commentaries (id INTEGER PRIMARY KEY, symbol VARCHAR(20), commentary TEXT)",
+            "CREATE TABLE pipeline_run_metrics (id INTEGER PRIMARY KEY)",
+            "CREATE TABLE news_raw (id INTEGER PRIMARY KEY, published_at TEXT, fetched_at TEXT, source TEXT)",
+            "CREATE TABLE news_processed (id INTEGER PRIMARY KEY)",
+        ):
+            conn.execute(text(ddl))
+
+        _ensure_production_flow_schema(conn, is_sqlite=True)
+        _ensure_production_flow_schema(conn, is_sqlite=True)
+
+        assert "translations_json" in _sqlite_columns(conn, "ai_commentaries")

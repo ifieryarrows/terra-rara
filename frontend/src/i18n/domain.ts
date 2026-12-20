@@ -261,3 +261,226 @@ export function localizeGaugeStatus(
   if (status === 'DIAG') return 'TEŞHİS';
   return 'YOK';
 }
+
+export interface CatalystRadarLike {
+  status?: string | null;
+  cone_override_warning?: boolean | null;
+  cone_warning_message?: string | null;
+  exhaustion_warning?: boolean | null;
+  exhaustion_message?: string | null;
+  headline_regime?: string | null;
+  dominant_cluster?: {
+    event_type?: string | null;
+    label?: string | null;
+    distinct_sources?: number | null;
+    corroborated?: boolean | null;
+  } | null;
+}
+
+/**
+ * Build localized Catalyst Radar warning text directly from structured fields
+ * (status, regime, dominant_cluster, corroborated, distinct_sources) rather
+ * than relying on English sentence regexes.
+ */
+export function formatCatalystWarning(
+  radar: CatalystRadarLike | null | undefined,
+  locale: Locale,
+  t: Translator,
+): string | null {
+  if (!radar) return null;
+  if (locale === 'en') return radar.cone_warning_message ?? null;
+
+  const dom = radar.dominant_cluster;
+  const isCorroborated = Boolean(dom?.corroborated);
+  if (isCorroborated && dom) {
+    const label = dom.event_type
+      ? localizeEventType(dom.event_type, locale, t).toLocaleLowerCase('tr-TR')
+      : (dom.label ?? t('catalyst.regime.CORROBORATED_CATALYST').toLocaleLowerCase('tr-TR'));
+    const sources = dom.distinct_sources ?? 0;
+    const base = t('catalyst.msg.corroborated', { label, sources });
+    return radar.exhaustion_warning ? `${base} ${t('catalyst.msg.whipsawSuffix')}` : base;
+  }
+  if (radar.exhaustion_warning) {
+    return t('catalyst.msg.exhaustion');
+  }
+  if (radar.headline_regime === 'NARRATIVE_SHIFT' && radar.cone_override_warning) {
+    return t('catalyst.msg.narrativeShift');
+  }
+  return localizeConeWarningMessage(radar.cone_warning_message, dom, locale, t);
+}
+
+/** Structured Catalyst Radar exhaustion warning without English regex matching. */
+export function formatCatalystExhaustion(
+  radar: CatalystRadarLike | null | undefined,
+  locale: Locale,
+  t: Translator,
+): string | null {
+  if (!radar?.exhaustion_warning) return null;
+  if (locale === 'tr') return t('catalyst.msg.exhaustion');
+  return radar.exhaustion_message ?? null;
+}
+
+const FEATURE_SYMBOLS_TR: ReadonlyArray<readonly [string, string]> = [
+  ['DX_Y_NYB', 'ABD Dolar Endeksi'],
+  ['DX-Y.NYB', 'ABD Dolar Endeksi'],
+  ['HG_F', 'Bakır Vadeli'],
+  ['HG=F', 'Bakır Vadeli'],
+  ['CL_F', 'Ham Petrol'],
+  ['CL=F', 'Ham Petrol'],
+  ['GC_F', 'Altın'],
+  ['GC=F', 'Altın'],
+  ['SI_F', 'Gümüş'],
+  ['SI=F', 'Gümüş'],
+  ['ALI_F', 'Alüminyum Vadeli'],
+  ['ALI=F', 'Alüminyum Vadeli'],
+  ['HBM_TO', 'Hudbay Minerals'],
+  ['HBM.TO', 'Hudbay Minerals'],
+  ['LUN_TO', 'Lundin Mining'],
+  ['LUN.TO', 'Lundin Mining'],
+  ['GXC', 'Çin Büyük Ölçek'],
+  ['FXI', 'Çin Büyük Ölçek ETF'],
+  ['EEM', 'Gelişen Piyasalar ETF'],
+  ['FXA', 'Avustralya Doları ETF'],
+  ['CEW', 'GP Para Birimleri ETF'],
+  ['CPER', 'ABD Bakır Endeks Fonu'],
+  ['UUP', 'ABD Dolar Boğa ETF'],
+  ['USO', 'ABD Petrol Fonu'],
+  ['TIP', 'TIPS Tahvil ETF'],
+  ['DBA', 'Tarım Emtia ETF'],
+  ['DBB', 'Baz Metaller ETF'],
+  ['DBC', 'Geniş Emtia ETF'],
+  ['^TNX', 'ABD 10Y Faizi'],
+  ['^VIX', 'VIX Oynaklık'],
+  ['^GSPC', 'S&P 500'],
+];
+
+const FEATURE_INDICATORS_TR: Record<string, string> = {
+  ret1: '1 günlük fiyat değişimi',
+  ret2: '2 günlük fiyat değişimi',
+  ret5: '5 günlük fiyat değişimi',
+  ret10: '10 günlük fiyat değişimi',
+  ret20: '20 günlük fiyat değişimi',
+  RSI_14: '14 günlük fiyat ivmesi (RSI)',
+  ema_fast_slow_spread: '5g vs 20g ÜHO makası',
+  vol_5_20_ratio: '5g / 20g oynaklık oranı',
+  risk_adj_ret5: '5 günlük riske göre düzeltilmiş getiri',
+  risk_adj_ret10: '10 günlük riske göre düzeltilmiş getiri',
+  risk_adj_ret20: '20 günlük riske göre düzeltilmiş getiri',
+  signed_vol_ratio: 'Yönlü oynaklık değişimi',
+  theta_5d_prior: '5 günlük istatistiksel trend öncülü',
+  macro_fair_value_zscore: 'Makro adil değer sapması',
+  miner_copper_lead_5d: 'Bakır madencileri vs vadeli (5G öncül)',
+  macro_equity_lead_1d: 'Küresel makro ve hisse öncülü (1G)',
+  clv_1d: 'Günlük kapanış konumu (alım baskısı)',
+  fx_copper_val_20d: 'Emtia para birimleri vs bakır (20G)',
+  emfx_stretch_10d: 'GP para birimleri vs bakır sapması (10G)',
+  metal_pl_spread_10d: 'Platin vs bakır makası (10G)',
+  day_of_week: 'Haftanın işlem günü',
+  price_sma_ratio: 'Fiyat / 20 günlük ortalama',
+  target: 'Model hedefi (ertesi gün değişimi)',
+};
+
+const FEATURE_DESCRIPTIONS_TR: Record<string, string> = {
+  miner_copper_lead_5d: 'Hisse kaynaklı ivmeyi yakalamak için büyük bakır madencilerinin (FCX, SCCO, COPX) 5 günlük hareketini vadeli bakırla karşılaştırır.',
+  macro_equity_lead_1d: 'Bakır madencileri, Çin/GP para birimleri ve ters ABD Doları gücünden gelen 1 günlük bileşik itiş.',
+  clv_1d: 'Bakırın günlük en yüksek–en düşük aralığındaki kapanış konumu (+1 zirveye yakın alım, −1 dibe yakın satış baskısı).',
+  signed_vol_ratio: 'Kısa vadeli oynaklığın yukarı mı yoksa aşağı yönlü fiyat hareketinde mi genişlediğini ölçer.',
+  fx_copper_val_20d: 'Emtia para birimleri (AUD, GP döviz) ile bakır vadeli arasındaki 20 günlük görece değerleme farkı.',
+  emfx_stretch_10d: 'Gelişen piyasa para birimleri ile bakır arasındaki 10 günlük oynaklık düzeltmeli ayrışma.',
+  metal_pl_spread_10d: 'Endüstriyel metal rotasyonunu yakalayan platin–bakır 10 günlük görece hareketi.',
+  day_of_week: 'Pazartesi–Cuma seansları arasındaki hafta içi mevsimsellik (takas ve hafta sonu öncesi pozisyonlanma).',
+  theta_5d_prior: 'Bakırın son fiyat yörüngesinden türetilen 5 günlük temel trend projeksiyonu.',
+  macro_fair_value_zscore: 'Bakırın makro sepetin (USD, petrol, Çin, madenciler) ima ettiği düzeyin ne kadar üzerinde veya altında işlem gördüğü.',
+  close_sma_20_ratio: 'Bakırın son kapanışı ile 20 günlük hareketli ortalaması arasındaki mesafe (ortalamaya dönüş vs trend).',
+  ret5: 'Kısa vadeli ivmeyi yakalayan 5 günlük birikimli bakır getirisi.',
+  RSI_14: 'Aşırı alım/aşırı satım ivmesini izleyen 14 günlük göreceli güç endeksi.',
+};
+
+function splitFeatureSymbolToken(feature: string): { symbolTr: string | null; token: string } {
+  const f = feature.trim();
+  for (const [prefix, trName] of FEATURE_SYMBOLS_TR) {
+    if (f.startsWith(`${prefix}_`)) {
+      return { symbolTr: trName, token: f.slice(prefix.length + 1) };
+    }
+  }
+  if (/^(?:ret|lag_ret|sma|ema|rsi|vol|price_sma|close_sma|to_sma|target)/i.test(f)) {
+    return { symbolTr: 'Bakır Vadeli', token: f };
+  }
+  const idx = f.indexOf('_');
+  if (idx > 0) {
+    const maybeSym = f.slice(0, idx);
+    if (/^[A-Z0-9^=.-]{1,12}$/.test(maybeSym)) {
+      return { symbolTr: maybeSym, token: f.slice(idx + 1) };
+    }
+  }
+  return { symbolTr: null, token: f };
+}
+
+function translateIndicatorTokenTr(token: string): string | null {
+  if (token in FEATURE_INDICATORS_TR) return FEATURE_INDICATORS_TR[token];
+  const lower = token.toLowerCase();
+  if (lower in FEATURE_INDICATORS_TR) return FEATURE_INDICATORS_TR[lower];
+  const mSma = lower.match(/^(?:to_)?sma_(\d+)$/);
+  if (mSma) return `${mSma[1]} günlük hareketli ortalama`;
+  const mEma = lower.match(/^ema_(\d+)$/);
+  if (mEma) return `${mEma[1]} günlük ağırlıklı ortalama`;
+  const mVol = lower.match(/^vol_(\d+)$/);
+  if (mVol) return `${mVol[1]} günlük fiyat oynaklığı`;
+  const mCsma = lower.match(/^close_sma_(\d+)_ratio$/);
+  if (mCsma) return `Fiyat / ${mCsma[1]} günlük ortalama`;
+  const mRsi = lower.match(/^rsi_(\d+)$/);
+  if (mRsi) return `${mRsi[1]} günlük fiyat ivmesi (RSI)`;
+  const mLag = lower.match(/^lag_ret(?:1|2)?_(\d+)$/);
+  if (mLag) return `${mLag[1]} günlük gecikmeli getiri`;
+  const mRet = lower.match(/^ret(\d+)$/);
+  if (mRet) return `${mRet[1]} günlük fiyat değişimi`;
+  if (lower.startsWith('emb_') || lower.startsWith('news_emb_')) {
+    return `haber gömme bileşeni ${token.split('_').pop()}`;
+  }
+  if (lower.startsWith('sentiment')) {
+    return lower.includes('news_count') ? 'günlük haber hacmi' : 'duyarlılık endeksi';
+  }
+  return null;
+}
+
+const SELF_DESCRIBING_TOKENS = new Set([
+  'miner_copper_lead_5d',
+  'macro_equity_lead_1d',
+  'fx_copper_val_20d',
+  'emfx_stretch_10d',
+  'metal_pl_spread_10d',
+]);
+
+/** Deterministic zero-LLM localization for XAI feature labels from `features.py`. */
+export function localizeFeatureLabel(
+  feature: string | null | undefined,
+  fallbackLabel: string | null | undefined,
+  locale: Locale,
+): string {
+  const fallback = fallbackLabel || feature || '—';
+  if (locale === 'en' || !feature) return fallback;
+  const { symbolTr, token } = splitFeatureSymbolToken(feature);
+  const indTr = translateIndicatorTokenTr(token);
+  if (!indTr) return fallback;
+  if (symbolTr && !SELF_DESCRIBING_TOKENS.has(token.toLowerCase())) {
+    return `${symbolTr} · ${indTr}`;
+  }
+  return indTr[0].toLocaleUpperCase('tr-TR') + indTr.slice(1);
+}
+
+/** Deterministic zero-LLM localization for XAI feature descriptions from `features.py`. */
+export function localizeFeatureDescription(
+  feature: string | null | undefined,
+  fallbackDescription: string | null | undefined,
+  locale: Locale,
+): string {
+  const fallback = fallbackDescription || '';
+  if (locale === 'en' || !feature) return fallback;
+  const { symbolTr, token } = splitFeatureSymbolToken(feature);
+  const rich = FEATURE_DESCRIPTIONS_TR[token] || FEATURE_DESCRIPTIONS_TR[token.toLowerCase()];
+  if (rich) return rich;
+  const indTr = translateIndicatorTokenTr(token);
+  if (indTr && symbolTr) return `${symbolTr} — ${indTr}`;
+  if (indTr) return indTr;
+  return fallback;
+}

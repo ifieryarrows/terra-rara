@@ -5,9 +5,9 @@ import { ViewState } from '../../components/ui/ViewState';
 import { usePreferences } from '../../contexts/PreferencesContext';
 import { useOptionalCuprumDockActions } from '../../contexts/CuprumContext';
 import {
-  localizeConeWarningMessage,
+  formatCatalystExhaustion,
+  formatCatalystWarning,
   localizeEventType,
-  localizeExhaustionMessage,
   localizeHeadlineRegime,
   localizeStance,
 } from '../../i18n/domain';
@@ -66,10 +66,31 @@ export const ResearchBriefPanel = memo(function ResearchBriefPanel({
   const dockActions = useOptionalCuprumDockActions();
 
   const sections = commentary?.sections;
-  const synthesisText = sections?.synthesis?.trim() || commentary?.commentary?.trim() || '';
-  const opportunities = sections?.opportunities?.filter(Boolean) ?? [];
-  const risks = sections?.risks?.filter(Boolean) ?? [];
-  const biasWarning = sections?.bias_warning?.trim() || null;
+  const trPayload = readyLocale === 'tr' ? (commentary?.translations?.tr ?? null) : null;
+  const hasTrSynthesis = Boolean(
+    trPayload &&
+      (trPayload.synthesis?.trim() ||
+        (trPayload.opportunities?.length ?? 0) > 0 ||
+        (trPayload.risks?.length ?? 0) > 0),
+  );
+  const enSynthesis = sections?.synthesis?.trim() || commentary?.commentary?.trim() || '';
+  const synthesisText = hasTrSynthesis
+    ? (trPayload?.synthesis?.trim() || '')
+    : enSynthesis;
+  const opportunities = hasTrSynthesis
+    ? (trPayload?.opportunities?.filter(Boolean) ?? [])
+    : (sections?.opportunities?.filter(Boolean) ?? []);
+  const risks = hasTrSynthesis
+    ? (trPayload?.risks?.filter(Boolean) ?? [])
+    : (sections?.risks?.filter(Boolean) ?? []);
+  const biasWarning = hasTrSynthesis
+    ? (trPayload?.bias_warning?.trim() || null)
+    : (sections?.bias_warning?.trim() || null);
+  const showTrPending = readyLocale === 'tr' && !hasTrSynthesis && Boolean(enSynthesis);
+  const headlineText =
+    trPayload?.headline?.trim() ||
+    (readyLocale === 'en' ? commentary?.companion_state?.cuprum_daily?.headline?.trim() : '') ||
+    t('brief.title');
 
   const radarMeta = radarStatusMeta(catalystRadar?.status, t);
   const dominant = catalystRadar?.dominant_cluster ?? null;
@@ -78,8 +99,8 @@ export const ResearchBriefPanel = memo(function ResearchBriefPanel({
       ? Math.max(4, Math.min(100, Math.round(dominant.severity_score * 100)))
       : null;
   const extraClusters = (catalystRadar?.active_clusters ?? []).slice(0, 3);
-  const localizedWarning = localizeConeWarningMessage(catalystRadar?.cone_warning_message, dominant, readyLocale, t);
-  const localizedExhaustion = localizeExhaustionMessage(catalystRadar?.exhaustion_message, readyLocale, t);
+  const localizedWarning = formatCatalystWarning(catalystRadar, readyLocale, t);
+  const localizedExhaustion = formatCatalystExhaustion(catalystRadar, readyLocale, t);
   const windowUnit = readyLocale === 'tr' ? 'sa' : 'h';
 
   const hasContent = Boolean(synthesisText || opportunities.length > 0 || risks.length > 0 || catalystRadar);
@@ -104,7 +125,7 @@ export const ResearchBriefPanel = memo(function ResearchBriefPanel({
         <div className="cm-brief-canvas__heading">
           <span className="cm-brief-canvas__eyebrow">{t('brief.eyebrow')}</span>
           <h2 className="cm-brief-canvas__title cm-display-serif">
-            {commentary?.companion_state?.cuprum_daily?.headline?.trim() || t('brief.title')}
+            {headlineText}
           </h2>
         </div>
 
@@ -116,6 +137,7 @@ export const ResearchBriefPanel = memo(function ResearchBriefPanel({
             </span>
           )}
           {commentary && <span className="cm-brief-source">{sourceBadgeLabel(commentary, t)}</span>}
+          {showTrPending && <span className="cm-brief-source">{t('brief.trPending')}</span>}
           {canExpand && (
             <button
               type="button"
