@@ -174,7 +174,7 @@ cd ../frontend && npm test && npm run lint && npm run build && npm run check:bud
 | [docs/model-architecture.md](docs/model-architecture.md) | Live 5D & `20D/60D/120D` specs, `WeeklyASROPFLoss`, `Tactical 5D v8`, `Asymmetric Split CQR`, Quality Gate thresholds, symbol sets & zero-leakage replay standard |
 | [docs/api-reference.md](docs/api-reference.md) | Complete REST API endpoint directory, `curl` examples, response schemas & `POST /api/pipeline/trigger` auth codes |
 | [docs/operations-and-security.md](docs/operations-and-security.md) | Environment variables, LLM fallback hierarchy, verified GitHub Actions cron schedules, Supabase RLS/PgBouncer pooling, troubleshooting & repo layout |
-| [docs/design/frontend-engineering-guide.md](docs/design/frontend-engineering-guide.md) | Frontend design tokens (`frontend/src/design/`), motion rules, bundle budgets (`190/15/300 KB` gzip) & prerendering |
+| [docs/design/frontend-engineering-guide.md](docs/design/frontend-engineering-guide.md) | Frontend design tokens (`frontend/src/design/`), motion rules, bundle budgets (`250/35/450 KB` gzip) & prerendering |
 
 Empirical postmortems and research audits live in [docs/reports/](docs/reports/) and [docs/research-backlog.md](docs/research-backlog.md).
 

@@ -164,7 +164,7 @@ terra-rara/
 │   │   ├── features/         # Landing, Forecast, Heatmap, News, Cuprum slices
 │   │   ├── design/           # Design tokens, typography, motion & scroll helpers
 │   │   └── components/       # UI primitives, charts & error boundaries
-│   └── scripts/              # Prerender & CI bundle budget checks (190/15/300 KB gzip)
+│   └── scripts/              # Prerender & CI bundle budget checks (250/35/450 KB gzip)
 ├── docs/
 │   ├── assets/               # Architecture diagrams (PNG) & benchmark charts (PNG)
 │   ├── design/               # frontend-engineering-guide.md
