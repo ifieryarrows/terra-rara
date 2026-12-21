@@ -8,11 +8,17 @@ import type { NewsItem } from '../../types';
 import { highlightQuantMetrics } from '../../utils/quantHighlight';
 import { NEWS_SENTIMENT_STYLES, normaliseNewsLabel } from './newsSentiment';
 
+export interface EcosystemTickerQuote {
+  changePercent: number;
+  price?: number | null;
+}
+
 interface NewsCardProps {
   item: NewsItem;
   onSelect: (item: NewsItem) => void;
   selected?: boolean;
   corroboratedSources?: number | null;
+  tickerQuotes?: ReadonlyMap<string, EcosystemTickerQuote> | null;
 }
 
 const CHANNEL_LABELS: Record<string, string> = {
@@ -79,6 +85,7 @@ export const NewsCard: React.FC<NewsCardProps> = React.memo(({
   onSelect,
   selected = false,
   corroboratedSources = null,
+  tickerQuotes = null,
 }) => {
   const { readyLocale, t, fmt } = usePreferences();
   const sentiment = item.sentiment;
@@ -166,11 +173,48 @@ export const NewsCard: React.FC<NewsCardProps> = React.memo(({
               {sentimentText}
             </span>
 
-            {tickers.map((ticker) => (
-              <span key={ticker} className="cm-news-ticker-pill" data-testid="news-ecosystem-ticker">
-                {ticker}
-              </span>
-            ))}
+            {tickers.map((ticker) => {
+              const quote = tickerQuotes?.get(ticker);
+              const hasChange = quote != null && Number.isFinite(quote.changePercent);
+              const changeTone = !hasChange
+                ? null
+                : Math.abs(quote.changePercent) < 0.005
+                  ? 'is-flat'
+                  : quote.changePercent > 0
+                    ? 'is-bull'
+                    : 'is-bear';
+              const changeText = hasChange
+                ? fmt.pct(quote.changePercent, 1, { signed: true, isRatio: false })
+                : null;
+              const priceText =
+                hasChange && typeof quote.price === 'number' && Number.isFinite(quote.price)
+                  ? fmt.num(quote.price, quote.price >= 1000 ? 0 : 2)
+                  : null;
+              const pillTitle = hasChange
+                ? priceText
+                  ? `${ticker} · ${priceText} (${changeText})`
+                  : `${ticker} ${changeText}`
+                : undefined;
+
+              return (
+                <span
+                  key={ticker}
+                  className="cm-news-ticker-pill"
+                  data-testid="news-ecosystem-ticker"
+                  title={pillTitle}
+                >
+                  <span className="cm-news-ticker-pill__sym">{ticker}</span>
+                  {changeText && (
+                    <span
+                      className={clsx('cm-news-ticker-pill__chg', changeTone)}
+                      data-testid="news-ecosystem-ticker-change"
+                    >
+                      {changeText}
+                    </span>
+                  )}
+                </span>
+              );
+            })}
 
             {sentiment?.scoring_mode === 'deterministic_fallback' && (
               <span

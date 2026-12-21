@@ -727,7 +727,14 @@ export const OverviewPage = () => {
         {activeTab === 'news' && (
           <div id="news-intelligence" className="cm-news-tab" data-cm-route-reveal="surface">
             <Suspense fallback={newsFallback}>
-              <NewsIntelligencePanel sentimentSummary={sentimentSummary.data ?? null} />
+              <NewsIntelligencePanel
+                sentimentSummary={sentimentSummary.data ?? null}
+                copperQuote={
+                  quoteChange?.percent != null
+                    ? { price: quotePrice, changePercent: quoteChange.percent }
+                    : null
+                }
+              />
             </Suspense>
           </div>
         )}

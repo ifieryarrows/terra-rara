@@ -725,14 +725,28 @@
 .cm-cat-badge--demand { color: var(--cm-positive); border-color: color-mix(in oklab, var(--cm-positive) 35%, transparent); background: var(--cm-accent-soft); }
 .cm-cat-badge--macro { color: var(--cm-forecast); border-color: color-mix(in oklab, var(--cm-forecast) 35%, transparent); background: var(--cm-forecast-soft); }
 .cm-news-ticker-pill {
-  padding: 0.08rem 0.34rem;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.26rem;
+  padding: 0.08rem 0.36rem;
   border-radius: 0.28rem;
+  border: 1px solid var(--cm-border);
   font-family: var(--cm-font-mono);
   font-size: 0.62rem;
   font-weight: 600;
-  color: var(--cm-forecast);
-  background: var(--cm-forecast-soft);
+  font-variant-numeric: tabular-nums;
+  color: var(--cm-text);
+  background: color-mix(in oklab, var(--cm-text) 5%, transparent);
 }
+.cm-news-ticker-pill__sym {
+  letter-spacing: 0.02em;
+}
+.cm-news-ticker-pill__chg {
+  font-weight: 600;
+}
+.cm-news-ticker-pill__chg.is-bull { color: var(--cm-positive); }
+.cm-news-ticker-pill__chg.is-bear { color: var(--cm-negative); }
+.cm-news-ticker-pill__chg.is-flat { color: var(--cm-muted); }
 .cm-news-impact-pill {
   display: inline-flex;
   align-items: center;

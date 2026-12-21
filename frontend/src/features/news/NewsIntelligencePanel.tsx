@@ -9,9 +9,10 @@ import {
   Search,
 } from 'lucide-react';
 import { useNewsFeed, useNewsStats, flattenNewsPages } from '../../hooks/useNews';
+import { useMarketHeatmap } from '../../hooks/useQueries';
 import type { SentimentSummary } from '../../api';
 import type { NewsFeedFilters, NewsItem, NewsLabel } from '../../types';
-import NewsCard from './NewsCard';
+import NewsCard, { type EcosystemTickerQuote } from './NewsCard';
 import NewsDetailDrawer from './NewsDetailDrawer';
 import { NEWS_SENTIMENT_STYLES } from './newsSentiment';
 import { FilterChip } from '../../components/ui/FilterChip';
@@ -49,12 +50,38 @@ function useDebouncedValue<T>(value: T, delayMs: number): T {
   return debounced;
 }
 
+const HEATMAP_TO_ECOSYSTEM_ALIAS: Readonly<Record<string, string>> = {
+  'DX-Y.NYB': 'DXY',
+};
+
+function collectEcosystemQuotes(node: unknown, out: Map<string, EcosystemTickerQuote>): void {
+  if (!node || typeof node !== 'object') return;
+  const obj = node as Record<string, unknown>;
+  if (Array.isArray(obj.children)) {
+    for (const child of obj.children) collectEcosystemQuotes(child, out);
+    return;
+  }
+  const sym = typeof obj.name === 'string' ? obj.name : null;
+  if (!sym) return;
+  if (typeof obj.changePercent === 'number' && Number.isFinite(obj.changePercent)) {
+    const quote: EcosystemTickerQuote = {
+      changePercent: obj.changePercent,
+      price: typeof obj.price === 'number' && Number.isFinite(obj.price) ? obj.price : null,
+    };
+    out.set(sym, quote);
+    const alias = HEATMAP_TO_ECOSYSTEM_ALIAS[sym];
+    if (alias) out.set(alias, quote);
+  }
+}
+
 export interface NewsIntelligencePanelProps {
   sentimentSummary?: SentimentSummary | null;
+  copperQuote?: { price?: number | null; changePercent?: number | null } | null;
 }
 
 export const NewsIntelligencePanel: React.FC<NewsIntelligencePanelProps> = ({
   sentimentSummary = null,
+  copperQuote = null,
 }) => {
   const { t, readyLocale, fmt } = usePreferences();
   const filterId = useId();
@@ -96,6 +123,24 @@ export const NewsIntelligencePanel: React.FC<NewsIntelligencePanelProps> = ({
 
   const feed = useNewsFeed(effectiveFilters);
   const stats = useNewsStats(effectiveFilters);
+  const heatmapQuery = useMarketHeatmap('market');
+
+  const tickerQuotes = useMemo(() => {
+    const map = new Map<string, EcosystemTickerQuote>();
+    collectEcosystemQuotes(heatmapQuery?.data, map);
+    if (
+      copperQuote &&
+      typeof copperQuote.changePercent === 'number' &&
+      Number.isFinite(copperQuote.changePercent) &&
+      !map.has('HG=F')
+    ) {
+      map.set('HG=F', {
+        changePercent: copperQuote.changePercent,
+        price: typeof copperQuote.price === 'number' && Number.isFinite(copperQuote.price) ? copperQuote.price : null,
+      });
+    }
+    return map;
+  }, [heatmapQuery?.data, copperQuote]);
 
   const items = useMemo(
     () =>
@@ -442,6 +487,7 @@ export const NewsIntelligencePanel: React.FC<NewsIntelligencePanelProps> = ({
                     selected={selectedItem?.id === item.id}
                     onSelect={handleSelectCard}
                     corroboratedSources={corroboratedSources}
+                    tickerQuotes={tickerQuotes}
                   />
                 </li>
                 );

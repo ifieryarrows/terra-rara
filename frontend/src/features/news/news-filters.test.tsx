@@ -5,12 +5,15 @@ import '@testing-library/jest-dom/vitest';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { NewsIntelligencePanel } from './NewsIntelligencePanel';
 
-const state = vi.hoisted(() => ({ feed: vi.fn(), stats: vi.fn() }));
+const state = vi.hoisted(() => ({ feed: vi.fn(), stats: vi.fn(), heatmap: vi.fn() }));
 const lastDrawer = vi.hoisted(() => ({ item: null as any }));
 vi.mock('../../hooks/useNews', () => ({
   useNewsFeed: state.feed,
   useNewsStats: state.stats,
   flattenNewsPages: (pages: any[]) => pages?.flatMap(page => page.items) ?? [],
+}));
+vi.mock('../../hooks/useQueries', () => ({
+  useMarketHeatmap: state.heatmap,
 }));
 vi.mock('./NewsDetailDrawer', () => ({
   default: ({ item }: { item: any }) => {
@@ -36,6 +39,7 @@ beforeEach(() => {
       channel_distribution: filters.channel === 'newsapi' ? { newsapi: 2 } : { newsapi: 2, google_news: 3 },
     },
   }));
+  state.heatmap.mockReturnValue({ data: null });
 });
 
 afterEach(() => {
@@ -162,4 +166,61 @@ it('renders neutral stats summary in cool grey with a square glyph matching news
   expect(screen.getByTitle('Bullish (7d)')).toHaveTextContent('41');
   expect(screen.getByTitle('Bearish (7d)')).toHaveTextContent('▼');
   expect(screen.getByTitle('Bearish (7d)')).toHaveTextContent('23');
+});
+
+it('displays latest price changes next to ecosystem tickers from heatmap and copper quote', () => {
+  state.heatmap.mockReturnValue({
+    data: {
+      name: 'Market',
+      children: [
+        {
+          name: 'Copper Miners',
+          children: [
+            { name: 'FCX', price: 44.2, changePercent: 1.85 },
+            { name: 'SCCO', price: 108.5, changePercent: -0.62 },
+          ],
+        },
+        {
+          name: 'Macro & Rates',
+          children: [{ name: 'DX-Y.NYB', price: 104.1, changePercent: 0.0 }],
+        },
+      ],
+    },
+  });
+  state.feed.mockReturnValue(
+    feedWith([
+      {
+        ...cardItems(1)[0],
+        title: 'Copper futures bounce puts Freeport-McMoRan (FCX), Southern Copper (SCCO), and LME in focus',
+        sentiment: {
+          label: 'BULLISH',
+          relevance: 0.9,
+          confidence: 0.85,
+          final_score: 0.4,
+          reasoning: 'US dollar steady as copper rallies.',
+          scoring_mode: 'llm',
+        },
+      },
+    ]),
+  );
+
+  render(<NewsIntelligencePanel copperQuote={{ price: 4.52, changePercent: 0.54 }} />);
+
+  const pills = screen.getAllByTestId('news-ecosystem-ticker');
+  const bySym = new Map(
+    pills.map((el) => [el.querySelector('.cm-news-ticker-pill__sym')?.textContent ?? '', el]),
+  );
+
+  expect(bySym.get('HG=F')?.querySelector('.cm-news-ticker-pill__chg')).toHaveTextContent('+0.5%');
+  expect(bySym.get('HG=F')?.querySelector('.cm-news-ticker-pill__chg')).toHaveClass('is-bull');
+
+  expect(bySym.get('FCX')?.querySelector('.cm-news-ticker-pill__chg')).toHaveTextContent('+1.9%');
+  expect(bySym.get('FCX')?.querySelector('.cm-news-ticker-pill__chg')).toHaveClass('is-bull');
+  expect(bySym.get('FCX')).toHaveAttribute('title', 'FCX · 44.20 (+1.9%)');
+
+  expect(bySym.get('SCCO')?.querySelector('.cm-news-ticker-pill__chg')).toHaveTextContent('-0.6%');
+  expect(bySym.get('SCCO')?.querySelector('.cm-news-ticker-pill__chg')).toHaveClass('is-bear');
+
+  // LME has no heatmap quote — fails open as plain ticker pill
+  expect(bySym.get('LME')?.querySelector('.cm-news-ticker-pill__chg')).toBeNull();
 });
