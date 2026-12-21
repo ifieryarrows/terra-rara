@@ -811,6 +811,7 @@ class CuprumDateNote(Base):
     locale = Column(String(8), nullable=False, default="en")
     note = Column(Text, nullable=False)
     price_return_1d_pct = Column(Float, nullable=True)
+    price_return_5d_pct = Column(Float, nullable=True)
     headline_count = Column(Integer, nullable=True, default=0)
     source_mode = Column(String(32), nullable=False, default="llm")
     model_name = Column(String(100), nullable=True)

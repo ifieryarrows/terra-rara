@@ -390,6 +390,18 @@ def ensure_tft_model_metadata_schema() -> None:
         )
 
 
+def _ensure_cuprum_date_notes_schema(conn, is_sqlite: bool) -> None:
+    """Add persistent 5-day return column to existing cuprum_date_notes tables."""
+    if not inspect(conn).has_table("cuprum_date_notes"):
+        return
+    _ensure_columns(
+        conn,
+        "cuprum_date_notes",
+        [("price_return_5d_pct", "DOUBLE PRECISION", "FLOAT")],
+        is_sqlite,
+    )
+
+
 def _ensure_production_flow_schema(conn, is_sqlite: bool) -> None:
     """Additive schema used by production-flow observability and news dedup."""
     _ensure_columns(conn, "ai_commentaries", PRODUCTION_FLOW_AI_COMMENTARY_COLUMNS, is_sqlite)
@@ -582,6 +594,7 @@ def _run_migrations(engine):
             raise
 
         try:
+            _ensure_cuprum_date_notes_schema(conn, is_sqlite)
             _ensure_production_flow_schema(conn, is_sqlite)
             _ensure_performance_indexes(conn)
             _ensure_postgres_rls(conn, is_sqlite)

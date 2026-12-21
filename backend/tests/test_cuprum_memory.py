@@ -317,8 +317,9 @@ def test_explain_date_includes_5d_context_refreshes_legacy_row_and_enforces_sign
     row = session.query(CuprumDateNote).first()
     assert row.source_mode == cm._CACHE_SOURCE_MODE
     assert row.note == refreshed["note"]
+    assert row.price_return_5d_pct == refreshed["price_return_5d_pct"]
 
-    # Subsequent call hits db_cache with zero LLM calls
+    # Subsequent call hits db_cache with zero LLM calls and returns persisted 5D return
     second = asyncio.run(
         cm.explain_cuprum_date(
             session, symbol="HG=F", target_date_str=target, locale="tr", client_ip="3.3.3.3", settings=cfg
@@ -327,6 +328,7 @@ def test_explain_date_includes_5d_context_refreshes_legacy_row_and_enforces_sign
     assert second["source"] == "db_cache"
     assert second["cached"] is True
     assert second["note"] == refreshed["note"]
+    assert second["price_return_5d_pct"] == refreshed["price_return_5d_pct"]
     assert len(captured) == 1
 
     # Deterministic fallback also includes 5-day context
@@ -335,4 +337,79 @@ def test_explain_date_includes_5d_context_refreshes_legacy_row_and_enforces_sign
     en_fb = cm._build_deterministic_date_note(target, "en", ctx)
     assert "5 günlük" in tr_fb and "%-0.40" in tr_fb
     assert "5-day move" in en_fb and "-0.40%" in en_fb
+    session.close()
+
+
+def test_cuprum_date_notes_migration_and_lazy_5d_backfill(monkeypatch):
+    from sqlalchemy import inspect, text
+
+    from app.db import _ensure_cuprum_date_notes_schema
+
+    cm.reset_rate_limit_state()
+    engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    # 1. Verify additive migration on a legacy cuprum_date_notes table lacking price_return_5d_pct
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "CREATE TABLE cuprum_date_notes ("
+                "id INTEGER PRIMARY KEY AUTOINCREMENT, "
+                "symbol VARCHAR(20) NOT NULL, "
+                "target_date VARCHAR(10) NOT NULL, "
+                "locale VARCHAR(8) NOT NULL, "
+                "note TEXT NOT NULL, "
+                "price_return_1d_pct FLOAT, "
+                "headline_count INTEGER, "
+                "source_mode VARCHAR(32) NOT NULL, "
+                "model_name VARCHAR(100), "
+                "created_at DATETIME NOT NULL)"
+            )
+        )
+        _ensure_cuprum_date_notes_schema(conn, is_sqlite=True)
+        # Idempotent second call
+        _ensure_cuprum_date_notes_schema(conn, is_sqlite=True)
+        cols = {c["name"] for c in inspect(conn).get_columns("cuprum_date_notes")}
+        assert "price_return_5d_pct" in cols
+
+    # 2. Verify lazy backfill on db_cache hit with zero LLM calls
+    Session = _memory_session_factory()
+    session = Session()
+    target_date = _recent_weekday(3)
+    target = target_date.isoformat()
+    _seed_22_weekday_bars_with_5d_rally_1d_dip(session, target_date)
+
+    session.add(
+        CuprumDateNote(
+            symbol="HG=F",
+            target_date=target,
+            locale="tr",
+            note="Mevcut v2 notu.",
+            price_return_1d_pct=None,
+            price_return_5d_pct=None,
+            headline_count=1,
+            source_mode=cm._CACHE_SOURCE_MODE,
+            model_name="gemini:gemini-3.5-flash-lite",
+        )
+    )
+    session.commit()
+
+    async def fail_if_called(*args, **kwargs):
+        raise AssertionError("LLM must not be called on db_cache backfill")
+
+    monkeypatch.setattr(cm, "create_gemini_json_completion", fail_if_called)
+
+    res = asyncio.run(
+        cm.explain_cuprum_date(session, symbol="HG=F", target_date_str=target, locale="tr")
+    )
+    assert res["source"] == "db_cache"
+    assert res["cached"] is True
+    assert res["price_return_1d_pct"] == -0.4
+    assert res["price_return_5d_pct"] is not None and res["price_return_5d_pct"] > 0
+
+    persisted = session.query(CuprumDateNote).first()
+    assert persisted.price_return_1d_pct == -0.4
+    assert persisted.price_return_5d_pct == res["price_return_5d_pct"]
     session.close()

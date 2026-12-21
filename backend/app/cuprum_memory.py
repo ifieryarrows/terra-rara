@@ -98,6 +98,57 @@ def _validate_target_date(target_date_str: str) -> tuple[str, date_cls]:
     return raw, parsed
 
 
+def _compute_session_returns(
+    session,
+    symbol: str,
+    target_date_str: str,
+) -> tuple[Optional[float], Optional[float]]:
+    """Compute weekday-only (return_1d_pct, return_5d_pct) for one session, failing open."""
+    try:
+        parsed_date = date_cls.fromisoformat(target_date_str)
+        start_dt = datetime.combine(parsed_date - timedelta(days=35), dt_time.min, tzinfo=timezone.utc)
+        end_dt = datetime.combine(parsed_date + timedelta(days=1), dt_time.max, tzinfo=timezone.utc)
+        bars = (
+            session.query(PriceBar)
+            .filter(PriceBar.symbol == symbol, PriceBar.date >= start_dt, PriceBar.date <= end_dt)
+            .order_by(PriceBar.date.asc())
+            .all()
+        )
+        weekday_bars = []
+        idx_by_date: dict[str, int] = {}
+        for bar in bars:
+            b_dt = getattr(bar, "date", None)
+            if b_dt is None:
+                continue
+            b_date = b_dt.date() if isinstance(b_dt, datetime) else b_dt
+            if b_date.weekday() >= 5:
+                continue
+            idx_by_date[b_date.isoformat()] = len(weekday_bars)
+            weekday_bars.append(bar)
+
+        idx = idx_by_date.get(target_date_str)
+        if idx is None:
+            return None, None
+        close_px = getattr(weekday_bars[idx], "close", None)
+        if not (isinstance(close_px, (int, float)) and math.isfinite(float(close_px)) and float(close_px) > 0):
+            return None, None
+        c_val = float(close_px)
+        ret1: Optional[float] = None
+        ret5: Optional[float] = None
+        if idx > 0:
+            prev_close = getattr(weekday_bars[idx - 1], "close", None)
+            if isinstance(prev_close, (int, float)) and math.isfinite(float(prev_close)) and float(prev_close) > 0:
+                ret1 = round((c_val / float(prev_close) - 1.0) * 100.0, 2)
+        if idx >= 5:
+            close_5d = getattr(weekday_bars[idx - 5], "close", None)
+            if isinstance(close_5d, (int, float)) and math.isfinite(float(close_5d)) and float(close_5d) > 0:
+                ret5 = round((c_val / float(close_5d) - 1.0) * 100.0, 2)
+        return ret1, ret5
+    except Exception as exc:
+        logger.debug("Cuprum session return lookup failed open for %s %s: %s", symbol, target_date_str, exc)
+        return None, None
+
+
 def build_single_date_context(session, symbol: str, target_date_str: str) -> dict[str, Any]:
     """Assemble strictly DB-backed OHLCV, ±24h news headlines, and attention share for one session."""
     parsed_date = date_cls.fromisoformat(target_date_str)
@@ -425,9 +476,10 @@ async def explain_cuprum_date(
     loc = "tr" if str(locale or "en").lower().startswith("tr") else "en"
     active_settings = settings or get_settings()
 
-    # Tier 1: precomputed Stage-6 AICommentary memory_notes (0 ms)
+    # Tier 1: precomputed Stage-6 AICommentary memory_notes (0 ms, zero LLM calls)
     precomputed = _lookup_precomputed_note(session, symbol, date_str, loc)
     if precomputed:
+        ret1, ret5 = _compute_session_returns(session, symbol, date_str)
         return {
             "symbol": symbol,
             "date": date_str,
@@ -435,8 +487,8 @@ async def explain_cuprum_date(
             "note": precomputed,
             "source": "precomputed",
             "cached": True,
-            "price_return_1d_pct": None,
-            "price_return_5d_pct": None,
+            "price_return_1d_pct": ret1,
+            "price_return_5d_pct": ret5,
             "headline_count": 0,
             "model_name": None,
             "rate_limited": False,
@@ -453,6 +505,31 @@ async def explain_cuprum_date(
         .first()
     )
     if cached_row is not None and cached_row.note and cached_row.source_mode == _CACHE_SOURCE_MODE:
+        ret1 = cached_row.price_return_1d_pct
+        ret5 = cached_row.price_return_5d_pct
+        if ret5 is None:
+            computed_ret1, computed_ret5 = _compute_session_returns(session, symbol, date_str)
+            dirty = False
+            if computed_ret5 is not None:
+                cached_row.price_return_5d_pct = computed_ret5
+                ret5 = computed_ret5
+                dirty = True
+            if ret1 is None and computed_ret1 is not None:
+                cached_row.price_return_1d_pct = computed_ret1
+                ret1 = computed_ret1
+                dirty = True
+            if dirty:
+                try:
+                    session.commit()
+                except Exception as exc:
+                    session.rollback()
+                    logger.warning(
+                        "Failed to backfill returns for CuprumDateNote %s %s (%s): %s",
+                        symbol,
+                        date_str,
+                        loc,
+                        exc,
+                    )
         return {
             "symbol": symbol,
             "date": date_str,
@@ -460,8 +537,8 @@ async def explain_cuprum_date(
             "note": cached_row.note,
             "source": "db_cache",
             "cached": True,
-            "price_return_1d_pct": cached_row.price_return_1d_pct,
-            "price_return_5d_pct": None,
+            "price_return_1d_pct": ret1,
+            "price_return_5d_pct": ret5,
             "headline_count": int(cached_row.headline_count or 0),
             "model_name": cached_row.model_name,
             "rate_limited": False,
@@ -506,6 +583,7 @@ async def explain_cuprum_date(
             if cached_row is not None:
                 cached_row.note = note
                 cached_row.price_return_1d_pct = ctx.get("return_1d_pct")
+                cached_row.price_return_5d_pct = ctx.get("return_5d_pct")
                 cached_row.headline_count = int(ctx.get("headline_count") or 0)
                 cached_row.source_mode = _CACHE_SOURCE_MODE
                 cached_row.model_name = model_name
@@ -517,6 +595,7 @@ async def explain_cuprum_date(
                     locale=loc,
                     note=note,
                     price_return_1d_pct=ctx.get("return_1d_pct"),
+                    price_return_5d_pct=ctx.get("return_5d_pct"),
                     headline_count=int(ctx.get("headline_count") or 0),
                     source_mode=_CACHE_SOURCE_MODE,
                     model_name=model_name,
