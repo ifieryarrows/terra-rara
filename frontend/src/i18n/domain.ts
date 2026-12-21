@@ -503,6 +503,123 @@ export function localizeScorecardMetricName(name: string, locale: Locale): strin
   return PILLAR_METRIC_LABELS_TR[name] ?? name;
 }
 
+/** Deterministic zero-LLM localization for `backend/long_term/features.py` `FEATURE_CATALOG`. */
+const LONG_TERM_DRIVER_LABELS_TR: Record<string, string> = {
+  hg_ret4: 'Bakır 4H Momentum',
+  hg_ret12: 'Bakır 12H Getiri',
+  hg_ret26: 'Bakır 26H Getiri',
+  hg_ret52: 'Bakır 52H Getiri',
+  hg_sma10w_ratio: 'Bakır / 10H Trend',
+  hg_sma40w_ratio: 'Bakır / 40H Trend',
+  hg_dd52: 'Bakır 52H Zirve Mesafesi',
+  hg_vol12: '12H Gerçekleşen Oynaklık',
+  hg_vol26: '26H Gerçekleşen Oynaklık',
+  dxy_ret12: 'ABD Doları 12H Hareket',
+  dxy_ret26: 'ABD Doları 26H Trend',
+  dxy_sma26_ratio: 'ABD Doları / 26H Trend',
+  real_yield_10y: 'ABD 10Y Reel Faiz',
+  real_yield_chg12: '10Y Reel Faiz 12H Değişimi',
+  real_yield_chg26: '10Y Reel Faiz 26H Değişimi',
+  breakeven_10y_z: '10Y Enflasyon Beklentisi Rejimi',
+  dtwex_ret26: 'Ticaret Ağırlıklı Dolar (26H)',
+  t10y2y: 'ABD 10Y–2Y Getiri Eğrisi',
+  indpro_yoy: 'ABD Sanayi Üretimi (Yıllık)',
+  vix_z52: 'VIX Oynaklık Rejimi (52H)',
+  gxc_ret12: 'Çin Hisseleri (GXC) 12H',
+  gxc_ret26: 'Çin Hisseleri (GXC) 26H',
+  gxc_sma26_ratio: 'Çin Hisseleri / 26H Trend',
+  copx_ret12: 'Bakır Madencileri ETF (COPX) 12H',
+  fxa_ret12: 'AUD Emtia Döviz 12H',
+  fxa_ret26: 'AUD Emtia Döviz 26H',
+  cl_ret12: 'Ham Petrol (WTI) 12H Maliyet İtkisi',
+  usdcnh_ret12: 'USD/CNH Açık Deniz Yuanı 12H',
+  usdcnh_ret26: 'USD/CNH Açık Deniz Yuanı 26H',
+  miners_vs_hg_12w: 'Büyük Madenciler vs Bakır',
+  copx_vs_hg_12w: 'COPX vs Bakır Farkı',
+  xme_vs_hg_12w: 'Metal & Madencilik vs Bakır',
+  miners_ret12: 'Büyük Bakır Madencileri Sepeti',
+  hg_gc_ret12: 'Bakır / Altın Oranı (12H)',
+  hg_gc_sma26_ratio: 'Bakır / Altın 26H Trendi',
+  hg_gc_z104: 'Bakır / Altın 2Y Rejim Dengesi',
+  lme_stock_chg4w: 'LME Stok 4H Değişimi',
+  lme_stock_chg12w: 'LME Stok 12H Değişimi',
+  lme_stock_z52: 'LME Depo Stoku 52H Dengesi',
+  lme_cash_3m_spread_pct: 'LME Spot–3A Makası',
+  lme_scarcity: 'LME Stok Kıtlık Endeksi',
+  lme_stock_pctl_3y: 'LME Stok 3Y Seviyesi',
+  lme_roll_yield_ann: 'LME Yıllık Roll Getirisi',
+  lme_tightness_convex: 'LME Fiziksel Sıkılık × Backwardation',
+  lme_stock_accel: 'LME Stok Çekilme İvmesi',
+  comex_lme_arb: 'COMEX–LME Fiziksel Arbitraj',
+  comex_lme_arb_chg4w: 'COMEX–LME Arbitraj 4H Değişimi',
+  comex_lme_arb_z52: 'COMEX–LME Arbitraj 52H Dengesi',
+  season_sin: 'Yıllık Stok Yenileme Döngüsü',
+  cot_mm_net_pct_oi: 'CFTC Fonlar Net Pozisyon',
+  cot_prod_net_pct_oi: 'CFTC Üretici/Hedge Net Pozisyon',
+  cot_mm_net_chg4w: 'CFTC Fonlar 4H Akışı',
+  cot_mm_flow_4w: 'CFTC Fonlar 4H Akışı',
+  cot_mm_flow_12w: 'CFTC Fonlar 12H Akışı',
+  cot_mm_crowding_z156: 'CFTC Spekülatif Yoğunlaşma',
+  cot_mm_crowding_convex: 'CFTC Aşırı Pozisyon Riski',
+  cot_spec_vs_prod_div: 'Spekülatör vs Üretici Ayrışması',
+  ewy_vs_hg_12w: 'Kore İhracatı (EWY) vs Bakır',
+  ewy_vs_hg_26w: 'Kore İhracatı (EWY) vs Bakır (26H)',
+  ewy_vs_hg_z52: 'Kore İhracatı vs Bakır Dengesi',
+  smh_vs_hg_12w: 'Yarı İletken / AI Talebi vs Bakır',
+  smh_vs_hg_26w: 'Yarı İletken / AI Talebi vs Bakır (26H)',
+  si_vs_hg_z52: 'Gümüş vs Bakır Ayrışması',
+  audusd_vs_hg_26w: 'AUD/USD vs Bakır (26H)',
+  audusd_vs_hg_z52: 'AUD/USD vs Bakır Dengesi',
+  hg_clp_div_z52: 'Bakır vs Şili Pesosu (CLP) Dengesi',
+  hyg_ret12: 'ABD Yüksek Getirili Kredi (HYG)',
+  hyg_ret26: 'ABD Yüksek Getirili Kredi (26H)',
+  nfci_chg26w: 'Chicago Fed Finansal Koşullar (26H)',
+  fed_liq_impulse: 'Fed Bilanço Likidite İtkisi',
+  oecd_cn_cli_chg12w: 'Çin OECD Öncü Göstergesi (12H)',
+  oecd_us_cli: 'ABD OECD Öncü Göstergesi',
+};
+
+export function localizeLongTermDriverLabel(
+  feature: string | null | undefined,
+  fallbackLabel: string | null | undefined,
+  locale: Locale,
+): string {
+  const fallback = fallbackLabel || feature || '—';
+  if (locale === 'en') return fallback;
+  if (feature && LONG_TERM_DRIVER_LABELS_TR[feature]) {
+    return LONG_TERM_DRIVER_LABELS_TR[feature];
+  }
+  if (fallbackLabel && PILLAR_METRIC_LABELS_TR[fallbackLabel]) {
+    return PILLAR_METRIC_LABELS_TR[fallbackLabel];
+  }
+  return fallback;
+}
+
+/** Deterministic zero-LLM localization for the 15 pillar summaries in `backend/long_term/features.py`. */
+const PILLAR_SUMMARY_TR: Record<string, string> = {
+  'Constructive above long-term moving trend': 'Uzun vadeli hareketli trendin üzerinde yapıcı seyir',
+  'Trading below 40W structural trend': '40 haftalık yapısal trendin altında işlem görüyor',
+  'Range-bound near multi-month equilibrium': 'Çok aylık denge bandında yatay seyrediyor',
+  'Easing USD, real-rate, and credit conditions support copper': 'Yumuşayan dolar, reel faiz ve kredi koşulları bakırı destekliyor',
+  'Strong dollar, high real yields, or tighter credit weigh on metals': 'Güçlü dolar, yüksek reel faiz veya sıkı kredi koşulları baskı yaratıyor',
+  'Dollar, real-rate, and credit impulses broadly balanced': 'Dolar, reel faiz ve kredi etkileri büyük ölçüde dengeli',
+  'China, trade-cycle, and AI capex signals support industrial demand': 'Çin, ticaret döngüsü ve AI yatırımları sanayi talebini destekliyor',
+  'Muted China demand, FX, or trade-cycle drag': 'Zayıf Çin talebi, döviz veya ticaret döngüsü baskısı sürüyor',
+  'Mixed two-speed demand across China, trade, and AI capex': 'Çin, ticaret ve AI yatırımları arasında karma talep görünümü',
+  'Mining equities leading physical copper higher': 'Madenci hisseleri fiziki bakırın önünde güçleniyor',
+  'Mining equities lagging physical copper': 'Madenci hisseleri fiziki bakırın gerisinde kalıyor',
+  'Miners moving broadly in line with spot copper': 'Madenciler spot bakırla büyük ölçüde paralel hareket ediyor',
+  'LME scarcity / US pull and balanced positioning support upside': 'LME stok sıkılığı, ABD çekimi ve dengeli pozisyonlanma yukarı yönü destekliyor',
+  'LME inventory builds or crowded positioning signal physical headwind': 'LME stok artışı veya kalabalık pozisyonlanma fiziksel baskıya işaret ediyor',
+  'Physical stocks, regional arb, and positioning broadly balanced': 'Fiziki stoklar, bölgesel arbitraj ve pozisyonlanma dengeli',
+};
+
+export function localizePillarSummary(summary: string | null | undefined, locale: Locale): string {
+  const clean = summary?.trim() ?? '';
+  if (!clean || locale === 'en') return clean;
+  return PILLAR_SUMMARY_TR[clean] ?? clean;
+}
+
 /** Deterministic zero-LLM localization for XAI feature descriptions from `features.py`. */
 export function localizeFeatureDescription(
   feature: string | null | undefined,

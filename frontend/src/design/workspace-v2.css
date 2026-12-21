@@ -1129,11 +1129,30 @@
 
 .cm-brief-col ul {
   margin: 0;
-  padding-inline-start: 1rem;
+  padding-inline-start: 0;
+  list-style: none;
   display: grid;
   gap: 0.3rem;
   font-size: 0.79rem;
   line-height: 1.48;
+}
+
+.cm-brief-footnote {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.38rem;
+  margin: 0.15rem 0 0;
+  padding-top: 0.55rem;
+  border-top: 1px solid var(--cm-border-subtle);
+  color: var(--cm-muted);
+  font-size: 0.71rem;
+  line-height: 1.42;
+}
+
+.cm-brief-footnote svg {
+  margin-top: 0.18rem;
+  flex-shrink: 0;
+  color: color-mix(in oklab, var(--cm-copper) 82%, var(--cm-muted));
 }
 
 .cm-brief-col li {
@@ -1741,6 +1760,61 @@
   font-size: 0.72rem;
   color: var(--cm-muted);
   line-height: 1.4;
+}
+
+.cm-macro-invalidation--callout {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0.42rem;
+  padding: 0.45rem 0.6rem;
+  border-radius: 6px;
+  border-left: 2px solid var(--cm-copper);
+  background: color-mix(in oklab, var(--cm-copper) 6%, transparent);
+}
+
+.cm-macro-invalidation--callout.is-bear {
+  border-left-color: var(--cm-positive);
+  background: color-mix(in oklab, var(--cm-positive) 5%, transparent);
+}
+
+.cm-macro-invalidation--callout.is-bull {
+  border-left-color: var(--cm-negative);
+  background: color-mix(in oklab, var(--cm-negative) 5%, transparent);
+}
+
+.cm-macro-inv__badge {
+  flex-shrink: 0;
+  padding: 0.1rem 0.38rem;
+  border-radius: 4px;
+  font-size: 0.62rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  line-height: 1.3;
+  color: var(--cm-text);
+  background: color-mix(in oklab, var(--cm-copper) 18%, transparent);
+}
+
+.cm-macro-invalidation--callout.is-bear .cm-macro-inv__badge {
+  color: var(--cm-positive);
+  background: color-mix(in oklab, var(--cm-positive) 14%, transparent);
+}
+
+.cm-macro-invalidation--callout.is-bull .cm-macro-inv__badge {
+  color: var(--cm-negative);
+  background: color-mix(in oklab, var(--cm-negative) 14%, transparent);
+}
+
+.cm-macro-inv__text {
+  color: color-mix(in oklab, var(--cm-text) 86%, var(--cm-muted));
+  font-size: 0.72rem;
+  line-height: 1.4;
+}
+
+.cm-macro-inv__text strong {
+  color: var(--cm-text);
+  font-weight: 650;
 }
 
 .cm-macro-summary__odds {
@@ -2628,6 +2702,45 @@
 .cm-sws-check__icon { margin-top: 0.2rem; flex-shrink: 0; }
 .cm-sws-check--reward .cm-sws-check__icon { color: var(--cm-positive); }
 .cm-sws-check--risk .cm-sws-check__icon { color: var(--cm-copper); }
+.cm-sws-check--plain { grid-template-columns: auto minmax(0, 1fr); }
+.cm-sws-check-btn {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  text-align: start;
+  cursor: pointer;
+  border-radius: 6px;
+  padding: 0.28rem 0.35rem;
+  margin-inline: -0.35rem;
+  transition: background-color 140ms ease;
+}
+.cm-sws-check-btn:hover,
+.cm-sws-check-btn:focus-visible {
+  background: color-mix(in oklab, var(--cm-text) 5%, transparent);
+  outline: none;
+}
+.cm-sws-check-btn:focus-visible {
+  box-shadow: 0 0 0 1px var(--cm-copper);
+}
+.cm-radar-analysis__meta {
+  margin-inline-start: 0.45rem;
+  padding: 0.08rem 0.35rem;
+  border-radius: 4px;
+  font-size: 0.6rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--cm-muted);
+  background: color-mix(in oklab, var(--cm-text) 6%, transparent);
+}
+.cm-radar-analysis__footnote {
+  grid-column: 1 / -1;
+  margin: 0.2rem 0 0;
+  padding-top: 0.55rem;
+  border-top: 1px solid var(--cm-border-subtle);
+  font-size: 0.7rem;
+  color: var(--cm-muted);
+  line-height: 1.4;
+}
 .cm-sws-check__caret { margin-top: 0.22rem; color: var(--cm-muted); opacity: 0.65; }
 .cm-radar-num { font-weight: 700; color: var(--cm-text); }
 

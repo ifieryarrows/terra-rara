@@ -2,9 +2,17 @@ import { memo, useId, useMemo, useRef, useState } from 'react';
 import clsx from 'clsx';
 import { AlertTriangle, ChevronRight, Info, Star } from 'lucide-react';
 import { usePreferences } from '../../contexts/PreferencesContext';
-import { localizePillarLabel, localizeScorecardMetricName, localizeStance } from '../../i18n/domain';
+import {
+  localizePillarLabel,
+  localizePillarSummary,
+  localizeScorecardMetricName,
+  localizeStance,
+} from '../../i18n/domain';
 import { highlightQuantMetrics } from '../../utils/quantHighlight';
+import { buildStructuralTakeaways } from './structuralTakeaways';
 import type {
+  LongTermHorizonForecast,
+  LongTermHorizonKey,
   LongTermMacroPillar,
   LongTermMacroScorecard,
   LongTermPillarKey,
@@ -82,10 +90,25 @@ function buildOrganicClosedPath(pts: Array<{ x: number; y: number }>, tension = 
 
 export interface CopperRadarCardProps {
   scorecard?: LongTermMacroScorecard | null;
+  horizonForecast?: LongTermHorizonForecast | null;
+  horizonKey?: LongTermHorizonKey | null;
   opportunities?: string[];
   risks?: string[];
   biasWarning?: string | null;
   className?: string;
+}
+
+function renderWithLead(text: string, lead?: string) {
+  if (!lead) return text;
+  const idx = text.indexOf(lead);
+  if (idx < 0) return text;
+  return (
+    <>
+      {text.slice(0, idx)}
+      <strong className="cm-radar-num">{lead}</strong>
+      {text.slice(idx + lead.length)}
+    </>
+  );
 }
 
 interface AxisEntry {
@@ -99,6 +122,8 @@ interface AxisEntry {
 
 export const CopperRadarCard = memo(function CopperRadarCard({
   scorecard,
+  horizonForecast = null,
+  horizonKey = null,
   opportunities = [],
   risks = [],
   biasWarning = null,
@@ -133,7 +158,7 @@ export const CopperRadarCard = memo(function CopperRadarCard({
         label: localizePillarLabel(key, pillar?.label || fallbackLabel, readyLocale, t, false),
         pillar,
         scorePct: validScore,
-        summary: pillar?.summary?.trim() || null,
+        summary: pillar?.summary ? localizePillarSummary(pillar.summary, readyLocale) : null,
       };
     });
   }, [readyLocale, scorecard?.pillars, t]);
@@ -162,6 +187,18 @@ export const CopperRadarCard = memo(function CopperRadarCard({
   const cleanOpportunities = opportunities.filter(Boolean);
   const cleanRisks = risks.filter(Boolean);
   const hasCommentaryNotes = cleanOpportunities.length > 0 || cleanRisks.length > 0 || Boolean(biasWarning?.trim());
+  const structuralTakeaways = useMemo(
+    () => (horizonForecast ? buildStructuralTakeaways(horizonForecast, scorecard, readyLocale, t) : null),
+    [horizonForecast, readyLocale, scorecard, t],
+  );
+  const horizonBadgeLabel =
+    horizonKey === '20D'
+      ? t('lt.h20')
+      : horizonKey === '60D'
+        ? t('lt.h60')
+        : horizonKey === '120D'
+          ? t('lt.h120')
+          : horizonForecast?.horizon_label ?? null;
   const pillarsWithMetrics = useMemo(
     () => axes.filter((axis) => (axis.pillar?.metrics?.length ?? 0) > 0),
     [axes],
@@ -485,8 +522,49 @@ export const CopperRadarCard = memo(function CopperRadarCard({
         </div>
       )}
 
-      {/* Simply Wall St-style concise Rewards & Risk Analysis */}
-      {hasCommentaryNotes && (
+      {/* Horizon-aware Structural Tailwinds & Headwinds (or legacy standalone commentary checks) */}
+      {structuralTakeaways ? (
+        <div className="cm-radar-analysis cm-radar-analysis--structural" data-testid="radar-structural-brief">
+          <div className="cm-radar-analysis__col cm-radar-analysis__col--rewards">
+            <h4>
+              <span>{t('radar.structuralTailwinds')}</span>
+              {horizonBadgeLabel && <span className="cm-radar-analysis__meta cm-tabular">{horizonBadgeLabel}</span>}
+            </h4>
+            {structuralTakeaways.tailwinds.length > 0 ? (
+              <ul className="cm-sws-checks">
+                {structuralTakeaways.tailwinds.map((item) => (
+                  <li key={item.id} className="cm-sws-check cm-sws-check--reward cm-sws-check--plain">
+                    <Star size={12} className="cm-sws-check__icon" fill="currentColor" aria-hidden="true" />
+                    <span>{renderWithLead(item.text, item.lead)}</span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="cm-radar-analysis__empty">{t('radar.noTailwinds')}</p>
+            )}
+          </div>
+
+          <div className="cm-radar-analysis__col cm-radar-analysis__col--risks">
+            <h4>
+              <span>{t('radar.structuralHeadwinds')}</span>
+            </h4>
+            {structuralTakeaways.headwinds.length > 0 ? (
+              <ul className="cm-sws-checks">
+                {structuralTakeaways.headwinds.map((item) => (
+                  <li key={item.id} className="cm-sws-check cm-sws-check--risk cm-sws-check--plain">
+                    <AlertTriangle size={12} className="cm-sws-check__icon" aria-hidden="true" />
+                    <span>{renderWithLead(item.text, item.lead)}</span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="cm-radar-analysis__empty">{t('radar.noHeadwinds')}</p>
+            )}
+          </div>
+
+          <p className="cm-radar-analysis__footnote">{t('radar.structuralFootnote')}</p>
+        </div>
+      ) : hasCommentaryNotes ? (
         <div className="cm-radar-analysis">
           <div className="cm-radar-analysis__col cm-radar-analysis__col--rewards">
             <h4>
@@ -531,7 +609,7 @@ export const CopperRadarCard = memo(function CopperRadarCard({
             ) : null}
           </div>
         </div>
-      )}
+      ) : null}
     </div>
   );
 });

@@ -15,8 +15,10 @@ import { usePreferences } from '../../contexts/PreferencesContext';
 import {
   localizeConvictionLabel,
   localizeHorizonLabel,
+  localizeLongTermDriverLabel,
   localizeLongTermMessage,
   localizePillarLabel,
+  localizeScorecardMetricName,
   localizeStance,
   localizeValuationRegime,
 } from '../../i18n/domain';
@@ -94,7 +96,7 @@ export interface LongTermOutlookPanelProps {
 
 export function LongTermOutlookPanel({
   data,
-  commentary = null,
+  commentary: _commentary = null,
   isLoading = false,
   isError = false,
   isFetching = false,
@@ -464,11 +466,79 @@ export function LongTermOutlookPanel({
               <small className="cm-tabular">{formatSignedDecimalReturn(activeForecast.return_q75)}</small>
             </div>
           </div>
-          {activeForecast.invalidation_trigger && (
-            <p className="cm-macro-invalidation cm-tabular" data-testid="lt-invalidation-trigger">
-              {activeForecast.invalidation_trigger}
-            </p>
-          )}
+          {activeForecast.invalidation_trigger && (() => {
+            const invBear = isBearish || (activeForecast.stance === 'NEUTRAL' && valRaw === 'OVERVALUED');
+            const invBull = isBullish || (activeForecast.stance === 'NEUTRAL' && valRaw === 'UNDERVALUED');
+            const alignedDir = invBear ? 'BEARISH' : invBull ? 'BULLISH' : null;
+            const drivers = activeForecast.key_drivers ?? [];
+            const rawInv = activeForecast.invalidation_trigger.trim();
+            const extractedDriver =
+              rawInv.match(/or if (.+?) (?:turns supportive|weakens)\.?$/i)?.[1]?.trim() ??
+              rawInv.match(/or decisive shift in (.+?)\.?$/i)?.[1]?.trim() ??
+              null;
+            const matchedByLabel = extractedDriver
+              ? drivers.find((d) => d.label.toLowerCase() === extractedDriver.toLowerCase())
+              : undefined;
+            const primaryDriver =
+              matchedByLabel ??
+              (!extractedDriver
+                ? (alignedDir ? drivers.find((d) => d.direction === alignedDir) : undefined) ?? drivers[0] ?? null
+                : null);
+            const driverLabel = primaryDriver
+              ? localizeLongTermDriverLabel(primaryDriver.feature, primaryDriver.label, readyLocale)
+              : extractedDriver
+                ? localizeLongTermDriverLabel(null, extractedDriver, readyLocale)
+                : t('lt.invMacroFallback');
+            const q25Text = formatPrice(activeForecast.price_q25);
+            const q75Text = formatPrice(activeForecast.price_q75);
+            const q25RetText = formatSignedDecimalReturn(activeForecast.return_q25, 1);
+            const q75RetText = formatSignedDecimalReturn(activeForecast.return_q75, 1);
+            const isTr = readyLocale === 'tr';
+            return (
+              <div
+                className={clsx(
+                  'cm-macro-invalidation cm-macro-invalidation--callout cm-tabular',
+                  invBear ? 'is-bear' : invBull ? 'is-bull' : 'is-neutral',
+                )}
+                data-testid="lt-invalidation-trigger"
+              >
+                <span className={clsx('cm-macro-inv__badge', invBear || invBull ? 'is-stop' : 'is-breakout')}>
+                  {invBear || invBull ? t('lt.invBadgeInvalidation') : t('lt.invBadgeBreakout')}
+                </span>
+                <span className="cm-macro-inv__text">
+                  {invBear ? (
+                    isTr ? (
+                      <>
+                        <strong>{q75Text} üstü ({q75RetText})</strong> veya <strong>{driverLabel}</strong> destekleyiciye dönerse.
+                      </>
+                    ) : (
+                      <>
+                        <strong>Above {q75Text} ({q75RetText})</strong> or if <strong>{driverLabel}</strong> turns supportive.
+                      </>
+                    )
+                  ) : invBull ? (
+                    isTr ? (
+                      <>
+                        <strong>{q25Text} altı ({q25RetText})</strong> veya <strong>{driverLabel}</strong> zayıflarsa.
+                      </>
+                    ) : (
+                      <>
+                        <strong>Below {q25Text} ({q25RetText})</strong> or if <strong>{driverLabel}</strong> weakens.
+                      </>
+                    )
+                  ) : isTr ? (
+                    <>
+                      <strong>{q25Text}–{q75Text}</strong> dışına kırılım veya <strong>{driverLabel}</strong> tarafında net yön.
+                    </>
+                  ) : (
+                    <>
+                      Breakout outside <strong>{q25Text}–{q75Text}</strong> or decisive shift in <strong>{driverLabel}</strong>.
+                    </>
+                  )}
+                </span>
+              </div>
+            );
+          })()}
         </div>
 
         <div className="cm-macro-summary__odds">
@@ -512,21 +582,11 @@ export function LongTermOutlookPanel({
       {/* Middle 55% / 45% Split separated by ONE vertical 1px hairline */}
       <div className="cm-macro-split" data-testid="long-term-macro-scorecard">
         <div className="cm-macro-split__left">
-          {(() => {
-            const trPayload = readyLocale === 'tr' ? commentary?.translations?.tr : null;
-            const hasTrList = Boolean(
-              trPayload &&
-                ((trPayload.opportunities?.length ?? 0) > 0 || (trPayload.risks?.length ?? 0) > 0),
-            );
-            return (
-              <CopperRadarCard
-                scorecard={data.macro_scorecard}
-                opportunities={hasTrList ? (trPayload?.opportunities ?? undefined) : commentary?.sections?.opportunities}
-                risks={hasTrList ? (trPayload?.risks ?? undefined) : commentary?.sections?.risks}
-                biasWarning={trPayload?.bias_warning ?? commentary?.sections?.bias_warning}
-              />
-            );
-          })()}
+          <CopperRadarCard
+            scorecard={data.macro_scorecard}
+            horizonForecast={activeForecast}
+            horizonKey={activeHorizonKey}
+          />
         </div>
 
         <div className="cm-macro-split__right">
@@ -555,7 +615,7 @@ export function LongTermOutlookPanel({
                           const mTone = stanceTone(metric.signal);
                           return (
                             <tr key={metric.name}>
-                              <th scope="row">{metric.name}</th>
+                              <th scope="row">{localizeScorecardMetricName(metric.name, readyLocale)}</th>
                               <td className="cm-tabular">{metric.formatted_value}</td>
                               <td className={clsx('cm-hairline-table__sig', mTone.textClass)}>
                                 <span aria-hidden="true">{mTone.glyph}</span> {localizeStance(metric.signal, readyLocale, t)}
@@ -590,7 +650,9 @@ export function LongTermOutlookPanel({
                         return (
                           <tr key={drv.feature}>
                             <th scope="row" title={drv.feature}>
-                              <span className="cm-driver-label">{drv.label}</span>
+                              <span className="cm-driver-label">
+                                {localizeLongTermDriverLabel(drv.feature, drv.label, readyLocale)}
+                              </span>
                               {drv.pillar && <small className="cm-driver-pillar">{localizePillarLabel(drv.pillar, drv.pillar.replace(/_/g, ' '), readyLocale, t)}</small>}
                             </th>
                             <td className="cm-tabular">

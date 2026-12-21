@@ -1,9 +1,10 @@
 import { memo } from 'react';
 import clsx from 'clsx';
-import { AlertTriangle, CheckCircle2, Radio, Sparkles } from 'lucide-react';
+import { AlertTriangle, ChevronRight, Radio, Sparkles, Star } from 'lucide-react';
 import { ViewState } from '../../components/ui/ViewState';
 import { usePreferences } from '../../contexts/PreferencesContext';
 import { useOptionalCuprumDockActions } from '../../contexts/CuprumContext';
+import { highlightQuantMetrics } from '../../utils/quantHighlight';
 import {
   formatCatalystExhaustion,
   formatCatalystWarning,
@@ -65,6 +66,23 @@ function cleanDisplayText(value?: string | null): string {
     return '';
   }
   return trimmed;
+}
+
+function inferCuprumTopic(text: string): string {
+  const lower = text.toLocaleLowerCase('tr-TR');
+  if (/(katalizör|catalyst|force majeure|mücbir|arz kesinti|supply|reko diq|maden|grev|outage|lme stok|warehouse|drawdown)/i.test(lower)) {
+    return 'catalyst';
+  }
+  if (/(uzun vade|120|60d|20d|structural|yapısal|komite|committee|oecd|reel faiz|real yield)/i.test(lower)) {
+    return 'long-term';
+  }
+  if (/(oynaklık|volatil|whipsaw|testere|risk|crowded|kalabalık|reversal|dönüş|şok|shock|range-bound)/i.test(lower)) {
+    return 'sense-worry';
+  }
+  if (/(kuyruk|tail|asimetri|skew|breakout|kırılım|outlook|görünüm|sürge|surge)/i.test(lower)) {
+    return 'outlook';
+  }
+  return 'drivers';
 }
 
 export const ResearchBriefPanel = memo(function ResearchBriefPanel({
@@ -251,24 +269,28 @@ export const ResearchBriefPanel = memo(function ResearchBriefPanel({
               </div>
             )}
 
-            {biasWarning && (
-              <div className="cm-brief-warning" role="note">
-                <AlertTriangle size={13} aria-hidden="true" />
-                <span>{biasWarning}</span>
-              </div>
-            )}
-
             {(opportunities.length > 0 || risks.length > 0) && (
               <div className="cm-brief-columns">
                 {opportunities.length > 0 && (
                   <section className="cm-brief-col cm-brief-col--opp" aria-label={t('brief.opportunities')}>
                     <h3>
-                      <CheckCircle2 size={13} aria-hidden="true" />
+                      <Star size={12} fill="currentColor" aria-hidden="true" />
                       <span>{t('brief.opportunities')}</span>
                     </h3>
-                    <ul>
+                    <ul className="cm-sws-checks">
                       {opportunities.map((item, idx) => (
-                        <li key={idx}>{item}</li>
+                        <li key={idx}>
+                          <button
+                            type="button"
+                            className="cm-sws-check cm-sws-check--reward cm-sws-check-btn"
+                            title={t('brief.askCuprumItemAria')}
+                            onClick={() => handlePromptClick(inferCuprumTopic(item))}
+                          >
+                            <Star size={12} className="cm-sws-check__icon" fill="currentColor" aria-hidden="true" />
+                            <span>{highlightQuantMetrics(item)}</span>
+                            <ChevronRight size={12} className="cm-sws-check__caret" aria-hidden="true" />
+                          </button>
+                        </li>
                       ))}
                     </ul>
                   </section>
@@ -276,17 +298,35 @@ export const ResearchBriefPanel = memo(function ResearchBriefPanel({
                 {risks.length > 0 && (
                   <section className="cm-brief-col cm-brief-col--risk" aria-label={t('brief.keyRisks')}>
                     <h3>
-                      <AlertTriangle size={13} aria-hidden="true" />
+                      <AlertTriangle size={12} aria-hidden="true" />
                       <span>{t('brief.keyRisks')}</span>
                     </h3>
-                    <ul>
+                    <ul className="cm-sws-checks">
                       {risks.map((item, idx) => (
-                        <li key={idx}>{item}</li>
+                        <li key={idx}>
+                          <button
+                            type="button"
+                            className="cm-sws-check cm-sws-check--risk cm-sws-check-btn"
+                            title={t('brief.askCuprumItemAria')}
+                            onClick={() => handlePromptClick(inferCuprumTopic(item))}
+                          >
+                            <AlertTriangle size={12} className="cm-sws-check__icon" aria-hidden="true" />
+                            <span>{highlightQuantMetrics(item)}</span>
+                            <ChevronRight size={12} className="cm-sws-check__caret" aria-hidden="true" />
+                          </button>
+                        </li>
                       ))}
                     </ul>
                   </section>
                 )}
               </div>
+            )}
+
+            {biasWarning && (
+              <p className="cm-brief-footnote" role="note">
+                <AlertTriangle size={11} aria-hidden="true" />
+                <span>{biasWarning}</span>
+              </p>
             )}
           </div>
         )}

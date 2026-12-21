@@ -12,8 +12,13 @@ import { ResearchBriefPanel } from './ResearchBriefPanel';
 import { NewsCard } from '../news/NewsCard';
 import { ModelFocusPanel } from '../../components/ModelFocusPanel';
 import { SystemPage } from '../../pages/SystemPage';
+import { LongTermOutlookPanel } from '../forecast/LongTermOutlookPanel';
+import { buildStructuralTakeaways } from './structuralTakeaways';
+import { localizeLongTermDriverLabel, localizePillarSummary } from '../../i18n/domain';
+import { TR_MESSAGES } from '../../i18n/locales/tr';
+import { loadLocale } from '../../i18n/translations';
 import { buildCuprumContext, createCuprumRuntime, resolveCuprumNode } from '../../utils/cuprumDialogue';
-import type { CommentaryResponse, ExplainResponse, HistoryDataPoint, LongTermMacroScorecard, NewsItem, TFTAnalysisResponse } from '../../types';
+import type { CommentaryResponse, ExplainResponse, HistoryDataPoint, LongTermMacroScorecard, LongTermOutlookResponse, NewsItem, TFTAnalysisResponse } from '../../types';
 
 vi.mock('../../hooks/useQueries', () => ({
   useSystemStatus: () => ({
@@ -321,5 +326,212 @@ describe('approved waves 1-5 upgrades', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Trend Structure' }));
     expect(screen.getByTestId('copper-radar-numbers')).toBeInTheDocument();
     expect(screen.getByTestId('radar-numbers-group-trend_structure')).toHaveClass('is-focused');
+  });
+
+  it('renders interactive quantified 5D brief rows and moves biasWarning into a footnote', () => {
+    const onAsk = vi.fn();
+    const commentary = {
+      symbol: 'HG=F',
+      commentary: 'Desk brief.',
+      ai_stance: 'BULLISH',
+      generation_mode: 'ifm_k2',
+      sections: {
+        synthesis: 'Range-bound tactical posture with supply catalyst.',
+        opportunities: ['Supply-disruption catalyst severity 0.85 led by Reko Diq.'],
+        risks: ['Elevated trailing volatility at 77.2% percentile.'],
+        bias_warning: 'Crowded bullish flow can unwind quickly.',
+      },
+    } as unknown as CommentaryResponse;
+
+    render(
+      <PreferencesProvider>
+        <ResearchBriefPanel
+          commentary={commentary}
+          commentaryLoading={false}
+          catalystRadar={null}
+          onAskCuprum={onAsk}
+        />
+      </PreferencesProvider>,
+    );
+
+    const oppBtn = screen.getByRole('button', { name: /Supply-disruption catalyst/i });
+    const riskBtn = screen.getByRole('button', { name: /Elevated trailing volatility/i });
+    expect(screen.getByText('77.2%').tagName).toBe('STRONG');
+    fireEvent.click(oppBtn);
+    expect(onAsk).toHaveBeenCalledWith('catalyst');
+    fireEvent.click(riskBtn);
+    expect(onAsk).toHaveBeenCalledWith('sense-worry');
+    const note = screen.getByRole('note');
+    expect(note).toHaveClass('cm-brief-footnote');
+    expect(note).toHaveTextContent('Crowded bullish flow');
+  });
+
+  it('renders localized TR invalidation strip and horizon-aware structural brief without 5D copy', async () => {
+    await loadLocale('tr');
+    window.localStorage.setItem('cm.locale', 'tr');
+    const ltData = {
+      status: 'ok',
+      symbol: 'HG=F',
+      as_of_date: '2026-12-21',
+      generated_at: '2026-12-21T20:00:00Z',
+      model_version: 'lt_committee_v5',
+      source: 'snapshot',
+      current_price: 5.49,
+      available_horizons: ['20D', '60D'],
+      default_horizon: '20D',
+      horizons: {
+        '20D': {
+          horizon_key: '20D',
+          horizon_label: '1 Month (20D)',
+          horizon_days: 20,
+          horizon_weeks: 4,
+          target_date: '2027-01-18',
+          reference_price: 5.49,
+          target_price_q50: 5.40,
+          expected_return: -0.017,
+          expected_return_pct: -1.7,
+          expected_log_return: -0.017,
+          price_q10: 5.04,
+          price_q25: 5.21,
+          price_q75: 5.70,
+          price_q90: 5.90,
+          return_q10: -0.082,
+          return_q25: -0.051,
+          return_q75: 0.038,
+          return_q90: 0.074,
+          stance: 'BEARISH',
+          signal_active: true,
+          invalidation_trigger: 'Reverses above $5.70 (+3.8%) or if Copper / Gold 2Y Regime Z turns supportive.',
+          prob_bullish: 0.25,
+          prob_neutral: 0.41,
+          prob_bearish: 0.34,
+          conviction: 0.49,
+          conviction_label: 'MEDIUM',
+          regime_threshold_pct: 3.05,
+          components: {
+            macro_ridge_return: -0.01,
+            macro_ridge_weight: 0.3,
+            theta_damped_return: 0.004,
+            theta_weight: 0.0,
+            tabm_quantile_return: -0.023,
+            tabm_weight: 0.5,
+            lgbm_quantile_return: -0.013,
+            tree_weight: 0.2,
+            realized_vol_annualized: 0.22,
+            horizon_vol: 0.06,
+            cqr_q10_width: 0.07,
+            cqr_q90_width: 0.09,
+          },
+          key_drivers: [
+            { feature: 'hg_gc_z104', label: 'Copper / Gold 2Y Regime Z', pillar: 'cross_asset_confirmation', z_score: 0.4, contribution_return: -0.019, direction: 'BEARISH' },
+            { feature: 'hg_sma40w_ratio', label: 'Copper vs 40W Trend', pillar: 'trend_structure', z_score: -0.6, contribution_return: 0.011, direction: 'BULLISH' },
+          ],
+        },
+        '60D': {
+          horizon_key: '60D',
+          horizon_label: '1 Quarter (60D)',
+          horizon_days: 60,
+          horizon_weeks: 12,
+          target_date: '2027-03-15',
+          reference_price: 5.49,
+          target_price_q50: 5.54,
+          expected_return: 0.008,
+          expected_return_pct: 0.8,
+          expected_log_return: 0.008,
+          price_q10: 4.98,
+          price_q25: 5.29,
+          price_q75: 5.88,
+          price_q90: 6.14,
+          return_q10: -0.092,
+          return_q25: -0.037,
+          return_q75: 0.071,
+          return_q90: 0.118,
+          stance: 'NEUTRAL',
+          signal_active: false,
+          invalidation_trigger: 'Wait for breakout outside $5.29–$5.88 or decisive shift in 10Y Real Yield 26W Change.',
+          prob_bullish: 0.3,
+          prob_neutral: 0.43,
+          prob_bearish: 0.27,
+          conviction: 0.14,
+          conviction_label: 'LOW',
+          regime_threshold_pct: 5.34,
+          components: {
+            macro_ridge_return: 0.032,
+            macro_ridge_weight: 0.3,
+            theta_damped_return: 0.009,
+            theta_weight: 0.15,
+            tabm_quantile_return: 0.0,
+            tabm_weight: 0.3,
+            lgbm_quantile_return: 0.012,
+            tree_weight: 0.25,
+            realized_vol_annualized: 0.22,
+            horizon_vol: 0.1,
+            cqr_q10_width: 0.1,
+            cqr_q90_width: 0.1,
+          },
+          key_drivers: [
+            { feature: 'real_yield_chg26', label: '10Y Real Yield 26W Change', pillar: 'usd_macro', z_score: 0.2, contribution_return: -0.008, direction: 'BEARISH' },
+          ],
+        },
+      },
+      macro_scorecard: {
+        composite_score: -0.42,
+        composite_stance: 'BEARISH',
+        pillars: {
+          trend_structure: { key: 'trend_structure', label: 'Trend Structure', score: -0.7, score_pct: 15, stance: 'BEARISH', summary: 'Trading below 40W structural trend', metrics: [{ name: 'Price vs 40W Trend', value: -0.11, formatted_value: '-11.1%', signal: 'BEARISH' }] },
+          usd_macro: { key: 'usd_macro', label: 'USD & Macro', score: -0.5, score_pct: 25, stance: 'BEARISH', summary: 'Strong dollar, high real yields, or tighter credit weigh on metals', metrics: [{ name: '10Y Real Yield 12W Chg', value: -0.1, formatted_value: '-0.10 pp', signal: 'BULLISH' }] },
+          china_industrial_demand: { key: 'china_industrial_demand', label: 'China & Industrial Demand', score: -0.6, score_pct: 20, stance: 'BEARISH', summary: 'Muted China demand, FX, or trade-cycle drag', metrics: [] },
+        },
+      },
+      validation: {},
+      message: null,
+    } as unknown as LongTermOutlookResponse;
+
+    const fiveDayCommentary = {
+      symbol: 'HG=F',
+      commentary: '',
+      sections: {
+        opportunities: ['UNIQUE_5D_COPY_SHOULD_NOT_APPEAR'],
+        risks: ['ANOTHER_5D_RISK_COPY'],
+        bias_warning: 'UNIQUE_5D_BIAS_WARNING',
+      },
+    } as unknown as CommentaryResponse;
+
+    try {
+      expect(localizeLongTermDriverLabel('oecd_us_cli', 'OECD US Composite Leading Indicator', 'tr')).toBe('ABD OECD Öncü Göstergesi');
+      expect(localizePillarSummary('Trading below 40W structural trend', 'tr')).toBe('40 haftalık yapısal trendin altında işlem görüyor');
+      const takeaways = buildStructuralTakeaways(
+        ltData.horizons['20D'],
+        ltData.macro_scorecard,
+        'tr',
+        (key) => TR_MESSAGES[key] ?? key,
+      );
+      expect(takeaways.headwinds.some((item) => item.text.includes('3/3') || item.text.includes("3'ü"))).toBe(true);
+      expect([...takeaways.tailwinds, ...takeaways.headwinds].every((item) => !item.text.includes('σ'))).toBe(true);
+
+      render(
+        <PreferencesProvider>
+          <LongTermOutlookPanel data={ltData} commentary={fiveDayCommentary} />
+        </PreferencesProvider>,
+      );
+
+      expect(await screen.findByTestId('lt-invalidation-trigger')).toHaveTextContent('İptal Eşiği');
+      expect(screen.getByTestId('lt-invalidation-trigger')).toHaveTextContent('Bakır / Altın 2Y Rejim Dengesi');
+      expect(screen.getByTestId('lt-invalidation-trigger')).not.toHaveTextContent('Reverses above');
+
+      const brief = screen.getByTestId('radar-structural-brief');
+      expect(brief).toHaveTextContent('Bakır / Altın 2Y Rejim Dengesi');
+      expect(brief).not.toHaveTextContent('UNIQUE_5D_COPY_SHOULD_NOT_APPEAR');
+      expect(brief).not.toHaveTextContent('UNIQUE_5D_BIAS_WARNING');
+      expect(screen.getByText('Fiyat / 40H Trend')).toBeVisible();
+
+      fireEvent.click(screen.getByRole('tab', { name: /1 Çeyrek \(60G\)|1 Quarter/i }));
+      expect(screen.getByTestId('lt-invalidation-trigger')).toHaveTextContent('Kırılım Eşiği');
+      expect(screen.getByTestId('lt-invalidation-trigger')).toHaveTextContent('10Y Reel Faiz 26H Değişimi');
+      expect(screen.getByTestId('lt-invalidation-trigger')).not.toHaveTextContent('Wait for breakout');
+      expect(screen.getByTestId('radar-structural-brief')).toHaveTextContent('10Y Reel Faiz 26H Değişimi');
+    } finally {
+      window.localStorage.removeItem('cm.locale');
+    }
   });
 });
