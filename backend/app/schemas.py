@@ -538,6 +538,7 @@ class CuprumExplainDateResponse(BaseModel):
     source: str = Field(..., description="precomputed | db_cache | llm | deterministic_fallback")
     cached: bool = False
     price_return_1d_pct: Optional[float] = None
+    price_return_5d_pct: Optional[float] = None
     headline_count: int = 0
     model_name: Optional[str] = None
     rate_limited: bool = False

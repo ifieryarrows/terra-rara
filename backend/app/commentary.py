@@ -465,6 +465,21 @@ def build_memory_anchor_context(
                         prev_close = getattr(weekday_bars[idx - 1], "close", None)
                         if isinstance(prev_close, (int, float)) and math.isfinite(float(prev_close)) and float(prev_close) > 0:
                             entry["return_1d_pct"] = round((c_val / float(prev_close) - 1.0) * 100.0, 2)
+                    if idx >= 5:
+                        close_5d = getattr(weekday_bars[idx - 5], "close", None)
+                        if isinstance(close_5d, (int, float)) and math.isfinite(float(close_5d)) and float(close_5d) > 0:
+                            entry["return_5d_pct"] = round((c_val / float(close_5d) - 1.0) * 100.0, 2)
+                    closes_20 = [
+                        float(getattr(prev, "close", 0.0))
+                        for prev in weekday_bars[max(0, idx - 19):idx + 1]
+                        if isinstance(getattr(prev, "close", None), (int, float))
+                        and math.isfinite(float(getattr(prev, "close", 0.0)))
+                        and float(getattr(prev, "close", 0.0)) > 0
+                    ]
+                    if len(closes_20) >= 15:
+                        sma20 = sum(closes_20) / len(closes_20)
+                        if sma20 > 0:
+                            entry["dist_sma20_pct"] = round((c_val / sma20 - 1.0) * 100.0, 2)
                     high_px = getattr(bar, "high", None)
                     low_px = getattr(bar, "low", None)
                     if (
@@ -860,6 +875,10 @@ def _build_tft_xai_prompt_block(
             ctx = memory_anchor_context.get(anchor_date) if isinstance(memory_anchor_context, dict) else None
             if isinstance(ctx, dict):
                 price_parts: list[str] = []
+                if isinstance(ctx.get("return_5d_pct"), (int, float)) and math.isfinite(float(ctx["return_5d_pct"])):
+                    price_parts.append(f"5d {float(ctx['return_5d_pct']):+.2f}%")
+                if isinstance(ctx.get("dist_sma20_pct"), (int, float)) and math.isfinite(float(ctx["dist_sma20_pct"])):
+                    price_parts.append(f"vs SMA20 {float(ctx['dist_sma20_pct']):+.1f}%")
                 if isinstance(ctx.get("return_1d_pct"), (int, float)) and math.isfinite(float(ctx["return_1d_pct"])):
                     price_parts.append(f"1d {float(ctx['return_1d_pct']):+.2f}%")
                 if isinstance(ctx.get("intraday_range_pct"), (int, float)) and math.isfinite(float(ctx["intraday_range_pct"])):
@@ -2063,7 +2082,7 @@ An object containing daily in-character companion dialogue for Cuprum ("Külçe 
 - "board_read_reply": "1-2 sentence reply in Cuprum's voice answering 'What does the board say?' summarizing its sensory read of the market rhythm (<200 chars)"
 - "long_term_reply": "1-2 sentence reply in Cuprum's voice answering 'What about the longer tide?' contrasting 5D with the 20D/60D/120D structural committee, citing the 5-pillar macro scorecard backdrop, model-family disagreement (e.g. Macro Ridge vs. neural TabM), and the macro invalidation trigger (<200 chars, no dollar targets)"
 - "catalyst_reply": "1-2 sentence reply in Cuprum's voice answering 'Any shocks on the radar?' citing the physical Catalyst Radar cluster or sentiment crowding (<200 chars, no dollar targets)"
-- "memory_notes": {{"YYYY-MM-DD": "1-2 concise in-character sentences (<210 chars, no dollar targets) naturally explaining why copper shifted that day — NEVER echo raw labels like 'Price 1d', 'range', 'vol', 'headlines', or 'Explanation:'"}} (Include EVERY listed Historical attention memory anchor date, up to 5 dates, grounded strictly in the provided Price and ±24h Headlines — never invent events not listed above)
+- "memory_notes": {{"YYYY-MM-DD": "1-2 concise in-character sentences (<210 chars, no dollar targets) framing the session through its 5-day weekly trend context and single-session move, strictly matching both signs (e.g. pullback/pause inside a 5-day rally when 5d > 0 and 1d < 0) — NEVER echo raw labels like 'Price 5d', 'vs SMA20', 'Price 1d', 'range', 'vol', 'headlines', or 'Explanation:'"}} (Include EVERY listed Historical attention memory anchor date, up to 5 dates, grounded strictly in the provided Price and ±24h Headlines — never invent events not listed above)
 """
 
     async def _repair_commentary(malformed_content: str) -> tuple[str, dict]:

@@ -203,3 +203,136 @@ def test_build_tft_xai_prompt_block_omits_legacy_xgb_when_disabled():
     assert "XGBoost" not in block
     assert "Active primary horizon" in block
     assert "Never mention a retired next-day simple-return model" in block
+
+
+def _seed_22_weekday_bars_with_5d_rally_1d_dip(session, target_date):
+    dates = []
+    d = target_date
+    while len(dates) < 22:
+        if d.weekday() < 5:
+            dates.append(d)
+        d -= timedelta(days=1)
+    dates.reverse()
+    # Gentle climb from 4.80 up to 5.20 over 21 sessions, then a -0.4% pullback on target_date
+    for i, dt_d in enumerate(dates[:-1]):
+        px = round(4.80 + i * 0.02, 4)
+        session.add(
+            PriceBar(
+                symbol="HG=F",
+                date=datetime(dt_d.year, dt_d.month, dt_d.day, 16, 0, tzinfo=timezone.utc),
+                open=px * 0.995,
+                high=px * 1.01,
+                low=px * 0.99,
+                close=px,
+                volume=1000.0,
+            )
+        )
+    last_close = round(5.20 * 0.996, 4)
+    session.add(
+        PriceBar(
+            symbol="HG=F",
+            date=datetime(target_date.year, target_date.month, target_date.day, 16, 0, tzinfo=timezone.utc),
+            open=5.20,
+            high=5.22,
+            low=5.15,
+            close=last_close,
+            volume=1500.0,
+        )
+    )
+    session.add(
+        NewsRaw(
+            url_hash=f"hash-5d-{target_date.isoformat()}",
+            source="google_news",
+            publisher="Reuters",
+            title="Short covering lifts copper toward weekly highs",
+            url=f"https://example.com/5d/{target_date.isoformat()}",
+            published_at=datetime(target_date.year, target_date.month, target_date.day, 12, 0, tzinfo=timezone.utc),
+            fetched_at=datetime(target_date.year, target_date.month, target_date.day, 12, 5, tzinfo=timezone.utc),
+        )
+    )
+    session.commit()
+
+
+def test_explain_date_includes_5d_context_refreshes_legacy_row_and_enforces_sign_rule(monkeypatch):
+    cm.reset_rate_limit_state()
+    Session = _memory_session_factory()
+    session = Session()
+    target_date = _recent_weekday(3)
+    target = target_date.isoformat()
+    _seed_22_weekday_bars_with_5d_rally_1d_dip(session, target_date)
+
+    # Seed legacy v1 cached row (source_mode="llm") that should be refreshed in-place
+    session.add(
+        CuprumDateNote(
+            symbol="HG=F",
+            target_date=target,
+            locale="tr",
+            note="Eski 1G bağlamlı not.",
+            price_return_1d_pct=-0.4,
+            headline_count=1,
+            source_mode="llm",
+            model_name="gemini:gemini-3.5-flash-lite",
+        )
+    )
+    session.commit()
+
+    captured = []
+
+    async def fake_gemini(system_prompt, user_prompt, **kwargs):
+        captured.append((system_prompt, json.loads(user_prompt)))
+        return json.dumps(
+            {"note": "5 günlük yükseliş içinde seans %-0,4 soluklandı; kısa pozisyon kapamaları gündemde kaldı."},
+            ensure_ascii=False,
+        ), {}
+
+    monkeypatch.setattr(cm, "get_configured_gemini_key", lambda settings=None: "test-key")
+    monkeypatch.setattr(cm, "get_configured_api_keys", lambda settings=None: [])
+    monkeypatch.setattr(cm, "create_gemini_json_completion", fake_gemini)
+
+    cfg = Settings(
+        gemini_api_key="test-key",
+        gemini_news_translation_model="gemini-3.5-flash-lite",
+        gemini_news_translation_fallback_models="gemini-3.1-flash-lite,gemini-3-flash-preview",
+    )
+
+    refreshed = asyncio.run(
+        cm.explain_cuprum_date(
+            session, symbol="HG=F", target_date_str=target, locale="tr", client_ip="2.2.2.2", settings=cfg
+        )
+    )
+    assert refreshed["source"] == "llm"
+    assert refreshed["cached"] is False
+    assert refreshed["price_return_1d_pct"] == -0.4
+    assert refreshed["price_return_5d_pct"] is not None and refreshed["price_return_5d_pct"] > 0
+    assert len(captured) == 1
+    sys_prompt, payload = captured[0]
+    assert "Strict sign-consistency rule" in sys_prompt
+    assert "return_5d_pct" in sys_prompt
+    assert payload["horizon"] == "5d_weekly"
+    assert payload["return_5d_pct"] == refreshed["price_return_5d_pct"]
+    assert payload["dist_sma20_pct"] is not None and payload["dist_sma20_pct"] > 0
+
+    # Refreshed in-place without IntegrityError
+    assert session.query(CuprumDateNote).count() == 1
+    row = session.query(CuprumDateNote).first()
+    assert row.source_mode == cm._CACHE_SOURCE_MODE
+    assert row.note == refreshed["note"]
+
+    # Subsequent call hits db_cache with zero LLM calls
+    second = asyncio.run(
+        cm.explain_cuprum_date(
+            session, symbol="HG=F", target_date_str=target, locale="tr", client_ip="3.3.3.3", settings=cfg
+        )
+    )
+    assert second["source"] == "db_cache"
+    assert second["cached"] is True
+    assert second["note"] == refreshed["note"]
+    assert len(captured) == 1
+
+    # Deterministic fallback also includes 5-day context
+    ctx = cm.build_single_date_context(session, "HG=F", target)
+    tr_fb = cm._build_deterministic_date_note(target, "tr", ctx)
+    en_fb = cm._build_deterministic_date_note(target, "en", ctx)
+    assert "5 günlük" in tr_fb and "%-0.40" in tr_fb
+    assert "5-day move" in en_fb and "-0.40%" in en_fb
+    session.close()

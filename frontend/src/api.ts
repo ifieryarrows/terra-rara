@@ -148,6 +148,7 @@ export interface CuprumExplainDateResponse {
   source: 'precomputed' | 'db_cache' | 'llm' | 'deterministic_fallback' | string;
   cached: boolean;
   price_return_1d_pct: number | null;
+  price_return_5d_pct?: number | null;
   headline_count: number;
   model_name: string | null;
   rate_limited: boolean;

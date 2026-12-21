@@ -44,6 +44,7 @@ logger = logging.getLogger(__name__)
 _IP_WINDOW_SECONDS = 600.0
 _IP_MAX_REQUESTS = 6
 _GLOBAL_DAILY_MAX = 40
+_CACHE_SOURCE_MODE = "llm_v2_5d"
 
 _ip_hits: dict[str, deque[float]] = {}
 _daily_bucket: dict[str, Any] = {"day": "", "count": 0}
@@ -134,6 +135,22 @@ def build_single_date_context(session, symbol: str, target_date_str: str) -> dic
                     prev_close = getattr(weekday_bars[idx - 1], "close", None)
                     if isinstance(prev_close, (int, float)) and math.isfinite(float(prev_close)) and float(prev_close) > 0:
                         ctx["return_1d_pct"] = round((c_val / float(prev_close) - 1.0) * 100.0, 2)
+                if idx >= 5:
+                    close_5d = getattr(weekday_bars[idx - 5], "close", None)
+                    if isinstance(close_5d, (int, float)) and math.isfinite(float(close_5d)) and float(close_5d) > 0:
+                        ctx["return_5d_pct"] = round((c_val / float(close_5d) - 1.0) * 100.0, 2)
+                closes_20 = [
+                    float(getattr(prev, "close", 0.0))
+                    for prev in weekday_bars[max(0, idx - 19) : idx + 1]
+                    if isinstance(getattr(prev, "close", None), (int, float))
+                    and math.isfinite(float(getattr(prev, "close", 0.0)))
+                    and float(getattr(prev, "close", 0.0)) > 0
+                ]
+                if len(closes_20) >= 15:
+                    sma20 = sum(closes_20) / len(closes_20)
+                    if sma20 > 0:
+                        ctx["dist_sma20_pct"] = round((c_val / sma20 - 1.0) * 100.0, 2)
+                ctx["horizon"] = "5d_weekly"
                 high_px = getattr(bar, "high", None)
                 low_px = getattr(bar, "low", None)
                 if (
@@ -221,6 +238,7 @@ def build_single_date_context(session, symbol: str, target_date_str: str) -> dic
 
 def _build_deterministic_date_note(date_str: str, locale: str, ctx: dict[str, Any]) -> str:
     ret = ctx.get("return_1d_pct")
+    ret5 = ctx.get("return_5d_pct")
     rng = ctx.get("intraday_range_pct")
     vol_ratio = ctx.get("vol_ratio")
     headlines = ctx.get("headlines") or []
@@ -230,7 +248,10 @@ def _build_deterministic_date_note(date_str: str, locale: str, ctx: dict[str, An
         parts: list[str] = []
         if isinstance(ret, (int, float)):
             verb = "yükseldi" if ret > 0.05 else ("geriledi" if ret < -0.05 else "yatay seyretti")
-            parts.append(f"{date_str} seansında bakır %{ret:+.2f} ile {verb}")
+            if isinstance(ret5, (int, float)):
+                parts.append(f"5 günlük %{ret5:+.2f} trendi içinde {date_str} seansında bakır %{ret:+.2f} ile {verb}")
+            else:
+                parts.append(f"{date_str} seansında bakır %{ret:+.2f} ile {verb}")
         else:
             parts.append(f"{date_str} seansı model hafızasında dikkat çeken bir gün olarak yer aldı")
         details: list[str] = []
@@ -246,7 +267,10 @@ def _build_deterministic_date_note(date_str: str, locale: str, ctx: dict[str, An
     parts = []
     if isinstance(ret, (int, float)):
         verb = "advanced" if ret > 0.05 else ("slipped" if ret < -0.05 else "held flat")
-        parts.append(f"On {date_str}, copper {verb} {ret:+.2f}%")
+        if isinstance(ret5, (int, float)):
+            parts.append(f"Within a {ret5:+.2f}% 5-day move, copper {verb} {ret:+.2f}% on {date_str}")
+        else:
+            parts.append(f"On {date_str}, copper {verb} {ret:+.2f}%")
     else:
         parts.append(f"My coils kept {date_str} marked inside the encoder memory window")
     details = []
@@ -312,9 +336,15 @@ async def _generate_note_via_llm(
         f"You are Cuprum, CopperMind's calm, observant copper-market companion.\n"
         f"Write in {lang_label}.\n"
         'Return ONLY strict JSON: {"note": "<1-2 concise sentences, max 220 chars>"}.\n'
-        "Ground every claim STRICTLY in the provided OHLCV stats and ±24h headlines. "
+        "This session sits inside the 5-day (weekly) TFT-ASRO model's memory window. "
+        "Anchor every explanation in BOTH the 5-day weekly context (return_5d_pct, dist_sma20_pct when present) "
+        "AND that single session's move (return_1d_pct, intraday_range_pct, vol_ratio) plus ±24h headlines.\n"
+        "Strict sign-consistency rule: NEVER contradict the sign of return_1d_pct or return_5d_pct. "
+        "If return_5d_pct is positive while return_1d_pct is negative (or vice versa), explicitly frame the session "
+        "as a pullback/pause inside a 5-day advance (or a bounce inside a 5-day decline) — never claim prices rose "
+        "on a negative return_1d_pct session just because a headline sounds bullish.\n"
         "Never invent events not listed. Never quote dollar price targets ($/lb). "
-        "Never echo raw field labels like 'return_1d_pct', 'vol_ratio', or 'headlines:'."
+        "Never echo raw field labels like 'return_1d_pct', 'return_5d_pct', 'dist_sma20_pct', 'vol_ratio', 'horizon', or 'headlines:'."
     )
     user_payload = {"date": date_str, "locale": locale, **ctx}
     user_prompt = json.dumps(user_payload, ensure_ascii=False)
@@ -406,12 +436,13 @@ async def explain_cuprum_date(
             "source": "precomputed",
             "cached": True,
             "price_return_1d_pct": None,
+            "price_return_5d_pct": None,
             "headline_count": 0,
             "model_name": None,
             "rate_limited": False,
         }
 
-    # Tier 2: persistent DB cache from prior on-demand calls (0 ms)
+    # Tier 2: persistent DB cache from prior v2 (5D+1D) on-demand calls (0 ms)
     cached_row = (
         session.query(CuprumDateNote)
         .filter(
@@ -421,7 +452,7 @@ async def explain_cuprum_date(
         )
         .first()
     )
-    if cached_row is not None and cached_row.note:
+    if cached_row is not None and cached_row.note and cached_row.source_mode == _CACHE_SOURCE_MODE:
         return {
             "symbol": symbol,
             "date": date_str,
@@ -430,6 +461,7 @@ async def explain_cuprum_date(
             "source": "db_cache",
             "cached": True,
             "price_return_1d_pct": cached_row.price_return_1d_pct,
+            "price_return_5d_pct": None,
             "headline_count": int(cached_row.headline_count or 0),
             "model_name": cached_row.model_name,
             "rate_limited": False,
@@ -447,6 +479,7 @@ async def explain_cuprum_date(
             "source": "deterministic_fallback",
             "cached": False,
             "price_return_1d_pct": ctx.get("return_1d_pct"),
+            "price_return_5d_pct": ctx.get("return_5d_pct"),
             "headline_count": int(ctx.get("headline_count") or 0),
             "model_name": None,
             "rate_limited": False,
@@ -461,6 +494,7 @@ async def explain_cuprum_date(
             "source": "deterministic_fallback",
             "cached": False,
             "price_return_1d_pct": ctx.get("return_1d_pct"),
+            "price_return_5d_pct": ctx.get("return_5d_pct"),
             "headline_count": int(ctx.get("headline_count") or 0),
             "model_name": None,
             "rate_limited": True,
@@ -469,17 +503,25 @@ async def explain_cuprum_date(
     note, model_name = await _generate_note_via_llm(date_str, loc, ctx, active_settings)
     if note:
         try:
-            row = CuprumDateNote(
-                symbol=symbol,
-                target_date=date_str,
-                locale=loc,
-                note=note,
-                price_return_1d_pct=ctx.get("return_1d_pct"),
-                headline_count=int(ctx.get("headline_count") or 0),
-                source_mode="llm",
-                model_name=model_name,
-            )
-            session.add(row)
+            if cached_row is not None:
+                cached_row.note = note
+                cached_row.price_return_1d_pct = ctx.get("return_1d_pct")
+                cached_row.headline_count = int(ctx.get("headline_count") or 0)
+                cached_row.source_mode = _CACHE_SOURCE_MODE
+                cached_row.model_name = model_name
+                cached_row.created_at = datetime.now(timezone.utc)
+            else:
+                row = CuprumDateNote(
+                    symbol=symbol,
+                    target_date=date_str,
+                    locale=loc,
+                    note=note,
+                    price_return_1d_pct=ctx.get("return_1d_pct"),
+                    headline_count=int(ctx.get("headline_count") or 0),
+                    source_mode=_CACHE_SOURCE_MODE,
+                    model_name=model_name,
+                )
+                session.add(row)
             session.commit()
         except IntegrityError:
             session.rollback()
@@ -494,6 +536,7 @@ async def explain_cuprum_date(
             "source": "llm",
             "cached": False,
             "price_return_1d_pct": ctx.get("return_1d_pct"),
+            "price_return_5d_pct": ctx.get("return_5d_pct"),
             "headline_count": int(ctx.get("headline_count") or 0),
             "model_name": model_name,
             "rate_limited": False,
@@ -507,6 +550,7 @@ async def explain_cuprum_date(
         "source": "deterministic_fallback",
         "cached": False,
         "price_return_1d_pct": ctx.get("return_1d_pct"),
+        "price_return_5d_pct": ctx.get("return_5d_pct"),
         "headline_count": int(ctx.get("headline_count") or 0),
         "model_name": None,
         "rate_limited": False,

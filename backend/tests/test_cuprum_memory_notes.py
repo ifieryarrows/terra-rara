@@ -193,3 +193,75 @@ def test_commentary_prompt_enforces_concise_quant_risk_opportunity_bullets(monke
     assert "Max 12–15 words" in captured["prompt"]
     assert "observable metric" in captured["prompt"]
     assert "never invent events not listed above" in captured["prompt"]
+
+
+def test_build_memory_anchor_context_computes_5d_and_sma20():
+    from datetime import date, datetime, timedelta, timezone
+
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+
+    from app.commentary import _build_tft_xai_prompt_block, build_memory_anchor_context
+    from app.models import Base, PriceBar
+
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    Session = sessionmaker(bind=engine)
+    session = Session()
+    try:
+        dates = []
+        d = date(2026, 12, 16)
+        while len(dates) < 22:
+            if d.weekday() < 5:
+                dates.append(d)
+            d -= timedelta(days=1)
+        dates.reverse()
+        bars = [
+            PriceBar(
+                symbol="HG=F",
+                date=datetime(dt_d.year, dt_d.month, dt_d.day, tzinfo=timezone.utc),
+                open=round(4.80 + i * 0.02, 4),
+                high=round(4.85 + i * 0.02, 4),
+                low=round(4.75 + i * 0.02, 4),
+                close=round(4.80 + i * 0.02, 4),
+                volume=1000.0,
+            )
+            for i, dt_d in enumerate(dates[:-1])
+        ]
+        bars.append(
+            PriceBar(
+                symbol="HG=F",
+                date=datetime(dates[-1].year, dates[-1].month, dates[-1].day, tzinfo=timezone.utc),
+                open=5.20,
+                high=5.22,
+                low=5.15,
+                close=round(5.20 * 0.996, 4),
+                volume=1500.0,
+            )
+        )
+        session.add_all(bars)
+        session.commit()
+
+        anchor = dates[-1].isoformat()
+        explain = {
+            "attention": {
+                "top_days": [{"date": anchor, "weight": 0.25}],
+                "series": [{"date": anchor, "weight": 0.25}],
+            }
+        }
+        ctx = build_memory_anchor_context(session, "HG=F", explain)
+        assert anchor in ctx
+        assert ctx[anchor]["return_1d_pct"] == -0.4
+        assert ctx[anchor]["return_5d_pct"] > 0
+        assert ctx[anchor]["dist_sma20_pct"] > 0
+
+        block = _build_tft_xai_prompt_block(
+            None,
+            {"memory_anchors": [{"date": anchor, "weight_pct": 25.0}]},
+            memory_anchor_context=ctx,
+        )
+        assert "5d +" in block
+        assert "vs SMA20 +" in block
+        assert "1d -0.40%" in block
+    finally:
+        session.close()
