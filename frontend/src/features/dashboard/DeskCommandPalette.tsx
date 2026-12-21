@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Activity,
@@ -50,10 +50,13 @@ export function DeskCommandPalette({
   const { theme, locale, setTheme, setLocale, t, fmt } = usePreferences();
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
+  const listId = useId();
   const inputRef = useRef<HTMLInputElement>(null);
   const backdropRef = useRef<HTMLDivElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const shouldScrollActiveRef = useRef(false);
   const prevFocusRef = useRef<HTMLElement | null>(null);
 
   const actions = useMemo<PaletteAction[]>(() => {
@@ -142,7 +145,35 @@ export function DeskCommandPalette({
 
   useEffect(() => {
     setActiveIndex(0);
+    if (listRef.current) {
+      listRef.current.scrollTop = 0;
+    }
   }, [query]);
+
+  useEffect(() => {
+    if (!open || !shouldScrollActiveRef.current) return;
+    shouldScrollActiveRef.current = false;
+    const list = listRef.current;
+    if (!list) return;
+    if (activeIndex === 0) {
+      list.scrollTop = 0;
+      return;
+    }
+    const activeEl = itemRefs.current[activeIndex];
+    if (!activeEl) return;
+    const listRect = list.getBoundingClientRect();
+    const itemRect = activeEl.getBoundingClientRect();
+    if (listRect.height > 0 && itemRect.height > 0) {
+      const pad = 6;
+      if (itemRect.top < listRect.top + pad) {
+        list.scrollTop = Math.max(0, list.scrollTop - (listRect.top + pad - itemRect.top));
+      } else if (itemRect.bottom > listRect.bottom - pad) {
+        list.scrollTop += itemRect.bottom - (listRect.bottom - pad);
+      }
+    } else if (typeof activeEl.scrollIntoView === 'function') {
+      activeEl.scrollIntoView({ block: 'nearest' });
+    }
+  }, [activeIndex, filtered.length, open]);
 
   useEffect(() => {
     if (!open) return;
@@ -171,9 +202,11 @@ export function DeskCommandPalette({
       if (filtered.length === 0) return;
       if (event.key === 'ArrowDown') {
         event.preventDefault();
+        shouldScrollActiveRef.current = true;
         setActiveIndex((prev) => (prev + 1) % filtered.length);
       } else if (event.key === 'ArrowUp') {
         event.preventDefault();
+        shouldScrollActiveRef.current = true;
         setActiveIndex((prev) => (prev - 1 + filtered.length) % filtered.length);
       } else if (event.key === 'Enter') {
         const target = filtered[activeIndex];
@@ -214,6 +247,10 @@ export function DeskCommandPalette({
 
   if (!open || typeof document === 'undefined') return null;
 
+  itemRefs.current.length = filtered.length;
+  const activeAction = filtered[activeIndex];
+  const activeOptionId = activeAction ? `${listId}-opt-${activeAction.id}` : undefined;
+
   const grouped: Array<{ groupKey: PaletteAction['groupKey']; items: Array<{ action: PaletteAction; flatIndex: number }> }> = [];
   filtered.forEach((action, flatIndex) => {
     let bucket = grouped.find((g) => g.groupKey === action.groupKey);
@@ -245,6 +282,11 @@ export function DeskCommandPalette({
           <input
             ref={inputRef}
             type="text"
+            role="combobox"
+            aria-expanded="true"
+            aria-autocomplete="list"
+            aria-controls={listId}
+            aria-activedescendant={activeOptionId}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder={t('cmdk.placeholder')}
@@ -256,7 +298,7 @@ export function DeskCommandPalette({
           </button>
         </div>
 
-        <div ref={listRef} className="cm-cmdk-list" role="listbox" aria-label={t('cmdk.ariaList')}>
+        <div id={listId} ref={listRef} className="cm-cmdk-list" role="listbox" aria-label={t('cmdk.ariaList')}>
           {filtered.length === 0 ? (
             <p className="cm-cmdk-empty">{t('cmdk.empty')}</p>
           ) : (
@@ -269,11 +311,20 @@ export function DeskCommandPalette({
                   return (
                     <button
                       key={action.id}
+                      id={`${listId}-opt-${action.id}`}
+                      ref={(el) => {
+                        itemRefs.current[flatIndex] = el;
+                      }}
                       type="button"
                       role="option"
                       aria-selected={isActive}
                       className={clsx('cm-cmdk-item', isActive && 'is-active')}
-                      onMouseEnter={() => setActiveIndex(flatIndex)}
+                      onMouseMove={() => {
+                        if (activeIndex !== flatIndex) {
+                          shouldScrollActiveRef.current = false;
+                          setActiveIndex(flatIndex);
+                        }
+                      }}
                       onClick={() => {
                         onClose();
                         action.run();
