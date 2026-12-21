@@ -533,6 +533,8 @@ def _build_tft_xai_prompt_block(
     tft_summary: Optional[dict],
     tft_digest: Optional[dict],
     memory_anchor_context: Optional[dict] = None,
+    *,
+    has_legacy_xgb: bool = False,
 ) -> str:
     """DATA-INPUTS block for the TFT primary horizon and non-causal XAI focus.
 
@@ -542,13 +544,21 @@ def _build_tft_xai_prompt_block(
     if not isinstance(tft_summary, dict) and not isinstance(tft_digest, dict):
         return ""
 
-    lines = [
-        TFT_XAI_BLOCK_HEADER,
+    horizon_rule = (
         (
             "- Horizon separation rule: the XGBoost inputs above describe the T+1 next-day "
             "simple-return horizon; the TFT-ASRO signals below describe the primary 5-day "
             "cumulative log-return horizon. Never merge, conflate, or re-label the two horizons."
-        ),
+        )
+        if has_legacy_xgb
+        else (
+            "- Active primary horizon: the TFT-ASRO signals below describe the primary 5-day "
+            "cumulative log-return horizon. Never mention a retired next-day simple-return model."
+        )
+    )
+    lines = [
+        TFT_XAI_BLOCK_HEADER,
+        horizon_rule,
     ]
 
     if isinstance(tft_digest, dict):
@@ -1973,7 +1983,12 @@ async def _generate_commentary_and_stance(
         if current_price not in (None, 0) and predicted_price is not None
         else "unavailable"
     )
-    tft_block = _build_tft_xai_prompt_block(tft_summary, tft_digest, memory_anchor_context=memory_anchor_context)
+    tft_block = _build_tft_xai_prompt_block(
+        tft_summary,
+        tft_digest,
+        memory_anchor_context=memory_anchor_context,
+        has_legacy_xgb=bool(top_influencers),
+    )
     tft_data_section = f"{tft_block}\n\n" if tft_block else ""
     lt_block = _build_long_term_prompt_block(long_term_summary)
     lt_data_section = f"{lt_block}\n\n" if lt_block else ""
@@ -2048,7 +2063,7 @@ An object containing daily in-character companion dialogue for Cuprum ("Külçe 
 - "board_read_reply": "1-2 sentence reply in Cuprum's voice answering 'What does the board say?' summarizing its sensory read of the market rhythm (<200 chars)"
 - "long_term_reply": "1-2 sentence reply in Cuprum's voice answering 'What about the longer tide?' contrasting 5D with the 20D/60D/120D structural committee, citing the 5-pillar macro scorecard backdrop, model-family disagreement (e.g. Macro Ridge vs. neural TabM), and the macro invalidation trigger (<200 chars, no dollar targets)"
 - "catalyst_reply": "1-2 sentence reply in Cuprum's voice answering 'Any shocks on the radar?' citing the physical Catalyst Radar cluster or sentiment crowding (<200 chars, no dollar targets)"
-- "memory_notes": {{"YYYY-MM-DD": "1-2 concise in-character sentences (<210 chars, no dollar targets) naturally explaining why copper shifted that day — NEVER echo raw labels like 'Price 1d', 'range', 'vol', 'headlines', or 'Explanation:'"}} (optional; up to 5 dates from Historical attention memory anchors, grounded strictly in the provided Price and ±24h Headlines — never invent events not listed above)
+- "memory_notes": {{"YYYY-MM-DD": "1-2 concise in-character sentences (<210 chars, no dollar targets) naturally explaining why copper shifted that day — NEVER echo raw labels like 'Price 1d', 'range', 'vol', 'headlines', or 'Explanation:'"}} (Include EVERY listed Historical attention memory anchor date, up to 5 dates, grounded strictly in the provided Price and ±24h Headlines — never invent events not listed above)
 """
 
     async def _repair_commentary(malformed_content: str) -> tuple[str, dict]:

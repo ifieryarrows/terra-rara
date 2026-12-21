@@ -29,7 +29,7 @@ import {
   type CuprumSize,
   type CuprumViewport,
 } from '../contexts/CuprumContext';
-import type { SentimentSummary } from '../api';
+import { fetchCuprumExplainDate, type SentimentSummary } from '../api';
 import type {
   CommentaryResponse,
   ExplainResponse,
@@ -885,9 +885,54 @@ export function CuprumCompanionPanel({
     [noteInteraction, closeConversation],
   );
 
+  const [onDemandMemoryNotes, setOnDemandMemoryNotes] = useState<Record<string, string>>({});
+  const inFlightMemoryKeysRef = useRef<Set<string>>(new Set());
+
+  const effectiveCtx = useMemo(() => {
+    const prefix = `${readyLocale}:`;
+    const merged: Record<string, string> = {};
+    for (const [k, v] of Object.entries(onDemandMemoryNotes)) {
+      if (k.startsWith(prefix) && v) {
+        merged[k.slice(prefix.length)] = v;
+      }
+    }
+    if (ctx.memoryNotes) {
+      Object.assign(merged, ctx.memoryNotes);
+    }
+    return Object.keys(merged).length > 0 ? { ...ctx, memoryNotes: merged } : ctx;
+  }, [ctx, onDemandMemoryNotes, readyLocale]);
+
+  useEffect(() => {
+    if (!activeNodeId || !activeNodeId.startsWith('memory:')) return;
+    const dateKey = activeNodeId.slice('memory:'.length).trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) return;
+    if (ctx.memoryNotes?.[dateKey]) return;
+    const cacheKey = `${readyLocale}:${dateKey}`;
+    const inFlight = inFlightMemoryKeysRef.current;
+    if (onDemandMemoryNotes[cacheKey] || inFlight.has(cacheKey)) return;
+
+    const controller = new AbortController();
+    inFlight.add(cacheKey);
+    fetchCuprumExplainDate(dateKey, readyLocale, undefined, controller.signal)
+      .then((resp) => {
+        const note = typeof resp?.note === 'string' ? resp.note.trim() : '';
+        if (note && !controller.signal.aborted) {
+          setOnDemandMemoryNotes((prev) => (prev[cacheKey] === note ? prev : { ...prev, [cacheKey]: note }));
+        }
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        inFlight.delete(cacheKey);
+      });
+    return () => {
+      controller.abort();
+      inFlight.delete(cacheKey);
+    };
+  }, [activeNodeId, ctx.memoryNotes, onDemandMemoryNotes, readyLocale]);
+
   const resolvedNode = useMemo(
-    () => (activeNodeId ? resolveCuprumNode(activeNodeId, ctx, runtime, readyLocale) : null),
-    [activeNodeId, ctx, runtime, readyLocale],
+    () => (activeNodeId ? resolveCuprumNode(activeNodeId, effectiveCtx, runtime, readyLocale) : null),
+    [activeNodeId, effectiveCtx, runtime, readyLocale],
   );
 
   const windowFallbackCleanupRef = useRef<(() => void) | null>(null);

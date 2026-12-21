@@ -3103,6 +3103,41 @@ async def get_news_item(processed_id: int):
         )
 
 
+@app.get(
+    "/api/cuprum/explain-date",
+    summary="Cache-first historical session note for Cuprum Recent Memory",
+)
+async def get_cuprum_explain_date(
+    request: Request,
+    response: Response,
+    date: str = Query(..., pattern=r"^\d{4}-\d{2}-\d{2}$", description="Session date YYYY-MM-DD"),
+    locale: str = Query(default="en", pattern=r"^(en|tr)$", description="Output language (en|tr)"),
+    symbol: str = Query(default=TARGET_SYMBOL, max_length=20),
+):
+    from app.cuprum_memory import explain_cuprum_date
+
+    forwarded = request.headers.get("x-forwarded-for", "")
+    client_ip = (
+        forwarded.split(",")[0].strip()
+        if forwarded.strip()
+        else (request.client.host if request.client else "unknown")
+    )
+    try:
+        with SessionLocal() as session:
+            result = await explain_cuprum_date(
+                session,
+                symbol=symbol.strip() or TARGET_SYMBOL,
+                target_date_str=date,
+                locale=locale,
+                client_ip=client_ip,
+            )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if result.get("cached") or result.get("source") == "llm":
+        response.headers["Cache-Control"] = "private, max-age=300"
+    return result
+
+
 @app.get("/robots.txt", include_in_schema=False)
 async def get_robots_txt() -> Response:
     """Serve robots.txt so crawlers and HF proxy checks do not log 404s."""

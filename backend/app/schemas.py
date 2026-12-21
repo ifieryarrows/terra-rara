@@ -527,3 +527,18 @@ class CatalystRadarResponse(BaseModel):
     exhaustion_warning: bool = False
     exhaustion_message: Optional[str] = None
 
+
+class CuprumExplainDateResponse(BaseModel):
+    """Cache-first historical session note for Cuprum Recent Memory."""
+
+    symbol: str
+    date: str
+    locale: str
+    note: str
+    source: str = Field(..., description="precomputed | db_cache | llm | deterministic_fallback")
+    cached: bool = False
+    price_return_1d_pct: Optional[float] = None
+    headline_count: int = 0
+    model_name: Optional[str] = None
+    rate_limited: bool = False
+

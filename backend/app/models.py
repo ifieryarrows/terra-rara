@@ -800,4 +800,29 @@ class BacktestReport(Base):
         )
 
 
+class CuprumDateNote(Base):
+    """Persistent cache for on-demand Cuprum historical session explanations."""
+
+    __tablename__ = "cuprum_date_notes"
+
+    id = Column(BIGINT_PK_TYPE, primary_key=True, autoincrement=True)
+    symbol = Column(String(20), nullable=False, index=True, default="HG=F")
+    target_date = Column(String(10), nullable=False, index=True)
+    locale = Column(String(8), nullable=False, default="en")
+    note = Column(Text, nullable=False)
+    price_return_1d_pct = Column(Float, nullable=True)
+    headline_count = Column(Integer, nullable=True, default=0)
+    source_mode = Column(String(32), nullable=False, default="llm")
+    model_name = Column(String(100), nullable=True)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=_utcnow, index=True)
+
+    __table_args__ = (
+        UniqueConstraint("symbol", "target_date", "locale", name="uq_cuprum_date_notes_sym_date_loc"),
+        Index("ix_cuprum_date_notes_lookup", "symbol", "target_date", "locale"),
+    )
+
+    def __repr__(self):
+        return f"<CuprumDateNote(symbol={self.symbol}, date={self.target_date}, locale={self.locale})>"
+
+
 from app.long_term_models import LongTermOutlookSnapshot  # noqa: E402, F401

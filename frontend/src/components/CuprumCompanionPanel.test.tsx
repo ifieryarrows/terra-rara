@@ -11,6 +11,7 @@ import {
   CUPRUM_STORAGE_KEYS,
   clampCuprumPosition,
   useOptionalCuprumContext,
+  useOptionalCuprumDockActions,
 } from '../contexts/CuprumContext';
 import * as cosmicVision from '../utils/cosmicVision';
 import type { CommentaryResponse } from '../types';
@@ -708,5 +709,49 @@ describe('CuprumCompanionPanel draggable dock, clamping, keyboard control & edge
     });
     expect(speakSpy).toHaveBeenCalled();
     expect(speakSpy).toHaveBeenCalledWith(expect.objectContaining({ volume: 0.14 }));
+  });
+
+  it('fetches on-demand explain-date note when opening a non-precomputed memory anchor', async () => {
+    const api = await import('../api');
+    const spy = vi.spyOn(api, 'fetchCuprumExplainDate').mockResolvedValue({
+      symbol: 'HG=F',
+      date: '2026-12-16',
+      locale: 'en',
+      note: 'Copper surged after smelter cuts tightened prompt supply.',
+      source: 'llm',
+      cached: false,
+      price_return_1d_pct: 2.1,
+      headline_count: 2,
+      model_name: 'gemini:gemini-3.5-flash-lite',
+      rate_limited: false,
+    });
+
+    function TopicHarness() {
+      const dockActions = useOptionalCuprumDockActions();
+      return (
+        <>
+          <button type="button" onClick={() => dockActions?.openTopic('memory:2026-12-16')}>
+            Trigger Memory
+          </button>
+          <CuprumCompanionPanel commentary={COMMENTARY_FIXTURE} />
+        </>
+      );
+    }
+
+    render(
+      <CuprumProvider>
+        <TopicHarness />
+      </CuprumProvider>,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Trigger Memory' }));
+    await waitFor(
+      () => {
+        expect(spy).toHaveBeenCalledWith('2026-12-16', 'en', undefined, expect.any(AbortSignal));
+        expect(screen.getByText(/Copper surged after smelter cuts tightened prompt supply/i)).toBeVisible();
+      },
+      { timeout: 3000 },
+    );
+    spy.mockRestore();
   });
 });

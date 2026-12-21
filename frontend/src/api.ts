@@ -140,6 +140,35 @@ export async function fetchExplain(symbol: string = DEFAULT_COPPER_SYMBOL): Prom
   return response.status === 404 ? null : response.data;
 }
 
+export interface CuprumExplainDateResponse {
+  symbol: string;
+  date: string;
+  locale: 'en' | 'tr' | string;
+  note: string;
+  source: 'precomputed' | 'db_cache' | 'llm' | 'deterministic_fallback' | string;
+  cached: boolean;
+  price_return_1d_pct: number | null;
+  headline_count: number;
+  model_name: string | null;
+  rate_limited: boolean;
+}
+
+/**
+ * Cache-first historical session note for Cuprum Recent Memory (`memory:YYYY-MM-DD`).
+ */
+export async function fetchCuprumExplainDate(
+  date: string,
+  locale: 'en' | 'tr',
+  symbol: string = DEFAULT_COPPER_SYMBOL,
+  signal?: AbortSignal,
+): Promise<CuprumExplainDateResponse> {
+  const response = await api.get<CuprumExplainDateResponse>('/cuprum/explain-date', {
+    params: { date, locale, symbol },
+    signal,
+  });
+  return response.data;
+}
+
 export default api;
 
 /**
