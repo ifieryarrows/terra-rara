@@ -519,13 +519,15 @@ def build_catalyst_radar(
 
     dominant: Optional[dict[str, Any]] = clusters[0] if clusters else None
     exhaustion_warning = bool(
-        (hi_supply_72h >= 2 and sup_share_z is not None and sup_share_z >= 0.75)
-        or (act_supply_72h >= 2 and sup_share_z is not None and sup_share_z >= 1.50)
+        (hi_supply_72h >= 3 and sup_share_z is not None and sup_share_z >= 1.25)
+        or (act_supply_72h >= 3 and sup_share_z is not None and sup_share_z >= 1.50)
         or (
             dominant is not None
             and dominant["corroborated"]
             and dominant["event_type"] == "supply_disruption"
-            and (sup_share_z is None or sup_share_z >= 0.35)
+            and sup_share_z is not None
+            and sup_share_z >= 1.25
+            and (pub_burst_z is None or pub_burst_z >= 0.25 or hi_supply_72h >= 5)
         )
     )
     exhaustion_message = _EXHAUSTION_MESSAGE if exhaustion_warning else None

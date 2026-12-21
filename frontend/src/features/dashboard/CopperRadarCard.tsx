@@ -2,7 +2,7 @@ import { memo, useId, useMemo, useRef, useState } from 'react';
 import clsx from 'clsx';
 import { AlertTriangle, ChevronRight, Info, Star } from 'lucide-react';
 import { usePreferences } from '../../contexts/PreferencesContext';
-import { localizePillarLabel, localizeStance } from '../../i18n/domain';
+import { localizePillarLabel, localizeScorecardMetricName, localizeStance } from '../../i18n/domain';
 import { highlightQuantMetrics } from '../../utils/quantHighlight';
 import type {
   LongTermMacroPillar,
@@ -152,9 +152,12 @@ export const CopperRadarCard = memo(function CopperRadarCard({
     return buildOrganicClosedPath(pts);
   }, [canRenderPolygon, plottedAxes]);
 
-  const compositeScoreText = finite(scorecard?.composite_score)
-    ? fmt.num(scorecard!.composite_score, 2, { signed: true })
+  const compositeIntensityText = finite(scorecard?.composite_score)
+    ? fmt.pct(Math.abs(scorecard!.composite_score), 0)
     : '—';
+  const compositeOutOf100 = finite(scorecard?.composite_score)
+    ? Math.round(Math.max(0, Math.min(100, (scorecard!.composite_score + 1) * 50)))
+    : null;
 
   const cleanOpportunities = opportunities.filter(Boolean);
   const cleanRisks = risks.filter(Boolean);
@@ -186,8 +189,9 @@ export const CopperRadarCard = memo(function CopperRadarCard({
               <span
                 className={clsx('cm-radar-card__composite cm-tabular', stanceToneClass(scorecard.composite_stance))}
                 data-testid="copper-radar-composite"
+                title={compositeOutOf100 !== null ? t('radar.outOf100', { score: compositeOutOf100 }) : undefined}
               >
-                {stanceGlyph(scorecard.composite_stance)} {localizeStance(scorecard.composite_stance, readyLocale, t)} · {compositeScoreText}
+                {stanceGlyph(scorecard.composite_stance)} {localizeStance(scorecard.composite_stance, readyLocale, t)} · {compositeIntensityText}
               </span>
             )}
           </div>
@@ -461,7 +465,7 @@ export const CopperRadarCard = memo(function CopperRadarCard({
                   <tbody>
                     {axis.pillar!.metrics.map((metric) => (
                       <tr key={`${axis.key}-${metric.name}`}>
-                        <th scope="row">{metric.name}</th>
+                        <th scope="row">{localizeScorecardMetricName(metric.name, readyLocale)}</th>
                         <td className="cm-tabular">{metric.formatted_value}</td>
                         <td className={clsx('text-right cm-tabular', stanceToneClass(metric.signal))}>
                           {stanceGlyph(metric.signal)} {localizeStance(metric.signal, readyLocale, t)}

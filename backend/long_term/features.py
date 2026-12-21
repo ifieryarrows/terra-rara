@@ -1233,18 +1233,19 @@ def compute_macro_scorecard(panel: pd.DataFrame) -> LongTermMacroScorecard:
         else ("Trading below 40W structural trend" if trend_stance == "BEARISH" else "Range-bound near multi-month equilibrium")
     )
 
-    # 2. USD & Macro (inverse USD 26W trend + inverse real yield tightening)
+    # 2. USD, Real Rates & Financial Conditions (DXY, 10Y real yield level + trend, HYG, NFCI)
     dxy26 = _val("dxy_ret26")
     ry_chg12 = _val("real_yield_chg12")
     ry_10y = _val("real_yield_10y")
+    hyg12 = _val("hyg_ret12")
+    nfci26 = _val("nfci_chg26w")
     u_parts = [
         _z_tanh("dxy_ret26", -1.0, 0.05),
-        _z_tanh("dxy_sma26_ratio", -1.0, 0.03),
+        _z_tanh("real_yield_chg12", -1.0, 0.35) if "real_yield_chg12" in panel.columns else None,
+        float(np.tanh(-(ry_10y - 1.5) / 1.0)) if ry_10y is not None else None,
+        _z_tanh("hyg_ret12", 1.0, 0.04) if "hyg_ret12" in panel.columns else None,
+        _z_tanh("nfci_chg26w", -1.0, 0.30) if "nfci_chg26w" in panel.columns else None,
     ]
-    if "real_yield_chg12" in panel.columns:
-        u_parts.append(_z_tanh("real_yield_chg12", -1.0, 0.35))
-    if "real_yield_chg26" in panel.columns:
-        u_parts.append(_z_tanh("real_yield_chg26", -1.0, 0.50))
     u_valid = [x for x in u_parts if x is not None]
     usd_score = float(np.clip(np.mean(u_valid) if u_valid else 0.0, -1.0, 1.0))
     usd_stance = _stance_from_score(usd_score)
@@ -1268,22 +1269,45 @@ def compute_macro_scorecard(panel: pd.DataFrame) -> LongTermMacroScorecard:
             signal="BEARISH" if (ry_10y is not None and ry_10y > 2.2) else ("BULLISH" if (ry_10y is not None and ry_10y < 0.8) else "NEUTRAL"),
         ),
     ]
+    if "hyg_ret12" in panel.columns:
+        usd_metrics.append(
+            LongTermPillarMetric(
+                name="US High-Yield Credit (HYG) 12W",
+                value=hyg12,
+                formatted_value=_fmt_pct(hyg12),
+                signal=_stance_from_score((hyg12 or 0.0) / 0.025) if hyg12 is not None else "NEUTRAL",
+            )
+        )
+    if "nfci_chg26w" in panel.columns:
+        usd_metrics.append(
+            LongTermPillarMetric(
+                name="Financial Conditions (NFCI 26W)",
+                value=nfci26,
+                formatted_value=f"{nfci26:+.2f}" if nfci26 is not None else "n/a",
+                signal=_stance_from_score(-(nfci26 or 0.0) / 0.20) if nfci26 is not None else "NEUTRAL",
+            )
+        )
     usd_summary = (
-        "Easing USD and real-rate pressure support copper"
+        "Easing USD, real-rate, and credit conditions support copper"
         if usd_stance == "BULLISH"
-        else ("Dollar strength / higher real rates weigh on metals" if usd_stance == "BEARISH" else "Dollar and real-rate impulses broadly balanced")
+        else ("Strong dollar, high real yields, or tighter credit weigh on metals" if usd_stance == "BEARISH" else "Dollar, real-rate, and credit impulses broadly balanced")
     )
 
-    # 3. China / Industrial Demand (GXC, FXA commodity FX, COPX, WTI impulse, USD/CNH)
+    # 3. Global Industrial, China & AI Demand (100% parity between displayed rows and pillar math;
+    # inverted WTI Crude and duplicate COPX removed in favor of AI/Semis, Korea exports & OECD China CLI)
     gxc12 = _val("gxc_ret12")
     fxa26 = _val("fxa_ret26")
-    cl12 = _val("cl_ret12")
     usdcnh12 = _val("usdcnh_ret12")
+    smh_vs = _val("smh_vs_hg_12w")
+    ewy_vs = _val("ewy_vs_hg_12w")
+    cn_cli12 = _val("oecd_cn_cli_chg12w")
     c_parts = [
         _z_tanh("fxa_ret26", 1.0, 0.05) if "fxa_ret26" in panel.columns else None,
         _z_tanh("gxc_ret12", 1.0, 0.08) if "gxc_ret12" in panel.columns else None,
-        _z_tanh("copx_ret12", 1.0, 0.12) if "copx_ret12" in panel.columns else None,
         _z_tanh("usdcnh_ret12", -1.0, 0.03) if "usdcnh_ret12" in panel.columns else None,
+        _z_tanh("smh_vs_hg_12w", 1.0, 0.12) if "smh_vs_hg_12w" in panel.columns else None,
+        _z_tanh("ewy_vs_hg_12w", 1.0, 0.08) if "ewy_vs_hg_12w" in panel.columns else None,
+        _z_tanh("oecd_cn_cli_chg12w", 1.0, 0.50) if "oecd_cn_cli_chg12w" in panel.columns else None,
     ]
     c_valid = [x for x in c_parts if x is not None]
     china_score = float(np.clip(np.mean(c_valid) if c_valid else 0.0, -1.0, 1.0))
@@ -1301,12 +1325,6 @@ def compute_macro_scorecard(panel: pd.DataFrame) -> LongTermMacroScorecard:
             formatted_value=_fmt_pct(gxc12),
             signal=_stance_from_score((gxc12 or 0.0) / 0.05) if gxc12 is not None else "NEUTRAL",
         ),
-        LongTermPillarMetric(
-            name="WTI Crude 12W Impulse",
-            value=cl12,
-            formatted_value=_fmt_pct(cl12),
-            signal=_stance_from_score(-(cl12 or 0.0) / 0.12) if cl12 is not None else "NEUTRAL",
-        ),
     ]
     if "usdcnh_ret12" in panel.columns:
         china_metrics.append(
@@ -1317,10 +1335,37 @@ def compute_macro_scorecard(panel: pd.DataFrame) -> LongTermMacroScorecard:
                 signal=_stance_from_score(-(usdcnh12 or 0.0) / 0.025) if usdcnh12 is not None else "NEUTRAL",
             )
         )
+    if "smh_vs_hg_12w" in panel.columns:
+        china_metrics.append(
+            LongTermPillarMetric(
+                name="AI / Semis CapEx vs HG (12W)",
+                value=smh_vs,
+                formatted_value=_fmt_pct(smh_vs),
+                signal=_stance_from_score((smh_vs or 0.0) / 0.06) if smh_vs is not None else "NEUTRAL",
+            )
+        )
+    if "ewy_vs_hg_12w" in panel.columns:
+        china_metrics.append(
+            LongTermPillarMetric(
+                name="Korea Exports (EWY) vs HG (12W)",
+                value=ewy_vs,
+                formatted_value=_fmt_pct(ewy_vs),
+                signal=_stance_from_score((ewy_vs or 0.0) / 0.05) if ewy_vs is not None else "NEUTRAL",
+            )
+        )
+    if "oecd_cn_cli_chg12w" in panel.columns:
+        china_metrics.append(
+            LongTermPillarMetric(
+                name="OECD China CLI 12W Chg",
+                value=cn_cli12,
+                formatted_value=f"{cn_cli12:+.2f}" if cn_cli12 is not None else "n/a",
+                signal=_stance_from_score((cn_cli12 or 0.0) / 0.25) if cn_cli12 is not None else "NEUTRAL",
+            )
+        )
     china_summary = (
-        "China equities and commodity FX signal industrial tailwind"
+        "China, trade-cycle, and AI capex signals support industrial demand"
         if china_stance == "BULLISH"
-        else ("Muted China demand and commodity FX drag" if china_stance == "BEARISH" else "Mixed industrial demand signals across China & FX")
+        else ("Muted China demand, FX, or trade-cycle drag" if china_stance == "BEARISH" else "Mixed two-speed demand across China, trade, and AI capex")
     )
 
     # 4. Cross-Asset Confirmation (Miners & COPX & XME & Copper/Gold relative strength)
@@ -1420,11 +1465,14 @@ def compute_macro_scorecard(panel: pd.DataFrame) -> LongTermMacroScorecard:
     )
     if has_phys_cols:
         lme_chg12 = _val("lme_stock_chg12w")
+        lme_pctl_3y = _val("lme_stock_pctl_3y")
         lme_z52 = _val("lme_stock_z52")
         lme_spr = _val("lme_cash_3m_spread_pct")
         arb_chg4w = _val("comex_lme_arb_chg4w")
+        arb_z52 = _val("comex_lme_arb_z52")
         cot_net = _val("cot_mm_net_pct_oi")
         cot_z = _val("cot_mm_crowding_z156")
+        spec_prod_div = _val("cot_spec_vs_prod_div")
 
         if lme_spr is not None and lme_spr >= 0.008:
             # Extreme backwardation (>= +0.8%) historically precedes peak-squeeze mean reversion
@@ -1435,18 +1483,42 @@ def compute_macro_scorecard(panel: pd.DataFrame) -> LongTermMacroScorecard:
         else:
             lme_spr_part = None
 
-        p_parts = [
+        # 2025-2026 regime-aware COMEX-LME arb polarity: widening reflects US onshore physical pull
+        # (bullish) unless stretched to extreme tariff/squeeze dislocation (>= +2.0 sigma -> contrarian bearish).
+        arb_part: Optional[float] = None
+        arb_signal: StanceType = "NEUTRAL"
+        if "comex_lme_arb_chg4w" in panel.columns:
+            if arb_z52 is not None and arb_z52 >= 2.0:
+                arb_part = float(-min(0.70, 0.35 + 0.15 * (arb_z52 - 2.0)))
+                arb_signal = "BEARISH"
+            else:
+                arb_part = _z_tanh("comex_lme_arb_chg4w", 1.0, 0.015)
+                arb_signal = _stance_from_score((arb_chg4w or 0.0) / 0.015) if arb_chg4w is not None else "NEUTRAL"
+
+        # Prefer 3Y stock scarcity percentile when available; fall back to 52W Z-score.
+        use_pctl_3y = "lme_stock_pctl_3y" in panel.columns and lme_pctl_3y is not None
+        lme_level_part: Optional[float]
+        if use_pctl_3y:
+            lme_level_part = float(np.clip((0.5 - lme_pctl_3y) * 2.0, -1.0, 1.0))
+        elif "lme_stock_z52" in panel.columns:
+            lme_level_part = _z_tanh("lme_stock_z52", -1.0, 1.50)
+        else:
+            lme_level_part = None
+
+        p_parts: list[Optional[float]] = [
             _z_tanh("lme_stock_chg12w", -1.0, 0.20) if "lme_stock_chg12w" in panel.columns else None,
-            _z_tanh("lme_stock_z52", -1.0, 1.50) if "lme_stock_z52" in panel.columns else None,
+            lme_level_part,
             lme_spr_part,
-            _z_tanh("comex_lme_arb_chg4w", -1.0, 0.015) if "comex_lme_arb_chg4w" in panel.columns else None,
+            arb_part,
         ]
-        # Moderate net long reflects constructive speculative demand, but extreme >2 sigma crowding warns of reversal
+        # Moderate net long reflects constructive speculative demand, but extreme >1.8 sigma crowding warns of reversal
         if cot_net is not None:
             if cot_z is not None and abs(cot_z) >= 1.8:
                 p_parts.append(float(-np.sign(cot_z) * min(0.75, 0.35 * (abs(cot_z) - 1.5))))
             else:
                 p_parts.append(_z_tanh("cot_mm_net_pct_oi", 1.0, 0.12))
+        if "cot_spec_vs_prod_div" in panel.columns and spec_prod_div is not None:
+            p_parts.append(_z_tanh("cot_spec_vs_prod_div", -1.0, 0.25))
 
         p_valid = [x for x in p_parts if x is not None]
         phys_score = float(np.clip(np.mean(p_valid) if p_valid else 0.0, -1.0, 1.0))
@@ -1460,6 +1532,25 @@ def compute_macro_scorecard(panel: pd.DataFrame) -> LongTermMacroScorecard:
                     value=lme_chg12,
                     formatted_value=_fmt_pct(lme_chg12),
                     signal=_stance_from_score(-(lme_chg12 or 0.0) / 0.12) if lme_chg12 is not None else "NEUTRAL",
+                )
+            )
+        if use_pctl_3y:
+            pctl_sig: StanceType = "BULLISH" if lme_pctl_3y < 0.35 else ("BEARISH" if lme_pctl_3y > 0.65 else "NEUTRAL")
+            phys_metrics.append(
+                LongTermPillarMetric(
+                    name="LME Stock 3Y Percentile",
+                    value=lme_pctl_3y,
+                    formatted_value=f"{lme_pctl_3y * 100:.0f}th",
+                    signal=pctl_sig,
+                )
+            )
+        elif "lme_stock_z52" in panel.columns:
+            phys_metrics.append(
+                LongTermPillarMetric(
+                    name="LME Stock 52W Z",
+                    value=lme_z52,
+                    formatted_value=f"{lme_z52:+.2f}σ" if lme_z52 is not None else "n/a",
+                    signal=_stance_from_score(-(lme_z52 or 0.0) / 1.5) if lme_z52 is not None else "NEUTRAL",
                 )
             )
         if "lme_cash_3m_spread_pct" in panel.columns:
@@ -1485,16 +1576,7 @@ def compute_macro_scorecard(panel: pd.DataFrame) -> LongTermMacroScorecard:
                     name="COMEX–LME Arb (4W Chg)",
                     value=arb_chg4w,
                     formatted_value=_fmt_pct(arb_chg4w),
-                    signal=_stance_from_score(-(arb_chg4w or 0.0) / 0.015) if arb_chg4w is not None else "NEUTRAL",
-                )
-            )
-        if "lme_stock_z52" in panel.columns:
-            phys_metrics.append(
-                LongTermPillarMetric(
-                    name="LME Stock 52W Z",
-                    value=lme_z52,
-                    formatted_value=f"{lme_z52:+.2f}σ" if lme_z52 is not None else "n/a",
-                    signal=_stance_from_score(-(lme_z52 or 0.0) / 1.5) if lme_z52 is not None else "NEUTRAL",
+                    signal=arb_signal,
                 )
             )
         if "cot_mm_net_pct_oi" in panel.columns:
@@ -1513,11 +1595,20 @@ def compute_macro_scorecard(panel: pd.DataFrame) -> LongTermMacroScorecard:
                     signal=cot_signal,
                 )
             )
+        if "cot_spec_vs_prod_div" in panel.columns and spec_prod_div is not None:
+            phys_metrics.append(
+                LongTermPillarMetric(
+                    name="Spec vs Producer Divergence",
+                    value=spec_prod_div,
+                    formatted_value=_fmt_pct(spec_prod_div),
+                    signal=_stance_from_score(-spec_prod_div / 0.25),
+                )
+            )
 
         phys_summary = (
-            "LME stock draws / backwardation and balanced positioning support upside"
+            "LME scarcity / US pull and balanced positioning support upside"
             if phys_stance == "BULLISH"
-            else ("LME inventory builds or crowded positioning signal physical headwind" if phys_stance == "BEARISH" else "Physical stocks and speculative positioning broadly balanced")
+            else ("LME inventory builds or crowded positioning signal physical headwind" if phys_stance == "BEARISH" else "Physical stocks, regional arb, and positioning broadly balanced")
         )
         pillars["physical_positioning"] = LongTermMacroPillar(
             key="physical_positioning",
@@ -1528,7 +1619,22 @@ def compute_macro_scorecard(panel: pd.DataFrame) -> LongTermMacroScorecard:
             summary=phys_summary,
             metrics=phys_metrics,
         )
-    composite_score = float(np.clip(np.mean([p.score for p in pillars.values()]), -1.0, 1.0))
+
+    pillar_weights = {
+        "physical_positioning": 0.30,
+        "china_industrial_demand": 0.25,
+        "usd_macro": 0.20,
+        "cross_asset_confirmation": 0.15,
+        "trend_structure": 0.10,
+    }
+    w_sum = sum(pillar_weights.get(k, 0.20) for k in pillars)
+    composite_score = float(
+        np.clip(
+            sum(pillar_weights.get(k, 0.20) * p.score for k, p in pillars.items()) / max(w_sum, 1e-6),
+            -1.0,
+            1.0,
+        )
+    )
     return LongTermMacroScorecard(
         composite_score=round(composite_score, 4),
         composite_stance=_stance_from_score(composite_score),

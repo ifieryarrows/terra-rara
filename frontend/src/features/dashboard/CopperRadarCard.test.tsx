@@ -70,7 +70,7 @@ describe('CopperRadarCard', () => {
       />,
     );
 
-    expect(screen.getByTestId('copper-radar-composite')).toHaveTextContent('BULLISH · +0.42');
+    expect(screen.getByTestId('copper-radar-composite')).toHaveTextContent('BULLISH · 42%');
     expect(screen.getByTestId('copper-radar-polygon')).toBeInTheDocument();
     expect(screen.getByTestId('radar-vertex-trend_structure')).toBeInTheDocument();
     expect(screen.getByTestId('radar-vertex-physical_positioning')).toBeInTheDocument();

@@ -77,6 +77,36 @@ export interface Tactical5DScenarioBlock {
   risk_reward_ratio?: number | null;
   skew_tilt?: number | null;
   barrier_kappa?: number | null;
+  z_dir?: number | null;
+  z_phys?: number | null;
+  z_signal?: number | null;
+  pillar_alignment?: string | null;
+}
+
+export interface VolRegimeGateBlock {
+  enabled?: boolean;
+  gate_high_vol?: number | null;
+  gate_high_vol_pct?: number | null;
+  active_branch?: 'high_vol_mean_reversion' | 'low_vol_miners_spread' | 'balanced_transition' | string | null;
+  low_vol_return?: number | null;
+  high_vol_return?: number | null;
+  blended_return?: number | null;
+  branches_disagree?: boolean | null;
+}
+
+export interface ModelDiagnosticsBlock {
+  tft_raw_return?: number | null;
+  ridge_return?: number | null;
+  ridge_prior_type?: string | null;
+  hybrid_applied?: boolean | null;
+  chronos_return?: number | null;
+  chronos_applied?: boolean | null;
+  weights?: {
+    tft?: number | null;
+    ridge?: number | null;
+    chronos?: number | null;
+  } | null;
+  vol_regime_gate?: VolRegimeGateBlock | null;
 }
 
 export interface DirectionalCorridorBlock {
@@ -114,6 +144,7 @@ export interface WeeklyForecastBlock {
   volatility_stress?: VolatilityStressBlock | null;
   tactical_5d?: Tactical5DScenarioBlock | null;
   directional_corridor?: DirectionalCorridorBlock | null;
+  model_diagnostics?: ModelDiagnosticsBlock | null;
 }
 
 export interface HistoryDataPoint {
@@ -256,6 +287,7 @@ export interface TFTPrediction {
   weekly_interval_calibrated?: boolean;
   volatility_stress?: VolatilityStressBlock | null;
   tactical_5d?: Tactical5DScenarioBlock | null;
+  model_diagnostics?: ModelDiagnosticsBlock | null;
   prediction_horizon_days: number;
   daily_forecasts: TFTDailyForecast[];
   /** Explicit contract: the close used as the basis for all returns/prices */
@@ -356,6 +388,7 @@ export interface TFTAnalysisResponse {
   weekly_forecast?: WeeklyForecastBlock | null;
   volatility_stress?: VolatilityStressBlock | null;
   tactical_5d?: Tactical5DScenarioBlock | null;
+  model_diagnostics?: ModelDiagnosticsBlock | null;
   risk_level?: 'HIGH' | 'MEDIUM' | 'LOW';
   prediction?: TFTPrediction;
   model_metadata?: TFTModelMetadata | null;

@@ -390,3 +390,27 @@ def test_attention_pred_horizon_is_reflected_in_step_metadata():
         "kind": "first_forecast_day",
         "horizon_index": 2,
     }
+
+
+def test_calendar_feature_skips_recent_delta_and_lets_next_market_feature_receive_it():
+    names = [
+        "HG=F_fx_copper_val_20d",
+        "HG=F_signed_vol_ratio",
+        "day_of_week",
+        "HG=F_macro_equity_lead_1d",
+        "HG=F_miner_copper_lead_5d",
+        "HG=F_clv_1d",
+    ]
+    frame = pd.DataFrame(
+        {name: [0.0, 0.5, 1.0] for name in names},
+        index=WINDOW_DATES,
+    )
+    interpretation = _happy_interpretation()
+    interpretation["encoder"] = [
+        {"feature": name, "weight": round(0.35 - idx * 0.04, 6)}
+        for idx, name in enumerate(names)
+    ]
+    payload = _build(interpretation=interpretation, feature_frame=frame)
+    by_feat = {entry["feature"]: entry for entry in payload["variable_selection"]["encoder"]}
+    assert "recent" not in by_feat["day_of_week"]
+    assert "recent" in by_feat["HG=F_clv_1d"]

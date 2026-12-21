@@ -1444,10 +1444,10 @@ def _build_commentary_template_fallback(
     # ``parse_commentary_sections`` renders at most three bullets.
     opportunities = opportunities[:3]
 
-    horizon_phrase = "5-day move" if (tft_primary_line and not top_influencers) else "next-day move"
+    horizon_phrase = "5-day outlook" if (tft_primary_line and not top_influencers) else "next-day diagnostic"
     lines = [
             "Risks:",
-            f"1. Model indicates {direction} uncertainty around the {horizon_phrase} ({predicted_return * 100:.2f}%).",
+            f"1. Model indicates {direction} uncertainty around the {horizon_phrase}.",
             f"2. {_build_sentiment_regime_line(sentiment_index, sentiment_label)}",
             f"3. {_build_news_sample_line(news_count)}",
             "Opportunities:",
@@ -1986,22 +1986,18 @@ DATA INPUTS:
 - Current Live/Display Price (not the model baseline): {current_price_text}
 - Model Baseline Price: {baseline_price_text}
 - Model Baseline Date: {baseline_price_date or "unavailable"}
-- Predicted Price Derived From Baseline: {predicted_price_text}
-- Predicted Return Relative To Baseline: {predicted_return:.6f}
-- Predicted-vs-Live Display Gap (predicted/current - 1): {live_gap_text}
 - Price Basis: {price_basis or "unavailable"}
 - Sentiment Index: {sentiment_index:.6f}
 - Sentiment Label: {sentiment_label}
 - Sentiment Balance Band: |index| <= {SENTIMENT_BALANCE_BAND:.2f} is Neutral (balanced); outside that band the index is directional
 - News Count: {news_count}
 - Model Status Note: {model_status_note or "No degraded model inputs excluded."}
-- Next-day XGBoost drivers (diagnostic; the TFT-ASRO focus takes priority where both apply):
-{influencers_text}
+{('- Next-day diagnostic drivers (legacy; ignore unless TFT-ASRO is unavailable):' + chr(10) + influencers_text) if top_influencers else ''}
 
 {tft_data_section}{lt_data_section}{catalyst_data_section}CORE FRAMEWORK:
-- Primary Signal: Evaluate predicted return relative to model baseline. Never call a lower numeric target an advance from a higher live price. If baseline-relative return and predicted-vs-live gap differ in sign, note the divergence plainly.
+- Desk Synthesis Role: The chart and Decision Ticket already display quantitative price/return forecasts. Your job is to explain *why* the market is behaving this way — dominant macro/physical/encoder forces, cross-horizon alignment, active physical catalysts, and volatility/tail regime — NOT to predict how much copper will rise or fall.
 - Sentiment: The Sentiment Label is authoritative; a Neutral label carries no directional information.
-- Multi-Horizon & Catalysts: Contrast the 5-day primary horizon with the 20D/60D/120D structural committee (and note Hold Zones vs active scenario bands) plus any physical Catalyst Radar shocks or sentiment crowding without citing dollar price targets.
+- Multi-Horizon & Catalysts: Contrast the 5-day primary posture with the 20D/60D/120D structural committee (and note Hold Zones vs active scenario bands) plus any physical Catalyst Radar shocks or sentiment crowding without citing price targets or point-return forecasts.
 {framework_tft_item}OUTPUT REQUIREMENTS:
 
 Return valid JSON with keys "stance", "headline", "cuprum_daily", and "commentary":
@@ -2009,24 +2005,24 @@ Return valid JSON with keys "stance", "headline", "cuprum_daily", and "commentar
 **stance**: Must be one of: BULLISH, BEARISH, NEUTRAL
    - Stance for this run is fixed at {deterministic_stance}: the news sentiment regime above decides it, not price direction. Do not contradict it anywhere in the commentary.
    - Derive the stance from the news sentiment regime: Bullish -> BULLISH, Bearish -> BEARISH, Neutral (balanced) -> NEUTRAL. The 5-day TFT-ASRO outlook informs the commentary and synthesis, never the stance.
-   - Where both models describe the same thing, the TFT-ASRO 5-day view takes priority; the XGBoost next-day view is a diagnostic and must be labelled as such.
+   - Do NOT mention retired XGBoost anywhere in headline, synthesis, risks, opportunities, or cuprum_daily.
 
-**headline**: One plain-English sentence (max 160 characters) in Cuprum's voice summarizing the 5-day direction and dominant market driver. No numbers beyond one rounded percentage.
+**headline**: One plain-English sentence (max 160 characters) in Cuprum's voice summarizing the current market posture and dominant structural/macro/physical driver. Do NOT include any predicted percentage return, target price, or baseline-vs-live gap percentage.
 
 **commentary**: Must be a single formatted string (NOT a nested JSON object or dict) structured through Cuprum's eyes as follows:
 
 RISKS (3 factors):
-• [Max 12–15 words, single sentence, include >=1 quantitative figure (%, ×, days, or score) grounded in inputs]
-• [Technical, sentiment, or positioning friction visible in inputs; max 12–15 words + 1 number]
-• [External dependency or market limitation affecting reliability; max 12–15 words + 1 number]
+• [Max 12–15 words, single sentence, include >=1 observable metric (volatility percentile, catalyst severity, macro pillar score, LME spread, or news count) — NO 5D point-return forecast]
+• [Technical, sentiment, or positioning friction visible in inputs; max 12–15 words + 1 observable metric]
+• [External dependency or market limitation affecting reliability; max 12–15 words + 1 observable metric]
 
 OPPORTUNITIES (3 factors):
-• [Max 12–15 words, single sentence, include >=1 quantitative figure (%, ×, days, or score) supported by inputs]
-• [Favorable technical, sentiment, or positioning signal; max 12–15 words + 1 number]
-• [Asymmetric risk-reward or contrarian setup if present; max 12–15 words + 1 number]
+• [Max 12–15 words, single sentence, include >=1 observable metric (driver weight, catalyst count, pillar score, surge odds, or spread) — NO 5D point-return forecast]
+• [Favorable technical, sentiment, or positioning signal; max 12–15 words + 1 observable metric]
+• [Asymmetric risk-reward or contrarian setup if present; max 12–15 words + 1 observable metric]
 
 SYNTHESIS:
-[2-3 sentence integrated summary in Cuprum's perceptive, grounded voice weaving together the 5-day outlook, sentiment alignment, and dominant drivers into a cohesive market posture]
+[2-3 sentence integrated summary in Cuprum's perceptive, grounded voice covering: (1) dominant macro/physical/encoder drivers, (2) alignment or tension between near-term 5D posture and the 20D/60D/120D structural committee, (3) active physical Catalyst Radar developments, and (4) volatility/tail regime. NEVER state how much copper is predicted to rise or fall — no predicted % returns, no predicted-vs-live gap %, no dollar price targets.]
 
 BIAS ACKNOWLEDGMENT:
 [1 sentence transparently noting model assumptions, data constraints, or volatility factors that could invalidate the analysis]
@@ -2037,9 +2033,9 @@ This is NOT financial advice.
 WRITING RULES:
 - Speak as Cuprum: sensory metal metaphors (wires, coils, forge, patina), grounded, respectful of data.
 - Name drivers as real markets ("the US dollar", "Chinese large-cap equities", "Freeport-McMoRan's volatility"), never as internal identifiers (anything containing underscores, e.g. DX_Y_NYB_ret1, SCCO_EMA_20).
-- Express returns as rounded percentages with at most one decimal (e.g. "about -3.6% over five sessions").
+- NEVER write predicted 5D/20D/60D/120D point-return percentages (e.g. "+0.3% over five days", "-1.4% below live") or dollar price targets ($/lb) in headline or SYNTHESIS. You may cite observable regime metrics (e.g. volatility percentile, catalyst severity, pillar score out of 100, driver focus share ~31%, realized historical session moves in memory notes).
 - Never mistake a feature's model importance share or VSN focus weight (e.g. 9.8% importance share) for an observed price return or market volatility percentage.
-- In cuprum_daily: may cite driver focus weights as natural rounded percentages (~29%), but never quote dollar price targets ($/lb).
+- In cuprum_daily: may cite driver focus weights as natural rounded percentages (~29%), and describe model-family agreement/disagreement qualitatively without quoting dollar targets ($/lb) or point-return forecasts.
 - Backstage intelligence rule: prefer explaining the underlying model mechanics (volatility-regime branch switching, cooling vs. fresh volatility stress, financial vs. physical LME pillar tension, 5D/60D model-family disagreements, 5-pillar macro scorecard readings, and macro invalidation triggers) rather than parroting headline UI percentages. Translate every internal mechanism into plain market language — never output internal code names (e.g. z_dir, z_phys, rv20, har_vol5, vol_regime_gate, tabm_quantile_return).
 
 **cuprum_daily**:

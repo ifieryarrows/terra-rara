@@ -13,7 +13,7 @@ import {
 } from '../i18n/domain';
 import type { LocaleFormatters } from '../i18n/format';
 import type { Locale, TranslationKey } from '../i18n/translations';
-import type { ExplainAttentionPoint, ExplainFeatureEntry, ExplainRecent, ExplainResponse } from '../types';
+import type { ExplainAttentionPoint, ExplainFeatureEntry, ExplainRecent, ExplainResponse, TFTAnalysisResponse } from '../types';
 import { driverCategoryTone } from '../utils/driverCategories';
 
 const ATTRIBUTION_COLORS = [
@@ -563,7 +563,116 @@ const AttentionProfileSection = memo(function AttentionProfileSection({
  * `data === null` is the normal "not built yet" state;
  * `error` carries the load failure when one occurred.
  */
-export const ModelFocusPanel = memo(function ModelFocusPanel({ data, error }: { data: ExplainResponse | null; error?: string | null }) {
+function dirMeta(value: number | null | undefined, threshold = 0.0005): { glyph: string; tone: string } {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return { glyph: '—', tone: 'is-flat' };
+  if (value > threshold) return { glyph: '▲', tone: 'is-bull' };
+  if (value < -threshold) return { glyph: '▼', tone: 'is-bear' };
+  return { glyph: '■', tone: 'is-flat' };
+}
+
+/** Compact non-causal 5D ensemble consensus, Vol-Regime gate & financial/physical pillar strip. */
+const EnsembleRegimeStrip = memo(function EnsembleRegimeStrip({
+  tftAnalysis,
+}: {
+  tftAnalysis: TFTAnalysisResponse;
+}) {
+  const { t, fmt } = usePreferences();
+  const diag =
+    tftAnalysis.model_diagnostics ??
+    tftAnalysis.weekly_forecast?.model_diagnostics ??
+    tftAnalysis.prediction?.model_diagnostics ??
+    null;
+  const tac =
+    tftAnalysis.tactical_5d ??
+    tftAnalysis.weekly_forecast?.tactical_5d ??
+    tftAnalysis.prediction?.tactical_5d ??
+    null;
+
+  const gate = diag?.vol_regime_gate ?? null;
+  const gatePct = finiteNumber(gate?.gate_high_vol_pct) ?? (finiteNumber(gate?.gate_high_vol) !== null ? (gate!.gate_high_vol! * 100) : null);
+  const branchText =
+    gate?.enabled && gatePct !== null
+      ? gate.active_branch === 'high_vol_mean_reversion'
+        ? t('focus.branchHighVol', { pct: fmt.int(Math.round(gatePct)) })
+        : gate.active_branch === 'low_vol_miners_spread'
+          ? t('focus.branchLowVol', { pct: fmt.int(Math.round(100 - gatePct)) })
+          : t('focus.branchBalanced', { pct: fmt.int(Math.round(gatePct)) })
+      : null;
+
+  const familyItems: Array<{ label: string; value: number | null | undefined }> = [];
+  if (finiteNumber(diag?.tft_raw_return) !== null) familyItems.push({ label: t('focus.familyTft'), value: diag?.tft_raw_return });
+  if (finiteNumber(diag?.ridge_return) !== null) familyItems.push({ label: t('focus.familyRidge'), value: diag?.ridge_return });
+  if (finiteNumber(diag?.chronos_return) !== null) familyItems.push({ label: t('focus.familyChronos'), value: diag?.chronos_return });
+
+  const zDir = finiteNumber(tac?.z_dir);
+  const zPhys = finiteNumber(tac?.z_phys);
+  const hasPillar = zDir !== null || zPhys !== null;
+
+  if (!branchText && familyItems.length === 0 && !hasPillar) return null;
+
+  return (
+    <div
+      className="cm-xai-context-strip"
+      role="group"
+      aria-label={t('focus.ensembleEyebrow')}
+      data-testid="xai-ensemble-context-strip"
+    >
+      {branchText && (
+        <div className="cm-xai-context-item">
+          <span className="cm-xai-context-item__label">{t('focus.regimeGate')}</span>
+          <div className="cm-xai-context-pills">
+            <span className="cm-xai-dir-pill">{branchText}</span>
+          </div>
+        </div>
+      )}
+      {familyItems.length > 0 && (
+        <div className="cm-xai-context-item">
+          <span className="cm-xai-context-item__label">{t('focus.familyConsensus')}</span>
+          <div className="cm-xai-context-pills">
+            {familyItems.map((fam) => {
+              const meta = dirMeta(fam.value, 0.0005);
+              return (
+                <span key={fam.label} className={clsx('cm-xai-dir-pill', meta.tone)}>
+                  <span aria-hidden="true">{meta.glyph}</span>
+                  <span>{fam.label}</span>
+                </span>
+              );
+            })}
+          </div>
+        </div>
+      )}
+      {hasPillar && (
+        <div className="cm-xai-context-item">
+          <span className="cm-xai-context-item__label">{t('focus.pillarTension')}</span>
+          <div className="cm-xai-context-pills">
+            {zDir !== null && (
+              <span className={clsx('cm-xai-dir-pill', dirMeta(zDir, 0.05).tone)}>
+                <span aria-hidden="true">{dirMeta(zDir, 0.05).glyph}</span>
+                <span>{t('focus.pillarFin')}</span>
+              </span>
+            )}
+            {zPhys !== null && (
+              <span className={clsx('cm-xai-dir-pill', dirMeta(zPhys, 0.05).tone)}>
+                <span aria-hidden="true">{dirMeta(zPhys, 0.05).glyph}</span>
+                <span>{t('focus.pillarPhys')}</span>
+              </span>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+});
+
+export const ModelFocusPanel = memo(function ModelFocusPanel({
+  data,
+  error,
+  tftAnalysis,
+}: {
+  data: ExplainResponse | null;
+  error?: string | null;
+  tftAnalysis?: TFTAnalysisResponse | null;
+}) {
   const { readyLocale, t } = usePreferences();
   const uid = useId().replace(/:/g, '');
 
@@ -571,7 +680,10 @@ export const ModelFocusPanel = memo(function ModelFocusPanel({ data, error }: { 
     const entries = Array.isArray(data?.variable_selection?.encoder)
       ? data.variable_selection.encoder.filter((entry) => entry && typeof entry === 'object')
       : [];
-    return entries.slice(0, ENCODER_ENTRY_LIMIT);
+    const marketEntries = entries.filter(
+      (entry) => entry.category !== 'Calendar' && String(entry.feature || '').toLowerCase() !== 'day_of_week',
+    );
+    return (marketEntries.length > 0 ? marketEntries : entries).slice(0, ENCODER_ENTRY_LIMIT);
   }, [data?.variable_selection?.encoder]);
 
   const attentionBars = useMemo(
@@ -647,6 +759,8 @@ export const ModelFocusPanel = memo(function ModelFocusPanel({ data, error }: { 
 
   return (
     <div className="space-y-3 cm-focus-compact">
+      {tftAnalysis && <EnsembleRegimeStrip tftAnalysis={tftAnalysis} />}
+
       {topEncoder.length > 0 && (
         <VsnEncoderSection topEncoder={topEncoder} maxEncoderWeight={maxEncoderWeight} />
       )}

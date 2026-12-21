@@ -468,6 +468,41 @@ export function localizeFeatureLabel(
   return indTr[0].toLocaleUpperCase('tr-TR') + indTr.slice(1);
 }
 
+/** Deterministic zero-LLM localization for 5-pillar macro scorecard metric names. */
+const PILLAR_METRIC_LABELS_TR: Record<string, string> = {
+  'Price vs 40W Trend': 'Fiyat / 40H Trend',
+  'Price vs 10W Trend': 'Fiyat / 10H Trend',
+  '52W Drawdown': '52H Zirveden Düşüş',
+  '26W Annualized Vol': '26H Yıllıklandırılmış Oynaklık',
+  'US Dollar 26W Trend': 'ABD Doları 26H Trend',
+  '10Y Real Yield 12W Chg': '10Y Reel Faiz 12H Değişim',
+  '10Y US Real Yield': 'ABD 10Y Reel Faiz',
+  'US High-Yield Credit (HYG) 12W': 'ABD Yüksek Getirili Kredi (HYG) 12H',
+  'Financial Conditions (NFCI 26W)': 'Finansal Koşullar (NFCI 26H)',
+  'AUD Commodity FX 26W': 'AUD Emtia Döviz 26H',
+  'China Equities (GXC) 12W': 'Çin Hisseleri (GXC) 12H',
+  'USD/CNH 12W Move': 'USD/CNH 12H Hareket',
+  'AI / Semis CapEx vs HG (12W)': 'AI / Yarı İletken CapEx vs HG (12H)',
+  'Korea Exports (EWY) vs HG (12W)': 'Kore İhracatı (EWY) vs HG (12H)',
+  'OECD China CLI 12W Chg': 'OECD Çin Öncü Göstergesi (12H)',
+  'Major Miners vs HG=F (12W)': 'Büyük Madenciler vs HG=F (12H)',
+  'COPX vs HG=F (12W)': 'COPX vs HG=F (12H)',
+  'Metals & Mining vs HG=F (12W)': 'Metal & Madencilik vs HG=F (12H)',
+  'Copper / Gold Ratio 12W': 'Bakır / Altın Oranı 12H',
+  'LME Stock 12W Chg': 'LME Stok 12H Değişim',
+  'LME Stock 3Y Percentile': 'LME Stok 3Y Yüzdelik',
+  'LME Stock 52W Z': 'LME Stok 52H Z',
+  'LME Cash–3M Spread': 'LME Spot–3A Makası',
+  'COMEX–LME Arb (4W Chg)': 'COMEX–LME Arbitraj (4H Değişim)',
+  'CFTC Funds Net (% OI)': 'CFTC Fonlar Net (% OI)',
+  'Spec vs Producer Divergence': 'Spekülatör vs Üretici Ayrışması',
+};
+
+export function localizeScorecardMetricName(name: string, locale: Locale): string {
+  if (locale === 'en') return name;
+  return PILLAR_METRIC_LABELS_TR[name] ?? name;
+}
+
 /** Deterministic zero-LLM localization for XAI feature descriptions from `features.py`. */
 export function localizeFeatureDescription(
   feature: string | null | undefined,

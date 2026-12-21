@@ -437,6 +437,47 @@ def test_volume_invariant_crowded_bull_exhaustion():
     finally:
         engine3.dispose()
 
+    # (d) Real corroborated supply shock with mild share z and quiet publisher volume stays CORROBORATED_CATALYST.
+    engine4, Session4 = _make_memory_db()
+    try:
+        with Session4() as session:
+            idx = _seed_weekday_baseline(
+                session,
+                now=now,
+                weekdays=12,
+                publishers_per_day=4,
+                supply_every_day=True,
+            )
+            # 2 supply + 12 calm demand across 24h -> corroborated supply cluster with mild share z (< 1.25)
+            for p in range(2):
+                _insert_scored_article(
+                    session,
+                    idx=idx + p,
+                    published_at=now - timedelta(hours=3 + p * 2),
+                    publisher=f"MineWire{p}",
+                    event_type="supply_disruption",
+                    impact=0.70,
+                    relevance=0.90,
+                )
+            for p in range(12):
+                _insert_scored_article(
+                    session,
+                    idx=idx + 10 + p,
+                    published_at=now - timedelta(hours=4 + p * 3),
+                    publisher=f"MacroWire{p % 4}",
+                    event_type="demand_increase",
+                    impact=0.25,
+                    relevance=0.65,
+                )
+            session.commit()
+            corr_radar = build_catalyst_radar(session, now=now, horizon_days=5)
+            assert corr_radar["status"] == "CATALYST_ACTIVE"
+            assert corr_radar["supply_share_z"] is None or corr_radar["supply_share_z"] < 1.25
+            assert corr_radar["exhaustion_warning"] is False
+            assert corr_radar["headline_regime"] == "CORROBORATED_CATALYST"
+    finally:
+        engine4.dispose()
+
 
 def test_weekend_articles_excluded_from_weekday_baseline_dilution():
     """Saturday/Sunday baseline rows must not dilute weekday publisher_burst_z."""

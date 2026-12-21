@@ -362,6 +362,18 @@ export const TR_MESSAGES = {
   'focus.refPredicts': 'Referans {date} · tahmin: {horizon}',
   'focus.refOnly': 'Referans {date}',
   'focus.notesDefault': 'Yalnızca model odağı: değişken seçimi (VSN) ve dikkat ağırlıkları TFT-ASRO modelinin son encoder penceresinde nereye baktığını gösterir. Kalibrasyon öncesi ham sinyallerdir ve nedensel değildir; piyasa sürücüsü veya yatırım tavsiyesi olarak okumayın.',
+  'focus.ensembleEyebrow': '5G Komite & Rejim Bağlamı',
+  'focus.regimeGate': 'Volatilite Rejim Kapısı',
+  'focus.branchHighVol': 'Yüksek Vol. Ortalamaya Dönüş (%{pct})',
+  'focus.branchLowVol': 'Sakin Madenci / Makas (%{pct})',
+  'focus.branchBalanced': 'Dengeli Geçiş (%{pct})',
+  'focus.familyConsensus': 'Aile Yön Uzlaşısı',
+  'focus.familyTft': 'TFT-ASRO',
+  'focus.familyRidge': 'Vol-Rejim Ridge',
+  'focus.familyChronos': 'Chronos-2',
+  'focus.pillarTension': 'Finansal vs. Fiziksel',
+  'focus.pillarFin': 'Finansal',
+  'focus.pillarPhys': 'Fiziksel',
 
   // Model Reliability
   'reliability.5dAccuracy': '5G Doğruluk',

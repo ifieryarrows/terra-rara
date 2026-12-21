@@ -2684,3 +2684,49 @@
   white-space: nowrap;
 }
 .cm-focus-cuprum-btn:hover { background: color-mix(in oklab, var(--cm-copper) 18%, transparent); }
+
+/* 5D Ensemble & Regime Context strip inside ModelFocusPanel */
+.cm-xai-context-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem 1.25rem;
+  padding: 0.65rem 0.75rem;
+  border-top: 1px solid var(--cm-border-subtle);
+  border-bottom: 1px solid var(--cm-border-subtle);
+  background: color-mix(in oklab, var(--cm-surface-raised) 50%, transparent);
+}
+.cm-xai-context-item {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  min-width: 0;
+}
+.cm-xai-context-item__label {
+  font-size: 0.62rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--cm-muted);
+}
+.cm-xai-context-pills {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+}
+.cm-xai-dir-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.14rem 0.45rem;
+  border: 1px solid var(--cm-border);
+  border-radius: 0.35rem;
+  font-family: var(--cm-font-mono);
+  font-size: 0.68rem;
+  color: var(--cm-text);
+  white-space: nowrap;
+}
+.cm-xai-dir-pill.is-bull { border-color: color-mix(in oklab, var(--cm-positive) 40%, var(--cm-border)); color: var(--cm-positive); }
+.cm-xai-dir-pill.is-bear { border-color: color-mix(in oklab, var(--cm-negative) 40%, var(--cm-border)); color: var(--cm-negative); }
+.cm-xai-dir-pill.is-flat { color: var(--cm-muted); }

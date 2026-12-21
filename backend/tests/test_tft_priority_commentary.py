@@ -231,8 +231,8 @@ class TestPromptKeepsThePriority:
     def test_xgboost_drivers_are_flagged_as_diagnostic(self, monkeypatch):
         prompt = self._prompt(monkeypatch)
 
-        assert "Next-day XGBoost drivers (diagnostic" in prompt
-        assert "TFT-ASRO focus takes priority" in prompt
+        assert "Next-day XGBoost drivers" not in prompt
+        assert "Do NOT mention retired XGBoost" in prompt
 
 
 class TestStanceIsDerivedNotNegotiated:

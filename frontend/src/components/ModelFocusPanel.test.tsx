@@ -146,4 +146,63 @@ describe('ModelFocusPanel', () => {
 
     expect(screen.getByText('Recent Memory', { exact: true })).toBeVisible();
   });
+
+  it('filters day_of_week out of Top 5 signals and renders the 5D ensemble/regime strip', () => {
+    const withCal: ExplainResponse = {
+      ...payload,
+      variable_selection: {
+        ...payload.variable_selection,
+        encoder: [
+          ...payload.variable_selection.encoder.slice(0, 2),
+          {
+            feature: 'day_of_week',
+            weight: 0.14,
+            label: 'Trading day of week',
+            description: 'Calendar weekday feature.',
+            category: 'Calendar',
+            time_horizon: '5d',
+          },
+          ...payload.variable_selection.encoder.slice(2, 4),
+          {
+            feature: 'HG=F_clv_1d',
+            weight: 0.08,
+            label: 'Close location value',
+            description: 'Daily close position inside range.',
+            category: 'Momentum',
+            time_horizon: '1d',
+          },
+        ],
+      },
+    };
+    const tftMock = {
+      symbol: 'HG=F',
+      model_diagnostics: {
+        tft_raw_return: 0.005,
+        ridge_return: 0.002,
+        chronos_return: -0.007,
+        vol_regime_gate: {
+          enabled: true,
+          gate_high_vol: 0.88,
+          gate_high_vol_pct: 88,
+          active_branch: 'high_vol_mean_reversion',
+        },
+      },
+      tactical_5d: {
+        stance: 'RANGE_BOUND',
+        z_dir: 0.26,
+        z_phys: -0.09,
+      },
+    } as unknown as import('../types').TFTAnalysisResponse;
+
+    render(<ModelFocusPanel data={withCal} tftAnalysis={tftMock} />);
+
+    expect(screen.queryByText('Trading day of week')).not.toBeInTheDocument();
+    expect(screen.getByText('Close location value')).toBeVisible();
+    const strip = screen.getByTestId('xai-ensemble-context-strip');
+    expect(strip).toHaveTextContent(/88%/);
+    expect(strip).toHaveTextContent(/TFT-ASRO/);
+    expect(strip).toHaveTextContent(/Chronos-2/);
+    expect(strip).toHaveTextContent(/Financial/);
+    expect(strip).toHaveTextContent(/Physical/);
+  });
 });

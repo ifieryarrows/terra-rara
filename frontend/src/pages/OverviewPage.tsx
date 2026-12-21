@@ -717,6 +717,7 @@ export const OverviewPage = () => {
                   <ModelFocusPanel
                     data={explain}
                     error={loadErrors.explain}
+                    tftAnalysis={tftAnalysis}
                   />
                 </Suspense>
               </div>

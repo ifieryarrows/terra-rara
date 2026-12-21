@@ -191,5 +191,5 @@ def test_commentary_prompt_enforces_concise_quant_risk_opportunity_bullets(monke
         )
     )
     assert "Max 12–15 words" in captured["prompt"]
-    assert "quantitative figure" in captured["prompt"]
+    assert "observable metric" in captured["prompt"]
     assert "never invent events not listed above" in captured["prompt"]

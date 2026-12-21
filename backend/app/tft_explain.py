@@ -103,7 +103,7 @@ def _recent_kind(feature: str, category: str) -> Optional[str]:
     changes; everything else uses absolute changes.
     """
     lowered = (feature or "").lower()
-    if category == "Embedding" or "emb_" in lowered:
+    if category == "Embedding" or "emb_" in lowered or category == "Calendar" or lowered == "day_of_week":
         return None
     tokens = re.split(r"[^a-z0-9]+", lowered)
     if any(token in _LEVEL_TOKENS for token in tokens):
@@ -296,10 +296,16 @@ def build_explain_payload(
 
     encoder_entries = _group_entries(interpretation["encoder"])
     encoder_entries.sort(key=lambda entry: entry["weight"], reverse=True)
-    for entry in encoder_entries[:TOP_RECENT]:
+    recent_attached = 0
+    for entry in encoder_entries:
+        if recent_attached >= TOP_RECENT:
+            break
+        if entry.get("category") == "Calendar" or str(entry.get("feature", "")).lower() == "day_of_week":
+            continue
         recent = _recent_block(entry["feature"], entry["category"], feature_frame, dates)
         if recent is not None:
             entry["recent"] = recent
+        recent_attached += 1
     # Cap the emitted list only after the recent blocks are attached: they belong
     # to the top five, which always survives the cap.
     encoder_entries = encoder_entries[:TOP_ENCODER]

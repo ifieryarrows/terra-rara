@@ -360,6 +360,18 @@ export const EN_MESSAGES = {
   'focus.refPredicts': 'Reference {date} · predicts {horizon}',
   'focus.refOnly': 'Reference {date}',
   'focus.notesDefault': 'Model focus only: variable-selection (VSN) weights and attention weights show where the TFT-ASRO model looked inside the latest encoder window. They are raw, pre-calibration signals and are not causal: do not read them as market drivers or investment advice.',
+  'focus.ensembleEyebrow': '5D Ensemble & Regime Context',
+  'focus.regimeGate': 'Vol-Regime Gate',
+  'focus.branchHighVol': 'High-Vol Mean Reversion ({pct}%)',
+  'focus.branchLowVol': 'Calm Miners / Spread ({pct}%)',
+  'focus.branchBalanced': 'Balanced Transition ({pct}%)',
+  'focus.familyConsensus': 'Family Direction',
+  'focus.familyTft': 'TFT-ASRO',
+  'focus.familyRidge': 'Vol-Regime Ridge',
+  'focus.familyChronos': 'Chronos-2',
+  'focus.pillarTension': 'Financial vs. Physical',
+  'focus.pillarFin': 'Financial',
+  'focus.pillarPhys': 'Physical',
 
   // Model Reliability
   'reliability.5dAccuracy': '5D Accuracy',

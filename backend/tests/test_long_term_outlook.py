@@ -1251,3 +1251,77 @@ def test_fred_api_key_resolves_from_settings_and_lt_params_defaults(monkeypatch)
     assert params.normalized_v3_weights(26) == (0.35, 0.00, 0.35, 0.00, 0.30, 0.00)
 
 
+def test_macro_scorecard_v2_weights_modern_drivers_and_arb_polarity():
+    """Scorecard v2 uses 30/25/20/15/10 weights, drops inverted WTI, includes real-yield level & AI/SMH."""
+    from long_term.features import compute_macro_scorecard
+
+    idx = pd.date_range("2023-01-06", periods=60, freq="W-FRI")
+    base = pd.DataFrame(
+        {
+            "hg_sma40w_ratio": np.zeros(60),
+            "hg_sma10w_ratio": np.zeros(60),
+            "hg_dd52": np.zeros(60),
+            "hg_vol26": np.full(60, 0.20),
+            "dxy_ret26": np.zeros(60),
+            "real_yield_chg12": np.zeros(60),
+            "real_yield_10y": np.full(60, 2.85),
+            "hyg_ret12": np.full(60, 0.03),
+            "nfci_chg26w": np.full(60, -0.20),
+            "fxa_ret26": np.zeros(60),
+            "gxc_ret12": np.zeros(60),
+            "cl_ret12": np.full(60, -0.15),
+            "usdcnh_ret12": np.zeros(60),
+            "smh_vs_hg_12w": np.full(60, 0.14),
+            "ewy_vs_hg_12w": np.full(60, 0.08),
+            "oecd_cn_cli_chg12w": np.full(60, 0.40),
+            "miners_vs_hg_12w": np.zeros(60),
+            "copx_vs_hg_12w": np.zeros(60),
+            "xme_vs_hg_12w": np.zeros(60),
+            "hg_gc_ret12": np.zeros(60),
+            "lme_stock_chg12w": np.full(60, -0.18),
+            "lme_stock_pctl_3y": np.full(60, 0.20),
+            "lme_cash_3m_spread_pct": np.full(60, 0.004),
+            "comex_lme_arb_chg4w": np.full(60, -0.012),
+            "comex_lme_arb_z52": np.full(60, 0.2),
+            "cot_mm_net_pct_oi": np.full(60, 0.08),
+            "cot_mm_crowding_z156": np.full(60, 0.5),
+            "cot_spec_vs_prod_div": np.full(60, 0.05),
+        },
+        index=idx,
+    )
+    card = compute_macro_scorecard(base)
+    china_names = {m.name for m in card.pillars["china_industrial_demand"].metrics}
+    assert "WTI Crude 12W Impulse" not in china_names
+    assert "AI / Semis CapEx vs HG (12W)" in china_names
+    assert "Korea Exports (EWY) vs HG (12W)" in china_names
+    assert "OECD China CLI 12W Chg" in china_names
+
+    # 10Y real yield level (2.85%) genuinely lowers USD & Macro score vs low real yield (0.50%).
+    low_ry = base.copy()
+    low_ry["real_yield_10y"] = 0.50
+    assert compute_macro_scorecard(low_ry).pillars["usd_macro"].score > card.pillars["usd_macro"].score
+
+    # Moderate negative COMEX-LME arb is no longer falsely labeled BULLISH; >=2 sigma flips BEARISH.
+    phys_metrics = {m.name: m for m in card.pillars["physical_positioning"].metrics}
+    assert phys_metrics["COMEX–LME Arb (4W Chg)"].signal != "BULLISH"
+    assert "LME Stock 3Y Percentile" in phys_metrics
+    assert "Spec vs Producer Divergence" in phys_metrics
+
+    stretched = base.copy()
+    stretched.iloc[-1, stretched.columns.get_loc("comex_lme_arb_chg4w")] = 0.04
+    stretched.iloc[-1, stretched.columns.get_loc("comex_lme_arb_z52")] = 2.6
+    stretched_card = compute_macro_scorecard(stretched)
+    stretched_phys = {m.name: m for m in stretched_card.pillars["physical_positioning"].metrics}
+    assert stretched_phys["COMEX–LME Arb (4W Chg)"].signal == "BEARISH"
+
+    # Weighted composite (30/25/20/15/10) must match exactly.
+    expected = (
+        0.30 * card.pillars["physical_positioning"].score
+        + 0.25 * card.pillars["china_industrial_demand"].score
+        + 0.20 * card.pillars["usd_macro"].score
+        + 0.15 * card.pillars["cross_asset_confirmation"].score
+        + 0.10 * card.pillars["trend_structure"].score
+    )
+    assert abs(card.composite_score - round(expected, 4)) <= 1e-3
+
+
