@@ -2632,7 +2632,7 @@ async def _translate_commentary_to_tr(
                 max_tokens=4500,
                 response_format=COMMENTARY_RESPONSE_FORMAT,
                 reasoning_effort="low",
-                timeout_seconds=min(getattr(settings, "ifm_timeout_seconds", 60.0), 45.0),
+                timeout_seconds=max(float(getattr(settings, "ifm_timeout_seconds", 75.0) or 75.0), 60.0),
                 settings=settings,
             )
             translated = _parse_raw(ifm_content)
@@ -2646,6 +2646,10 @@ async def _translate_commentary_to_tr(
     if not api_keys:
         return None
 
+    raw_fallbacks = list(getattr(settings, "openrouter_fallback_models_list", []) or [])
+    fast_fallback = getattr(settings, "resolved_scoring_fast_model", None)
+    if fast_fallback and fast_fallback not in raw_fallbacks:
+        raw_fallbacks.append(fast_fallback)
     try:
         data = await create_chat_completion(
             api_keys=api_keys,
@@ -2656,10 +2660,10 @@ async def _translate_commentary_to_tr(
             ],
             max_tokens=2400,
             temperature=0.1,
-            timeout_seconds=min(getattr(settings, "openrouter_timeout_seconds", 45.0), 40.0),
+            timeout_seconds=float(getattr(settings, "openrouter_timeout_seconds", 45.0) or 45.0),
             max_retries=min(getattr(settings, "openrouter_max_retries", 2), 2),
             rpm=getattr(settings, "openrouter_rpm", 18),
-            fallback_models=getattr(settings, "openrouter_fallback_models_list", []),
+            fallback_models=raw_fallbacks,
             chain_deadline_seconds=min(getattr(settings, "openrouter_chain_deadline_seconds", 120.0), 60.0),
             response_format=COMMENTARY_RESPONSE_FORMAT,
             extra_payload={"reasoning": {"enabled": False, "exclude": True}},
@@ -2953,6 +2957,7 @@ def _clean_section_lines(lines: list[str], limit: Optional[int] = None) -> list[
         if not line or _DISCLAIMER_TEXT_RE.match(line.strip("*#_ ").strip()):
             continue
         item = _BULLET_RE.sub("", line).replace("`", "").strip().strip("*").strip()
+        item = re.sub(r"^\d{1,2}\s+(?=[A-ZÇĞİÖŞÜ])", "", item).strip()
         if item:
             cleaned.append(item)
     if limit is not None:

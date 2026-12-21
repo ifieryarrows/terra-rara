@@ -268,3 +268,62 @@ def test_sanitize_and_parse_translations_block_json_fragments_and_untranslated_h
     healed = commentary_module._parse_translations_json(corrupted)
     assert "tr" not in healed
 
+
+def test_clean_section_lines_strips_bare_list_digits_and_keeps_numeric_leads():
+    lines = [
+        "1 Elevated trailing volatility lingers.",
+        "2 Crowded bullish narrative warns.",
+        "5-day outlook stays constructive.",
+        "20% upside tail remains possible.",
+    ]
+    cleaned = commentary_module._clean_section_lines(lines)
+    assert cleaned == [
+        "Elevated trailing volatility lingers.",
+        "Crowded bullish narrative warns.",
+        "5-day outlook stays constructive.",
+        "20% upside tail remains possible.",
+    ]
+
+
+def test_translate_commentary_to_tr_uses_full_ifm_timeout_budget(monkeypatch):
+    seen_timeout = {}
+
+    async def _fake_ifm(messages, **kwargs):
+        seen_timeout["value"] = kwargs.get("timeout_seconds")
+        return (
+            json.dumps(
+                {
+                    "headline": "Bakır beş günde dengeli duruyor.",
+                    "synthesis": "Bakır beş günlük pencerede dengeli seyrediyor.",
+                    "risks": ["Oynaklık yüksek seyrediyor."],
+                    "opportunities": ["Arz kesintisi fiyatı destekliyor."],
+                },
+                ensure_ascii=False,
+            ),
+            {},
+        )
+
+    fake_settings = SimpleNamespace(
+        ifm_api_key="test-ifm",
+        ifm_model="IFM/K2-Horizon-375B-A23B",
+        ifm_timeout_seconds=75.0,
+        ifm_reasoning_effort="low",
+        openrouter_api_key=None,
+        resolved_commentary_model="test/model",
+        openrouter_fallback_models_list=[],
+    )
+    monkeypatch.setattr(commentary_module, "get_settings", lambda: fake_settings)
+    monkeypatch.setattr(commentary_module, "get_configured_ifm_key", lambda _s: "test-ifm")
+    monkeypatch.setattr("app.ifm_client.create_ifm_chat_completion", _fake_ifm)
+
+    result = asyncio.run(
+        commentary_module._translate_commentary_to_tr(
+            en_sections={"synthesis": "Copper stays balanced.", "risks": ["Vol high."], "opportunities": ["Supply tight."]},
+            en_cuprum_daily=None,
+        )
+    )
+    assert result is not None
+    assert seen_timeout["value"] >= 60.0
+    assert seen_timeout["value"] == 75.0
+
+
