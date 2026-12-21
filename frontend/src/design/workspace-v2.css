@@ -955,24 +955,6 @@
   color: var(--cm-muted);
 }
 
-.cm-brief-expand-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.25rem;
-  padding: 0.16rem 0.45rem;
-  border: 1px solid var(--cm-border);
-  border-radius: 0.35rem;
-  background: transparent;
-  color: var(--cm-muted);
-  font-size: 0.66rem;
-  cursor: pointer;
-}
-
-.cm-brief-expand-btn:hover {
-  color: var(--cm-text);
-  border-color: var(--cm-border-strong);
-}
-
 .cm-brief-layout {
   display: grid;
   gap: 0.85rem;
@@ -1112,13 +1094,6 @@
   white-space: pre-line;
 }
 
-.cm-brief-layout--compact .cm-brief-synthesis p {
-  display: -webkit-box;
-  -webkit-line-clamp: 3;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-
 .cm-brief-warning {
   display: flex;
   align-items: flex-start;
@@ -1163,13 +1138,6 @@
 
 .cm-brief-col li {
   color: color-mix(in oklab, var(--cm-text) 86%, var(--cm-muted));
-}
-
-.cm-brief-layout--compact .cm-brief-col li {
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
 }
 
 /* Ask Cuprum prompt pills */
@@ -2662,18 +2630,6 @@
 .cm-sws-check--risk .cm-sws-check__icon { color: var(--cm-copper); }
 .cm-sws-check__caret { margin-top: 0.22rem; color: var(--cm-muted); opacity: 0.65; }
 .cm-radar-num { font-weight: 700; color: var(--cm-text); }
-.cm-radar-analysis__footer { grid-column: 1 / -1; padding-top: 0.25rem; }
-.cm-sws-checks-btn {
-  padding: 0.32rem 0.7rem;
-  border: 1px solid color-mix(in oklab, var(--cm-copper) 35%, var(--cm-border));
-  border-radius: 0.4rem;
-  background: transparent;
-  color: var(--cm-copper);
-  font-size: 0.7rem;
-  font-weight: 600;
-  cursor: pointer;
-}
-.cm-sws-checks-btn:hover { background: color-mix(in oklab, var(--cm-copper) 10%, transparent); }
 
 /* Anthropic x Vercel x Linear proportional encoder focus strip */
 .cm-attr-ribbon {

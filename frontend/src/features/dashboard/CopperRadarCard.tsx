@@ -109,7 +109,6 @@ export const CopperRadarCard = memo(function CopperRadarCard({
   const [view, setView] = useState<'radar' | 'data' | 'numbers'>('radar');
   const [activeAxisKey, setActiveAxisKey] = useState<LongTermPillarKey | null>(null);
   const [focusedPillarKey, setFocusedPillarKey] = useState<LongTermPillarKey | null>(null);
-  const [showAllChecks, setShowAllChecks] = useState(false);
   const groupRefs = useRef<Partial<Record<LongTermPillarKey, HTMLDivElement | null>>>({});
 
   const handleJumpToNumbers = (key: LongTermPillarKey) => {
@@ -160,9 +159,6 @@ export const CopperRadarCard = memo(function CopperRadarCard({
   const cleanOpportunities = opportunities.filter(Boolean);
   const cleanRisks = risks.filter(Boolean);
   const hasCommentaryNotes = cleanOpportunities.length > 0 || cleanRisks.length > 0 || Boolean(biasWarning?.trim());
-  const hasExtraChecks = cleanOpportunities.length > 2 || cleanRisks.length > 2;
-  const visibleOpportunities = showAllChecks ? cleanOpportunities : cleanOpportunities.slice(0, 2);
-  const visibleRisks = showAllChecks ? cleanRisks : cleanRisks.slice(0, 2);
   const pillarsWithMetrics = useMemo(
     () => axes.filter((axis) => (axis.pillar?.metrics?.length ?? 0) > 0),
     [axes],
@@ -492,9 +488,9 @@ export const CopperRadarCard = memo(function CopperRadarCard({
             <h4>
               <span>{t('radar.rewards')}</span>
             </h4>
-            {visibleOpportunities.length > 0 ? (
+            {cleanOpportunities.length > 0 ? (
               <ul className="cm-sws-checks">
-                {visibleOpportunities.map((item, idx) => (
+                {cleanOpportunities.map((item, idx) => (
                   <li key={idx} className="cm-sws-check cm-sws-check--reward">
                     <Star size={12} className="cm-sws-check__icon" fill="currentColor" aria-hidden="true" />
                     <span>{highlightQuantMetrics(item)}</span>
@@ -516,9 +512,9 @@ export const CopperRadarCard = memo(function CopperRadarCard({
                 {biasWarning.trim()}
               </p>
             )}
-            {visibleRisks.length > 0 ? (
+            {cleanRisks.length > 0 ? (
               <ul className="cm-sws-checks">
-                {visibleRisks.map((item, idx) => (
+                {cleanRisks.map((item, idx) => (
                   <li key={idx} className="cm-sws-check cm-sws-check--risk">
                     <AlertTriangle size={12} className="cm-sws-check__icon" aria-hidden="true" />
                     <span>{highlightQuantMetrics(item)}</span>
@@ -530,19 +526,6 @@ export const CopperRadarCard = memo(function CopperRadarCard({
               <p className="cm-radar-analysis__empty">{t('radar.noRisks')}</p>
             ) : null}
           </div>
-
-          {hasExtraChecks && (
-            <div className="cm-radar-analysis__footer">
-              <button
-                type="button"
-                className="cm-sws-checks-btn"
-                aria-expanded={showAllChecks}
-                onClick={() => setShowAllChecks((prev) => !prev)}
-              >
-                {showAllChecks ? t('radar.hideChecks') : t('radar.seeAllChecks')}
-              </button>
-            </div>
-          )}
         </div>
       )}
     </div>

@@ -8,11 +8,12 @@ import { PreferencesProvider } from '../../contexts/PreferencesContext';
 import { CuprumProvider } from '../../contexts/CuprumContext';
 import { preparePriceChart } from '../forecast/chart-data';
 import { CopperRadarCard } from './CopperRadarCard';
+import { ResearchBriefPanel } from './ResearchBriefPanel';
 import { NewsCard } from '../news/NewsCard';
 import { ModelFocusPanel } from '../../components/ModelFocusPanel';
 import { SystemPage } from '../../pages/SystemPage';
 import { buildCuprumContext, createCuprumRuntime, resolveCuprumNode } from '../../utils/cuprumDialogue';
-import type { ExplainResponse, HistoryDataPoint, LongTermMacroScorecard, NewsItem, TFTAnalysisResponse } from '../../types';
+import type { CommentaryResponse, ExplainResponse, HistoryDataPoint, LongTermMacroScorecard, NewsItem, TFTAnalysisResponse } from '../../types';
 
 vi.mock('../../hooks/useQueries', () => ({
   useSystemStatus: () => ({
@@ -57,7 +58,7 @@ describe('approved waves 1-5 upgrades', () => {
     expect(hold.horizonRow?.directionalCorridorRange).toEqual([4.96, 5.19]);
   });
 
-  it('Wave 2: renders organic Bezier radar, Numbers metrics tab, and collapsible quantified checks', () => {
+  it('Wave 2: renders organic Bezier radar, Numbers metrics tab, and always-visible quantified checks', () => {
     const scorecard: LongTermMacroScorecard = {
       composite_score: 0.4,
       composite_stance: 'BULLISH',
@@ -87,15 +88,43 @@ describe('approved waves 1-5 upgrades', () => {
 
     expect(screen.getByTestId('copper-radar-polygon').tagName.toLowerCase()).toBe('path');
     expect(screen.getByText('+14.2%').tagName.toLowerCase()).toBe('strong');
-    expect(screen.queryByText('Extra third reward item.')).not.toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole('button', { name: 'See all checks' }));
     expect(screen.getByText('Extra third reward item.')).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'See all checks' })).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Numbers' }));
     const nums = screen.getByTestId('copper-radar-numbers');
     expect(within(nums).getByText('HG/SMA200')).toBeVisible();
     expect(within(nums).getByText('+4.0%')).toBeVisible();
+  });
+
+  it('renders ResearchBriefPanel expanded directly with no Expand/Compact toggle', () => {
+    const commentary = {
+      symbol: 'HG=F',
+      commentary: 'Long synthesis body.',
+      ai_stance: 'BULLISH',
+      generation_mode: 'ifm_k2',
+      sections: {
+        synthesis: 'A'.repeat(280),
+        opportunities: ['Opp 1', 'Opp 2', 'Opp 3'],
+        risks: ['Risk 1', 'Risk 2', 'Risk 3'],
+        bias_warning: null,
+      },
+    } as unknown as CommentaryResponse;
+
+    render(
+      <PreferencesProvider>
+        <ResearchBriefPanel
+          commentary={commentary}
+          commentaryLoading={false}
+          catalystRadar={null}
+        />
+      </PreferencesProvider>,
+    );
+
+    expect(screen.getByTestId('research-brief-panel')).not.toHaveClass('cm-brief-layout--compact');
+    expect(screen.queryByRole('button', { name: /expand|compact/i })).not.toBeInTheDocument();
+    expect(screen.getByText('Opp 3')).toBeVisible();
+    expect(screen.getByText('Risk 3')).toBeVisible();
   });
 
   it('Wave 3: displays semantic catalyst badge, ecosystem tickers, and impact severity pill', () => {

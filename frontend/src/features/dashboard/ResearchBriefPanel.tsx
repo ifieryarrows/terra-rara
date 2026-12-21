@@ -1,6 +1,6 @@
-import { memo, useState } from 'react';
+import { memo } from 'react';
 import clsx from 'clsx';
-import { AlertTriangle, CheckCircle2, ChevronDown, ChevronUp, Radio, Sparkles } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Radio, Sparkles } from 'lucide-react';
 import { ViewState } from '../../components/ui/ViewState';
 import { usePreferences } from '../../contexts/PreferencesContext';
 import { useOptionalCuprumDockActions } from '../../contexts/CuprumContext';
@@ -75,7 +75,6 @@ export const ResearchBriefPanel = memo(function ResearchBriefPanel({
   onAskCuprum,
 }: ResearchBriefPanelProps) {
   const { readyLocale, t, fmt } = usePreferences();
-  const [expanded, setExpanded] = useState(false);
   const dockActions = useOptionalCuprumDockActions();
 
   const sections = commentary?.sections;
@@ -113,7 +112,6 @@ export const ResearchBriefPanel = memo(function ResearchBriefPanel({
   const windowUnit = readyLocale === 'tr' ? 'sa' : 'h';
 
   const hasContent = Boolean(synthesisText || opportunities.length > 0 || risks.length > 0 || catalystRadar);
-  const canExpand = synthesisText.length > 220 || opportunities.length > 2 || risks.length > 2;
 
   const handlePromptClick = (topic: string) => {
     if (onAskCuprum) {
@@ -126,7 +124,7 @@ export const ResearchBriefPanel = memo(function ResearchBriefPanel({
   return (
     <section
       id="research-brief"
-      className={clsx('cm-brief-canvas', expanded && 'is-expanded')}
+      className="cm-brief-canvas"
       aria-label={t('brief.aria')}
       data-cm-route-reveal="surface"
     >
@@ -147,21 +145,10 @@ export const ResearchBriefPanel = memo(function ResearchBriefPanel({
           )}
           {commentary && <span className="cm-brief-source">{sourceBadgeLabel(commentary, t)}</span>}
           {showTrPending && <span className="cm-brief-source">{t('brief.trPending')}</span>}
-          {canExpand && (
-            <button
-              type="button"
-              className="cm-brief-expand-btn"
-              aria-expanded={expanded}
-              onClick={() => setExpanded((prev) => !prev)}
-            >
-              {expanded ? <ChevronUp size={13} aria-hidden="true" /> : <ChevronDown size={13} aria-hidden="true" />}
-              <span>{expanded ? t('brief.compact') : t('brief.expand')}</span>
-            </button>
-          )}
         </div>
       </div>
 
-      <div data-testid="research-brief-panel" className={clsx('cm-brief-layout', !expanded && 'cm-brief-layout--compact')}>
+      <div data-testid="research-brief-panel" className="cm-brief-layout">
         {catalystRadar && (
           <div
             className={clsx(
