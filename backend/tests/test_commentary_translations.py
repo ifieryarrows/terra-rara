@@ -197,3 +197,74 @@ def test_parse_translations_json_self_heals_turkish_dict_string():
     assert tr["risks"] == ["Yüksek oynaklık sürüyor."]
     assert tr["opportunities"] == ["Arz şoku fiyatı destekliyor."]
     assert tr["bias_warning"] == "Veri gecikmesine duyarlıdır."
+
+
+def test_parse_commentary_sections_splits_inline_sections_and_blocks_cuprum_json_leak():
+    raw = (
+        "RISKS: 1) Crowded bullish sentiment warns of pullback. "
+        "2) Regime switching is 88% toward high-volatility mean reversion. "
+        "3) Chile policy reversal could snuff the spark. "
+        "OPPORTUNITIES: 1) Supply disruption radar is bullish at 0.68 severity. "
+        "2) The 80% cone skews upside 1.27x. "
+        "3) Contrarian caution keeps expectations grounded. "
+        "SYNTHESIS: Five-day tilt stays slightly bullish inside a range-bound coil. "
+        "BIAS ACKNOWLEDGMENT: Pre-calibration signals are non-causal. "
+        "DISCLAIMER: This is NOT financial advice.\n\n"
+        'CUPRUM DIALOGUE:\n{"mood": "molten_bull", "greeting": "Good morning, trader."}'
+    )
+    sections = commentary_module.parse_commentary_sections(raw)
+    assert len(sections["risks"]) == 3
+    assert len(sections["opportunities"]) == 3
+    assert sections["synthesis"] == "Five-day tilt stays slightly bullish inside a range-bound coil."
+    assert '"mood"' not in sections["synthesis"]
+    assert sections["bias_warning"] == "Pre-calibration signals are non-causal."
+    assert sections["cuprum_daily"]["mood"] == "molten_bull"
+
+
+def test_sanitize_and_parse_translations_block_json_fragments_and_untranslated_headline():
+    en_sections = {"synthesis": "Balanced coil.", "risks": ["Risk 1"], "opportunities": ["Opp 1"]}
+    en_cuprum = {"mood": "molten_bull", "headline": "Copper hums bullish today."}
+
+    # Rejects truncated JSON fragment masquerading as synthesis
+    bad = commentary_module._sanitize_tr_translation(
+        {
+            "headline": "Copper hums bullish today.",
+            "synthesis": '{"mood": "molten_bull", "greeting": "Günaydın"}',
+            "risks": ["{'RISKS': ['bad']}"],
+            "opportunities": ["Arz daralması sürüyor."],
+        },
+        en_sections,
+        en_cuprum,
+    )
+    assert bad is None
+
+    # Drops identical untranslated EN headline while preserving valid Turkish body
+    mixed = commentary_module._sanitize_tr_translation(
+        {
+            "headline": "Copper hums bullish today.",
+            "synthesis": "Bakır beş günlük pencerede dengeli seyrediyor.",
+            "risks": ["Yüksek oynaklık sürüyor."],
+            "opportunities": ["Arz kesintisi fiyatı destekliyor."],
+        },
+        en_sections,
+        en_cuprum,
+    )
+    assert mixed is not None
+    assert mixed["headline"] is None
+    assert mixed["synthesis"] == "Bakır beş günlük pencerede dengeli seyrediyor."
+
+    # Drops completely corrupted legacy DB tr entry on read
+    corrupted = json.dumps(
+        {
+            "tr": {
+                "synthesis": '{"mood": "molten_bull", "greeting": "Günaydın", "drivers_reply":',
+                "risks": [],
+                "opportunities": [],
+                "bias_warning": None,
+                "cuprum_daily": None,
+            }
+        }
+    )
+    healed = commentary_module._parse_translations_json(corrupted)
+    assert "tr" not in healed
+

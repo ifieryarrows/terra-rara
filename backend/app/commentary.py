@@ -1750,6 +1750,63 @@ def _format_commentary_dict_to_text(obj: dict[str, Any]) -> str:
     return "\n\n".join(blocks).strip()
 
 
+def _looks_like_structured_blob(text: Any) -> bool:
+    if not isinstance(text, str):
+        return False
+    raw = text.strip()
+    if not raw:
+        return False
+    if raw.startswith("{") or re.match(r"^\[\s*\{", raw):
+        return True
+    if re.search(r'["\']?(?:mood|drivers_reply|outlook_reply|RISKS|OPPORTUNITIES)["\']?\s*:', raw):
+        if "{" in raw or "}" in raw or raw.startswith("['"):
+            return True
+    return False
+
+
+def _normalize_inline_commentary_layout(text: str) -> str:
+    """Split single-line section headers and inline numbered/bullet items onto separate lines."""
+    if not isinstance(text, str) or not text.strip():
+        return text
+    cuprum_tail = ""
+    body = text
+    cuprum_marker = re.search(r"\n\s*CUPRUM\s*(?:DIALOGUE)?\s*:", text, re.IGNORECASE)
+    if cuprum_marker:
+        body = text[: cuprum_marker.start()]
+        cuprum_tail = text[cuprum_marker.start() :]
+
+    body = re.sub(
+        r"(?<!\n)[ \t]+(?=(?:RISKS|OPPORTUNITIES|SYNTHESIS|SUMMARY|BIAS\s+ACKNOWLEDG(?:E)?MENT|BIAS\s+WARNING|DISCLAIMER)\s*(?:\([^)]*\))?\s*:)",
+        "\n",
+        body,
+        flags=re.IGNORECASE,
+    )
+    rebuilt_lines: list[str] = []
+    in_list_section = False
+    inline_item_split = re.compile(r"(?<=[.!?)])[ \t]+(?=(?:\d{1,2}[.)][ \t]+|•[ \t]+))")
+    for raw_line in body.splitlines():
+        classified = _classify_commentary_line(raw_line)
+        if classified is not None:
+            kind, inline = classified
+            in_list_section = kind in ("risks", "opportunities")
+            if in_list_section and inline:
+                header_end = raw_line.find(":")
+                header_part = raw_line[: header_end + 1].strip() if header_end != -1 else raw_line.strip()
+                rebuilt_lines.append(header_part)
+                split_items = inline_item_split.split(inline)
+                rebuilt_lines.extend(item.strip() for item in split_items if item.strip())
+                continue
+            rebuilt_lines.append(raw_line)
+            continue
+        if in_list_section:
+            split_items = inline_item_split.split(raw_line.strip())
+            rebuilt_lines.extend(item.strip() for item in split_items if item.strip())
+        else:
+            rebuilt_lines.append(raw_line)
+    body = "\n".join(rebuilt_lines)
+    return body + cuprum_tail
+
+
 def _parse_commentary_payload(content: str) -> tuple[str, str, Optional[dict]]:
     cleaned = _clean_json_content(content)
     payload: Any = None
@@ -1786,6 +1843,7 @@ def _parse_commentary_payload(content: str) -> tuple[str, str, Optional[dict]]:
         commentary = str(raw_commentary).strip()
     if not commentary:
         raise ValueError("Commentary text is empty")
+    commentary = _normalize_inline_commentary_layout(commentary)
 
     if "This is NOT financial advice." not in commentary:
         commentary = f"{commentary}\nThis is NOT financial advice."
@@ -2238,9 +2296,13 @@ async def generate_commentary(
 
 _TR_TRANSLATION_SYSTEM_PROMPT = (
     "You are a senior financial translator specializing in commodities research and literary Turkish. "
-    "Translate the provided copper market desk briefing JSON from English into natural, crisp Turkish. "
+    "Translate the provided copper market desk briefing JSON from English into natural, crisp, idiomatic Turkish. "
     "Preserve exact JSON keys, all numbers, percentages, multiples, dates (YYYY-MM-DD), tickers (HG=F, DXY, FCX, SCCO, GXC, LME, COMEX), "
     "horizon codes (5D, 20D, 60D, 120D), and model names (TFT-ASRO, Chronos-2, CQR, TabM, Ridge). "
+    "Terminology glossary: always translate 'Copper' (the metal) as 'Bakır' ('Bakır\\'ın', 'bakır'), NEVER 'Copper\\'un'; "
+    "translate 'supply disruption' / 'mine disruption' / 'outage' as 'arz kesintisi' / 'maden kesintisi', NEVER 'arıza'; "
+    "translate Cuprum's metallic idioms naturally ('coil' -> 'bobin', 'wires' -> 'teller', 'hums' -> 'uğulduyor') without awkward calques or invented words like 'zumburlandırıyor' or dangling participle fragments. "
+    "Translate EVERY string value including 'headline' into a complete, grammatical Turkish sentence — never leave English sentences untranslated. "
     "For institutional fields (synthesis, risks, opportunities, bias_warning), use crisp professional Turkish. "
     "For cuprum_daily fields (headline, greeting, *_reply, memory_notes), preserve Cuprum's ('Külçe Ruh') warm, witty, metallic spirit persona using the 'sen' register. "
     "Keep each cuprum_daily reply and memory_note concise (<= 210 chars) while preserving the underlying market mechanics (volatility-regime switching, cooling vs. fresh stress, financial vs. physical LME tension, model-family disagreement, 5-pillar scorecard, and macro trigger). "
@@ -2264,21 +2326,44 @@ def _parse_translations_json(raw: Any) -> dict[str, Any]:
             return {}
     if not isinstance(parsed, dict):
         return {}
-    # Self-heal legacy translated rows whose synthesis accidentally held str(dict).
+    # Self-heal legacy translated rows whose synthesis accidentally held str(dict)
+    # or a truncated JSON fragment (e.g. '{"mood": "molten_bull", ...').
     tr_entry = parsed.get("tr")
-    if isinstance(tr_entry, dict) and isinstance(tr_entry.get("synthesis"), str):
-        nested = _maybe_parse_commentary_dict(tr_entry["synthesis"])
-        if nested is not None:
-            rebuilt = parse_commentary_sections(_format_commentary_dict_to_text(nested))
-            tr_fixed = dict(tr_entry)
-            tr_fixed["synthesis"] = rebuilt["synthesis"]
-            if not tr_fixed.get("risks") and rebuilt["risks"]:
-                tr_fixed["risks"] = rebuilt["risks"]
-            if not tr_fixed.get("opportunities") and rebuilt["opportunities"]:
-                tr_fixed["opportunities"] = rebuilt["opportunities"]
-            if not tr_fixed.get("bias_warning") and rebuilt["bias_warning"]:
-                tr_fixed["bias_warning"] = rebuilt["bias_warning"]
+    if isinstance(tr_entry, dict):
+        tr_fixed = dict(tr_entry)
+        raw_syn = tr_fixed.get("synthesis")
+        if isinstance(raw_syn, str):
+            nested = _maybe_parse_commentary_dict(raw_syn)
+            if nested is not None:
+                rebuilt = parse_commentary_sections(_format_commentary_dict_to_text(nested))
+                tr_fixed["synthesis"] = rebuilt["synthesis"]
+                if not tr_fixed.get("risks") and rebuilt["risks"]:
+                    tr_fixed["risks"] = rebuilt["risks"]
+                if not tr_fixed.get("opportunities") and rebuilt["opportunities"]:
+                    tr_fixed["opportunities"] = rebuilt["opportunities"]
+                if not tr_fixed.get("bias_warning") and rebuilt["bias_warning"]:
+                    tr_fixed["bias_warning"] = rebuilt["bias_warning"]
+            elif _looks_like_structured_blob(raw_syn):
+                tr_fixed["synthesis"] = ""
+        for list_key in ("risks", "opportunities"):
+            if isinstance(tr_fixed.get(list_key), list):
+                tr_fixed[list_key] = [
+                    item
+                    for item in tr_fixed[list_key]
+                    if isinstance(item, str) and item.strip() and not _looks_like_structured_blob(item)
+                ]
+        if isinstance(tr_fixed.get("headline"), str) and _looks_like_structured_blob(tr_fixed["headline"]):
+            tr_fixed["headline"] = None
+        has_usable = bool(
+            (isinstance(tr_fixed.get("synthesis"), str) and tr_fixed["synthesis"].strip())
+            or tr_fixed.get("risks")
+            or tr_fixed.get("opportunities")
+            or isinstance(tr_fixed.get("cuprum_daily"), dict)
+        )
+        if has_usable:
             parsed = {**parsed, "tr": tr_fixed}
+        else:
+            parsed = {k: v for k, v in parsed.items() if k != "tr"}
     return parsed
 
 
@@ -2374,7 +2459,7 @@ def _sanitize_tr_translation(
     if not isinstance(payload, dict):
         return None
     synthesis = str(payload.get("synthesis") or "").strip()
-    if len(synthesis) < 10:
+    if len(synthesis) < 10 or _looks_like_structured_blob(synthesis):
         return None
 
     def _clean_list(raw_items: Any) -> list[str]:
@@ -2385,7 +2470,7 @@ def _sanitize_tr_translation(
             if not isinstance(item, str):
                 continue
             cleaned = item.strip()
-            if cleaned and "NOT financial advice" not in cleaned:
+            if cleaned and "NOT financial advice" not in cleaned and not _looks_like_structured_blob(cleaned):
                 out.append(cleaned)
             if len(out) >= 3:
                 break
@@ -2394,9 +2479,25 @@ def _sanitize_tr_translation(
     risks = _clean_list(payload.get("risks"))
     opportunities = _clean_list(payload.get("opportunities"))
     raw_bias = payload.get("bias_warning")
-    bias_warning = str(raw_bias).strip() if isinstance(raw_bias, str) and raw_bias.strip() else None
+    bias_warning = (
+        str(raw_bias).strip()
+        if isinstance(raw_bias, str) and raw_bias.strip() and not _looks_like_structured_blob(raw_bias)
+        else None
+    )
     raw_headline = payload.get("headline")
-    headline = _clean_dialogue_slot(raw_headline, min_len=10) if raw_headline else None
+    headline = (
+        _clean_dialogue_slot(raw_headline, min_len=10)
+        if raw_headline and not _looks_like_structured_blob(raw_headline)
+        else None
+    )
+    en_headline_raw = (
+        en_cuprum_daily.get("headline")
+        if isinstance(en_cuprum_daily, dict)
+        else en_sections.get("headline")
+    )
+    en_headline_norm = str(en_headline_raw or "").strip().casefold()
+    if headline and en_headline_norm and headline.strip().casefold() == en_headline_norm:
+        headline = None
 
     tr_cuprum: Optional[dict[str, Any]] = None
     raw_cuprum = payload.get("cuprum_daily")
@@ -2419,7 +2520,11 @@ def _sanitize_tr_translation(
             if val:
                 cleaned_c[key] = val
         if not headline and cleaned_c.get("headline"):
-            headline = cleaned_c["headline"]
+            cand_headline = cleaned_c["headline"]
+            if not en_headline_norm or cand_headline.strip().casefold() != en_headline_norm:
+                headline = cand_headline
+        elif cleaned_c.get("headline") and en_headline_norm and cleaned_c["headline"].strip().casefold() == en_headline_norm:
+            cleaned_c.pop("headline", None)
         raw_mem = raw_cuprum.get("memory_notes")
         en_mem = en_cuprum_daily.get("memory_notes")
         if isinstance(raw_mem, dict) and isinstance(en_mem, dict):
@@ -2511,16 +2616,22 @@ async def _translate_commentary_to_tr(
         try:
             from .ifm_client import create_ifm_chat_completion
 
+            ifm_system_prompt = (
+                f"{_TR_TRANSLATION_SYSTEM_PROMPT}\n\n"
+                "CRITICAL OUTPUT INSTRUCTION: Return strictly valid raw JSON only. "
+                "No preamble, reasoning monologue, or markdown fences. "
+                "Your output MUST begin immediately with '{' and end with '}'."
+            )
             ifm_content, _ = await create_ifm_chat_completion(
                 [
-                    {"role": "system", "content": _TR_TRANSLATION_SYSTEM_PROMPT},
+                    {"role": "system", "content": ifm_system_prompt},
                     {"role": "user", "content": user_prompt},
                 ],
                 model=settings.ifm_model,
                 temperature=0.1,
-                max_tokens=3000,
+                max_tokens=4500,
                 response_format=COMMENTARY_RESPONSE_FORMAT,
-                reasoning_effort=settings.ifm_reasoning_effort,
+                reasoning_effort="low",
                 timeout_seconds=min(getattr(settings, "ifm_timeout_seconds", 60.0), 45.0),
                 settings=settings,
             )
@@ -2543,7 +2654,7 @@ async def _translate_commentary_to_tr(
                 {"role": "system", "content": _TR_TRANSLATION_SYSTEM_PROMPT},
                 {"role": "user", "content": user_prompt},
             ],
-            max_tokens=1800,
+            max_tokens=2400,
             temperature=0.1,
             timeout_seconds=min(getattr(settings, "openrouter_timeout_seconds", 45.0), 40.0),
             max_retries=min(getattr(settings, "openrouter_max_retries", 2), 2),
@@ -2768,7 +2879,7 @@ _BULLET_RE = re.compile(
     r"^\s*(?:[\u2022\u00b7\u25aa\u25e6\u2023]|[-*\u2013\u2014]|\d{1,2}[.)])\s*"
 )
 _SECTION_LEAD_RE = re.compile(
-    r"^(?P<kind>risks|opportunities|synthesis|summary|bias\s+acknowledgment|bias\s+warning|disclaimer|cuprum(?:\s+dialogue)?)\b"
+    r"^(?P<kind>risks|opportunities|synthesis|summary|bias\s+acknowledg(?:e)?ment|bias\s+warning|disclaimer|cuprum(?:\s+dialogue)?)\b"
     r"(?P<rest>.*)$",
     re.IGNORECASE,
 )
@@ -2850,13 +2961,24 @@ def _clean_section_lines(lines: list[str], limit: Optional[int] = None) -> list[
 
 
 def _first_paragraph(commentary: str) -> str:
-    """First non-empty body line of the commentary, headers and bullets excluded."""
-    for raw_line in commentary.splitlines():
+    """First non-empty body line of the commentary, headers, bullets, and JSON tails excluded."""
+    body = commentary
+    cuprum_marker = re.search(r"\n\s*CUPRUM\s*(?:DIALOGUE)?\s*:", body, re.IGNORECASE)
+    if cuprum_marker:
+        body = body[: cuprum_marker.start()]
+    current_kind: Optional[str] = None
+    for raw_line in body.splitlines():
+        classified = _classify_commentary_line(raw_line)
+        if classified is not None:
+            current_kind, _ = classified
+            continue
+        if current_kind in ("cuprum", "disclaimer"):
+            continue
         line = raw_line.strip()
-        if not line or _classify_commentary_line(raw_line) is not None:
+        if not line or _looks_like_structured_blob(line):
             continue
         item = _BULLET_RE.sub("", line).strip().strip("*").strip()
-        if item:
+        if item and not _looks_like_structured_blob(item):
             return item
     return ""
 
@@ -2889,13 +3011,18 @@ def parse_commentary_sections(
         nested_dict = _maybe_parse_commentary_dict(body)
         if nested_dict is not None:
             text = _format_commentary_dict_to_text(nested_dict) + cuprum_tail
+    text = _normalize_inline_commentary_layout(text)
     segments = _extract_commentary_segments(text)
 
     risks = _clean_section_lines(segments.get("risks") or [], limit=3)
     opportunities = _clean_section_lines(segments.get("opportunities") or [], limit=3)
     synthesis = " ".join(_clean_section_lines(segments.get("synthesis") or [])).strip()
+    if _looks_like_structured_blob(synthesis):
+        synthesis = ""
     if not synthesis:
         synthesis = _first_paragraph(text)
+    if _looks_like_structured_blob(synthesis):
+        synthesis = ""
     bias_warning = " ".join(_clean_section_lines(segments.get("bias") or [])).strip() or None
     xai_brief = _build_xai_brief(summarize_explain_for_commentary(tft_explain))
 

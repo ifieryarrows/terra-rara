@@ -288,7 +288,7 @@ export const TR_MESSAGES = {
   'brief.statusQuiet': 'SAKİN',
   'brief.clustersAria': 'Aktif katalizör kümeleri',
   'brief.severity': 'Şiddet %{pct}',
-  'brief.clusterCounts': '{sources} kaynak / 24s {h24} · 72s {h72}',
+  'brief.clusterCounts': '{sources} kaynak / 24sa {h24} · 72sa {h72}',
   'brief.loadingTitle': 'Masa özeti hazırlanıyor',
   'brief.loadingDesc': 'Kurumsal yorum ve katalizör bağlamı yükleniyor.',
   'brief.errorTitle': 'Araştırma özeti kullanılamıyor',

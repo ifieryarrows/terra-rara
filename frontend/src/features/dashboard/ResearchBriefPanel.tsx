@@ -54,6 +54,19 @@ function radarStatusMeta(status: string | undefined, t: (k: TranslationKey) => s
   return { label: t('brief.statusQuiet'), tone: 'cm-radar-badge--quiet' };
 }
 
+function cleanDisplayText(value?: string | null): string {
+  const trimmed = typeof value === 'string' ? value.trim() : '';
+  if (!trimmed) return '';
+  if (
+    trimmed.startsWith('{') ||
+    /^\[\s*\{/.test(trimmed) ||
+    /^\s*\{['"]?(?:RISKS|mood|OPPORTUNITIES|synthesis|drivers_reply)/i.test(trimmed)
+  ) {
+    return '';
+  }
+  return trimmed;
+}
+
 export const ResearchBriefPanel = memo(function ResearchBriefPanel({
   commentary,
   commentaryLoading,
@@ -67,29 +80,25 @@ export const ResearchBriefPanel = memo(function ResearchBriefPanel({
 
   const sections = commentary?.sections;
   const trPayload = readyLocale === 'tr' ? (commentary?.translations?.tr ?? null) : null;
-  const hasTrSynthesis = Boolean(
-    trPayload &&
-      (trPayload.synthesis?.trim() ||
-        (trPayload.opportunities?.length ?? 0) > 0 ||
-        (trPayload.risks?.length ?? 0) > 0),
-  );
-  const enSynthesis = sections?.synthesis?.trim() || commentary?.commentary?.trim() || '';
-  const synthesisText = hasTrSynthesis
-    ? (trPayload?.synthesis?.trim() || '')
-    : enSynthesis;
+  const trSynthesis = cleanDisplayText(trPayload?.synthesis);
+  const trOpportunities = (trPayload?.opportunities ?? []).map(cleanDisplayText).filter(Boolean);
+  const trRisks = (trPayload?.risks ?? []).map(cleanDisplayText).filter(Boolean);
+  const hasTrSynthesis = Boolean(trSynthesis || trOpportunities.length > 0 || trRisks.length > 0);
+  const enSynthesis = cleanDisplayText(sections?.synthesis) || cleanDisplayText(commentary?.commentary);
+  const synthesisText = hasTrSynthesis ? trSynthesis : enSynthesis;
   const opportunities = hasTrSynthesis
-    ? (trPayload?.opportunities?.filter(Boolean) ?? [])
-    : (sections?.opportunities?.filter(Boolean) ?? []);
+    ? trOpportunities
+    : (sections?.opportunities ?? []).map(cleanDisplayText).filter(Boolean);
   const risks = hasTrSynthesis
-    ? (trPayload?.risks?.filter(Boolean) ?? [])
-    : (sections?.risks?.filter(Boolean) ?? []);
+    ? trRisks
+    : (sections?.risks ?? []).map(cleanDisplayText).filter(Boolean);
   const biasWarning = hasTrSynthesis
-    ? (trPayload?.bias_warning?.trim() || null)
-    : (sections?.bias_warning?.trim() || null);
+    ? (cleanDisplayText(trPayload?.bias_warning) || null)
+    : (cleanDisplayText(sections?.bias_warning) || null);
   const showTrPending = readyLocale === 'tr' && !hasTrSynthesis && Boolean(enSynthesis);
   const headlineText =
-    trPayload?.headline?.trim() ||
-    (readyLocale === 'en' ? commentary?.companion_state?.cuprum_daily?.headline?.trim() : '') ||
+    cleanDisplayText(trPayload?.headline) ||
+    (readyLocale === 'en' ? cleanDisplayText(commentary?.companion_state?.cuprum_daily?.headline) : '') ||
     t('brief.title');
 
   const radarMeta = radarStatusMeta(catalystRadar?.status, t);

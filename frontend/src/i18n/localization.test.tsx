@@ -571,4 +571,46 @@ describe('Turkish localization coverage across UI', () => {
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(TR_MESSAGES['landing.heroTitle1']);
     expect(screen.getAllByText(TR_MESSAGES['landing.enterCta']).length).toBeGreaterThanOrEqual(1);
   });
+
+  it('blocks raw JSON/dict leakage in ResearchBriefPanel and uses 24sa/72sa units in TR', () => {
+    expect(TR_MESSAGES['brief.clusterCounts']).toContain('24sa');
+    expect(TR_MESSAGES['brief.clusterCounts']).toContain('72sa');
+
+    window.localStorage.setItem('cm.locale', 'tr');
+    render(
+      <PreferencesProvider>
+        <ResearchBriefPanel
+          commentary={{
+            symbol: 'HG=F',
+            commentary: "{'RISKS': ['bad']}",
+            error: null,
+            generated_at: '2026-12-21T00:00:00Z',
+            ai_stance: 'BULLISH',
+            generation_mode: 'ifm_k2',
+            sections: {
+              synthesis: 'Clean English fallback sentence.',
+              risks: ['Risk line'],
+              opportunities: ['Opportunity line'],
+              bias_warning: null,
+            },
+            translations: {
+              tr: {
+                headline: '{"mood": "molten_bull"}',
+                synthesis: '{"mood": "molten_bull", "greeting": "Günaydın"',
+                risks: ["{'RISKS': ['leak']}"],
+                opportunities: [],
+                bias_warning: null,
+              },
+            },
+          }}
+          commentaryLoading={false}
+          catalystRadar={null}
+        />
+      </PreferencesProvider>,
+    );
+
+    expect(screen.queryByText(/RISKS/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/"mood"/)).not.toBeInTheDocument();
+    expect(screen.getByText('Clean English fallback sentence.')).toBeInTheDocument();
+  });
 });
