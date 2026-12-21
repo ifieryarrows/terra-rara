@@ -96,6 +96,13 @@ class Settings(BaseSettings):
     ifm_timeout_seconds: float = 75.0
     ifm_reasoning_effort: str = "low"
 
+    # Google Gemini API (direct free-tier Turkish translation pass)
+    gemini_api_key: Optional[str] = None
+    gemini_translation_model: str = "gemini-3-flash-preview"
+    gemini_translation_fallback_model: Optional[str] = "gemini-3.5-flash-lite"
+    gemini_base_url: str = "https://generativelanguage.googleapis.com/v1beta"
+    gemini_timeout_seconds: float = 35.0
+
     # OpenRouter AI Commentary
     openrouter_api_key: Optional[str] = None
     # Rotated to when the primary key receives a rate-limit response.
@@ -109,6 +116,12 @@ class Settings(BaseSettings):
     openrouter_model_scoring_fast: Optional[str] = "nvidia/nemotron-3.5-lightning:free"
     openrouter_model_scoring_reliable: Optional[str] = "nvidia/nemotron-3.5-super-vl:free"
     openrouter_model_commentary: str = "nvidia/nemotron-3.5-super-vl:free"
+    openrouter_model_translation: Optional[str] = "google/gemma-4-31b-it:free"
+    openrouter_translation_fallback_models: Optional[str] = (
+        "google/gemma-4-26b-a4b-it:free,"
+        "z-ai/glm-5.3:free,"
+        "nvidia/nemotron-3.5-super-vl:free"
+    )
     # Stay below OpenRouter's free-model per-minute ceiling. The account-wide
     # daily allowance is separate, and bounded fallbacks can still consume it.
     openrouter_rpm: int = 12
@@ -328,6 +341,32 @@ class Settings(BaseSettings):
                 models.append(sanitized)
         return models
 
+    @property
+    def resolved_translation_model(self) -> str:
+        """Preferred OpenRouter model for Turkish translation fallback."""
+        return (
+            self._first_non_empty(
+                self.openrouter_model_translation,
+                "google/gemma-4-31b-it:free",
+                self.resolved_commentary_model,
+            )
+            or "google/gemma-4-31b-it:free"
+        )
+
+    @property
+    def openrouter_translation_fallback_models_list(self) -> list[str]:
+        """Deduplicated OpenRouter fallback chain for Turkish translation."""
+        models: list[str] = []
+        raw_list = (self.openrouter_translation_fallback_models or "").split(",")
+        for raw in raw_list:
+            sanitized = self._sanitize_openrouter_model(raw)
+            if sanitized and sanitized not in models and sanitized != self.resolved_translation_model:
+                models.append(sanitized)
+        backstop = self.resolved_commentary_model
+        if backstop and backstop not in models and backstop != self.resolved_translation_model:
+            models.append(backstop)
+        return models
+
 
 @lru_cache
 def get_settings() -> Settings:
@@ -352,6 +391,8 @@ def mask_api_key(text: str, settings: Settings = None) -> str:
         settings.twelvedata_api_key,
         settings.openrouter_api_key,
         settings.openrouter_api_key_backup,
+        settings.gemini_api_key,
+        settings.ifm_api_key,
         settings.newsapi_key,
         settings.pipeline_trigger_secret,
     ]

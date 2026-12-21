@@ -119,6 +119,7 @@ def test_translate_commentary_to_tr_is_fail_open_on_llm_error(monkeypatch):
         openrouter_chain_deadline_seconds=20.0,
     )
     monkeypatch.setattr(commentary_module, "get_settings", lambda: fake_settings)
+    monkeypatch.setattr(commentary_module, "get_configured_gemini_key", lambda _s: None)
     monkeypatch.setattr(commentary_module, "get_configured_ifm_key", lambda _s: None)
     monkeypatch.setattr(commentary_module, "get_configured_api_keys", lambda _s: ["test-key"])
 
@@ -146,6 +147,7 @@ def test_generate_and_save_commentary_stores_turkish_fallback_without_llm(monkey
         openrouter_fallback_models_list=[],
     )
     monkeypatch.setattr(commentary_module, "get_settings", lambda: fake_settings)
+    monkeypatch.setattr(commentary_module, "get_configured_gemini_key", lambda _s: None)
     monkeypatch.setattr(commentary_module, "get_configured_ifm_key", lambda _s: None)
     monkeypatch.setattr(commentary_module, "get_configured_api_keys", lambda _s: [])
 
@@ -285,11 +287,12 @@ def test_clean_section_lines_strips_bare_list_digits_and_keeps_numeric_leads():
     ]
 
 
-def test_translate_commentary_to_tr_uses_full_ifm_timeout_budget(monkeypatch):
-    seen_timeout = {}
+def test_translate_commentary_to_tr_prefers_gemini_and_skips_ifm(monkeypatch):
+    seen_models: list[str] = []
+    ifm_called = {"flag": False}
 
-    async def _fake_ifm(messages, **kwargs):
-        seen_timeout["value"] = kwargs.get("timeout_seconds")
+    async def _fake_gemini(system_prompt, user_prompt, **kwargs):
+        seen_models.append(kwargs.get("model"))
         return (
             json.dumps(
                 {
@@ -303,17 +306,25 @@ def test_translate_commentary_to_tr_uses_full_ifm_timeout_budget(monkeypatch):
             {},
         )
 
+    async def _fake_ifm(*args, **kwargs):
+        ifm_called["flag"] = True
+        raise AssertionError("IFM K2 must not be called for TR translation")
+
     fake_settings = SimpleNamespace(
+        gemini_api_key="test-gemini",
+        gemini_translation_model="gemini-3-flash-preview",
+        gemini_translation_fallback_model="gemini-3.5-flash-lite",
+        gemini_timeout_seconds=35.0,
         ifm_api_key="test-ifm",
-        ifm_model="IFM/K2-Horizon-375B-A23B",
-        ifm_timeout_seconds=75.0,
-        ifm_reasoning_effort="low",
-        openrouter_api_key=None,
-        resolved_commentary_model="test/model",
+        openrouter_api_key="test-or",
+        resolved_translation_model="google/gemma-4-31b-it:free",
+        openrouter_translation_fallback_models_list=["google/gemma-4-26b-a4b-it:free"],
         openrouter_fallback_models_list=[],
     )
     monkeypatch.setattr(commentary_module, "get_settings", lambda: fake_settings)
+    monkeypatch.setattr(commentary_module, "get_configured_gemini_key", lambda _s: "test-gemini")
     monkeypatch.setattr(commentary_module, "get_configured_ifm_key", lambda _s: "test-ifm")
+    monkeypatch.setattr("app.gemini_client.create_gemini_json_completion", _fake_gemini)
     monkeypatch.setattr("app.ifm_client.create_ifm_chat_completion", _fake_ifm)
 
     result = asyncio.run(
@@ -323,7 +334,142 @@ def test_translate_commentary_to_tr_uses_full_ifm_timeout_budget(monkeypatch):
         )
     )
     assert result is not None
-    assert seen_timeout["value"] >= 60.0
-    assert seen_timeout["value"] == 75.0
+    assert seen_models == ["gemini-3-flash-preview"]
+    assert ifm_called["flag"] is False
+
+
+def test_translate_commentary_to_tr_falls_back_gemini_lite_then_gemma4(monkeypatch):
+    from app.gemini_client import GeminiError
+
+    gemini_attempts: list[str] = []
+    openrouter_seen: dict = {}
+
+    async def _failing_gemini(system_prompt, user_prompt, **kwargs):
+        gemini_attempts.append(kwargs.get("model"))
+        raise GeminiError("rate limited", status_code=429, category="rate_limit", model=kwargs.get("model"))
+
+    async def _fake_openrouter(**kwargs):
+        openrouter_seen["model"] = kwargs.get("model")
+        openrouter_seen["fallback_models"] = kwargs.get("fallback_models")
+        return {
+            "model": "google/gemma-4-31b-it:free",
+            "choices": [
+                {
+                    "message": {
+                        "content": json.dumps(
+                            {
+                                "headline": "Bakır beş günde dengeli duruyor.",
+                                "synthesis": "Bakır beş günlük pencerede dengeli seyrediyor.",
+                                "risks": ["Oynaklık yüksek."],
+                                "opportunities": ["Arz daralıyor."],
+                            },
+                            ensure_ascii=False,
+                        )
+                    }
+                }
+            ],
+        }
+
+    fake_settings = SimpleNamespace(
+        gemini_api_key="test-gemini",
+        gemini_translation_model="gemini-3-flash-preview",
+        gemini_translation_fallback_model="gemini-3.5-flash-lite",
+        gemini_timeout_seconds=35.0,
+        openrouter_api_key="test-or",
+        resolved_translation_model="google/gemma-4-31b-it:free",
+        openrouter_translation_fallback_models_list=[
+            "google/gemma-4-26b-a4b-it:free",
+            "z-ai/glm-5.3:free",
+            "nvidia/nemotron-3.5-super-vl:free",
+        ],
+        resolved_commentary_model="nvidia/nemotron-3.5-super-vl:free",
+        openrouter_timeout_seconds=45.0,
+        openrouter_max_retries=1,
+        openrouter_rpm=12,
+        openrouter_chain_deadline_seconds=120.0,
+        openrouter_fallback_models_list=[],
+    )
+    monkeypatch.setattr(commentary_module, "get_settings", lambda: fake_settings)
+    monkeypatch.setattr(commentary_module, "get_configured_gemini_key", lambda _s: "test-gemini")
+    monkeypatch.setattr(commentary_module, "get_configured_api_keys", lambda _s: ["test-or"])
+    monkeypatch.setattr("app.gemini_client.create_gemini_json_completion", _failing_gemini)
+    monkeypatch.setattr(commentary_module, "create_chat_completion", _fake_openrouter)
+
+    result = asyncio.run(
+        commentary_module._translate_commentary_to_tr(
+            en_sections={"synthesis": "Copper stays balanced.", "risks": ["Vol high."], "opportunities": ["Supply tight."]},
+            en_cuprum_daily=None,
+        )
+    )
+    assert result is not None
+    assert gemini_attempts == ["gemini-3-flash-preview", "gemini-3.5-flash-lite"]
+    assert openrouter_seen["model"] == "google/gemma-4-31b-it:free"
+    assert openrouter_seen["fallback_models"] == [
+        "google/gemma-4-26b-a4b-it:free",
+        "z-ai/glm-5.3:free",
+        "nvidia/nemotron-3.5-super-vl:free",
+    ]
+
+
+def test_gemini_client_uses_header_key_and_retries_without_thinking_config(monkeypatch):
+    from app import gemini_client
+
+    requests_seen: list[dict] = []
+
+    class _FakeResp:
+        def __init__(self, status_code: int, payload: dict):
+            self.status_code = status_code
+            self._payload = payload
+            self.text = json.dumps(payload)
+
+        def json(self):
+            return self._payload
+
+    class _FakeClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def post(self, url, json=None, headers=None):
+            import copy
+
+            requests_seen.append({"url": url, "json": copy.deepcopy(json), "headers": headers})
+            if len(requests_seen) == 1:
+                return _FakeResp(400, {"error": {"message": "Unknown field thinkingConfig"}})
+            return _FakeResp(
+                200,
+                {
+                    "candidates": [
+                        {"content": {"parts": [{"text": '{"ok": true}'}]}}
+                    ]
+                },
+            )
+
+    monkeypatch.setattr(gemini_client.httpx, "AsyncClient", _FakeClient)
+    fake_settings = SimpleNamespace(
+        gemini_api_key="secret-gemini-key",
+        gemini_translation_model="gemini-3-flash-preview",
+        gemini_base_url="https://generativelanguage.googleapis.com/v1beta",
+        gemini_timeout_seconds=20.0,
+    )
+    text, _ = asyncio.run(
+        gemini_client.create_gemini_json_completion(
+            "sys",
+            "user",
+            settings=fake_settings,
+        )
+    )
+    assert text == '{"ok": true}'
+    assert len(requests_seen) == 2
+    assert "secret-gemini-key" not in requests_seen[0]["url"]
+    assert requests_seen[0]["headers"]["x-goog-api-key"] == "secret-gemini-key"
+    assert requests_seen[0]["json"]["generationConfig"]["responseMimeType"] == "application/json"
+    assert requests_seen[0]["json"]["generationConfig"]["thinkingConfig"] == {"thinkingLevel": "minimal"}
+    assert "thinkingConfig" not in requests_seen[1]["json"]["generationConfig"]
 
 

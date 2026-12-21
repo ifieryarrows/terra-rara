@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Optional
 
+from .gemini_client import get_configured_gemini_key
 from .ifm_client import get_configured_ifm_key
 from .openrouter_client import OpenRouterError, create_chat_completion, get_configured_api_keys
 from .sentiment import (
@@ -2611,49 +2612,75 @@ async def _translate_commentary_to_tr(
                 parsed = ast.literal_eval(cleaned)
         return _sanitize_tr_translation(parsed, en_sections, en_cuprum_daily)
 
-    ifm_key = get_configured_ifm_key(settings)
-    if ifm_key:
-        try:
-            from .ifm_client import create_ifm_chat_completion
+    # Step A (Primary): Google Gemini direct free-tier API (fast, fluent Turkish).
+    # IFM K2 stays strictly on English commentary because it enters reasoning loops on TR JSON.
+    gemini_key = get_configured_gemini_key(settings)
+    if gemini_key:
+        from .gemini_client import GeminiError, create_gemini_json_completion
 
-            ifm_system_prompt = (
-                f"{_TR_TRANSLATION_SYSTEM_PROMPT}\n\n"
-                "CRITICAL OUTPUT INSTRUCTION: Return strictly valid raw JSON only. "
-                "No preamble, reasoning monologue, or markdown fences. "
-                "Your output MUST begin immediately with '{' and end with '}'."
-            )
-            ifm_content, _ = await create_ifm_chat_completion(
-                [
-                    {"role": "system", "content": ifm_system_prompt},
-                    {"role": "user", "content": user_prompt},
-                ],
-                model=settings.ifm_model,
-                temperature=0.1,
-                max_tokens=4500,
-                response_format=COMMENTARY_RESPONSE_FORMAT,
-                reasoning_effort="low",
-                timeout_seconds=max(float(getattr(settings, "ifm_timeout_seconds", 75.0) or 75.0), 60.0),
-                settings=settings,
-            )
-            translated = _parse_raw(ifm_content)
-            if translated:
-                logger.info("Translated commentary snapshot to TR via IFM")
-                return translated
-        except Exception as exc:
-            logger.warning("TR commentary translation via IFM failed (fail-open): %s", exc)
+        primary_gemini = str(
+            getattr(settings, "gemini_translation_model", "gemini-3-flash-preview") or "gemini-3-flash-preview"
+        ).strip()
+        fallback_gemini = str(
+            getattr(settings, "gemini_translation_fallback_model", "") or ""
+        ).strip()
+        gemini_models = [primary_gemini]
+        if fallback_gemini and fallback_gemini not in gemini_models:
+            gemini_models.append(fallback_gemini)
+        gemini_timeout = float(getattr(settings, "gemini_timeout_seconds", 35.0) or 35.0)
 
+        for cand_model in gemini_models:
+            try:
+                gemini_content, _ = await create_gemini_json_completion(
+                    _TR_TRANSLATION_SYSTEM_PROMPT,
+                    user_prompt,
+                    model=cand_model,
+                    temperature=0.15,
+                    max_output_tokens=8192,
+                    timeout_seconds=gemini_timeout,
+                    settings=settings,
+                )
+                translated = _parse_raw(gemini_content)
+                if translated:
+                    logger.info("Translated commentary snapshot to TR via Gemini (%s)", cand_model)
+                    return translated
+            except GeminiError as exc:
+                logger.warning(
+                    "TR commentary translation via Gemini (%s) failed [%s] (fail-open): %s",
+                    cand_model,
+                    exc.category,
+                    exc,
+                )
+                if exc.category == "auth":
+                    break
+            except Exception as exc:
+                logger.warning(
+                    "TR commentary translation via Gemini (%s) failed (fail-open): %s",
+                    cand_model,
+                    exc,
+                )
+
+    # Step B (Secondary): OpenRouter free multilingual chain (Gemma 4 31B -> 26B -> GLM 5.3 -> Nemotron).
     api_keys = get_configured_api_keys(settings)
     if not api_keys:
         return None
 
-    raw_fallbacks = list(getattr(settings, "openrouter_fallback_models_list", []) or [])
-    fast_fallback = getattr(settings, "resolved_scoring_fast_model", None)
-    if fast_fallback and fast_fallback not in raw_fallbacks:
-        raw_fallbacks.append(fast_fallback)
+    translation_model = (
+        getattr(settings, "resolved_translation_model", None)
+        or "google/gemma-4-31b-it:free"
+    )
+    fallback_chain = list(getattr(settings, "openrouter_translation_fallback_models_list", []) or [])
+    if not fallback_chain:
+        for cand in (
+            getattr(settings, "resolved_commentary_model", None),
+            *(getattr(settings, "openrouter_fallback_models_list", []) or []),
+        ):
+            if cand and cand != translation_model and cand not in fallback_chain:
+                fallback_chain.append(cand)
     try:
         data = await create_chat_completion(
             api_keys=api_keys,
-            model=settings.resolved_commentary_model,
+            model=translation_model,
             messages=[
                 {"role": "system", "content": _TR_TRANSLATION_SYSTEM_PROMPT},
                 {"role": "user", "content": user_prompt},
@@ -2663,7 +2690,7 @@ async def _translate_commentary_to_tr(
             timeout_seconds=float(getattr(settings, "openrouter_timeout_seconds", 45.0) or 45.0),
             max_retries=min(getattr(settings, "openrouter_max_retries", 2), 2),
             rpm=getattr(settings, "openrouter_rpm", 18),
-            fallback_models=raw_fallbacks,
+            fallback_models=fallback_chain,
             chain_deadline_seconds=min(getattr(settings, "openrouter_chain_deadline_seconds", 120.0), 60.0),
             response_format=COMMENTARY_RESPONSE_FORMAT,
             extra_payload={"reasoning": {"enabled": False, "exclude": True}},
@@ -2675,7 +2702,8 @@ async def _translate_commentary_to_tr(
             return None
         translated = _parse_raw(content)
         if translated:
-            logger.info("Translated commentary snapshot to TR via OpenRouter")
+            used_model = (data.get("_coppermind") or {}).get("actual_model") or data.get("model") or translation_model
+            logger.info("Translated commentary snapshot to TR via OpenRouter (%s)", used_model)
             return translated
     except Exception as exc:
         logger.warning("TR commentary translation via OpenRouter failed (fail-open): %s", exc)
