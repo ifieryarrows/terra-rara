@@ -141,6 +141,18 @@ const HeatmapCategoryPanel = memo(forwardRef<HeatmapCategoryPanelHandle, Props>(
     ? context?.stockNews?.[activeLeaf.name] || context?.stockNews?.[activeLeaf.name.toUpperCase()]
     : undefined;
   const visibleNews = activeLeaf ? stockNews : (contextMatchesIndustry ? context?.news : undefined);
+  const visibleNewsText = useMemo(() => {
+    if (!visibleNews) return null;
+    if (readyLocale === 'tr') {
+      const tr = visibleNews.translations?.tr;
+      return tr?.description?.trim()
+        || tr?.reasoning?.trim()
+        || tr?.title?.trim()
+        || visibleNews.summary
+        || visibleNews.title;
+    }
+    return visibleNews.summary || visibleNews.title;
+  }, [readyLocale, visibleNews]);
   const initialPosition = computePointerPanelPosition(
     pointerRef.current.x,
     pointerRef.current.y,
@@ -290,7 +302,7 @@ const HeatmapCategoryPanel = memo(forwardRef<HeatmapCategoryPanelHandle, Props>(
               {visibleNews.publisher && <span className="truncate text-slate-600">· {visibleNews.publisher}</span>}
               {visibleNews.sentiment && <span className="ml-auto shrink-0 text-copper-300">{localizeSentimentLabel(visibleNews.sentiment, readyLocale, t)}</span>}
             </div>
-            <p className="mt-0.5 line-clamp-1 text-[10.5px] leading-[1.25] text-slate-300">{visibleNews.summary || visibleNews.title}</p>
+            <p className="mt-0.5 line-clamp-1 text-[10.5px] leading-[1.25] text-slate-300">{visibleNewsText}</p>
           </a>
         )
       ) : (
@@ -310,7 +322,7 @@ const HeatmapCategoryPanel = memo(forwardRef<HeatmapCategoryPanelHandle, Props>(
                 {visibleNews.publisher && <span className="truncate text-slate-600">· {visibleNews.publisher}</span>}
                 {visibleNews.sentiment && <span className="ml-auto shrink-0 text-copper-300">{localizeSentimentLabel(visibleNews.sentiment, readyLocale, t)}</span>}
               </div>
-              <p className="mt-0.5 line-clamp-2 text-[10.5px] leading-[1.25] text-slate-300">{visibleNews.summary || visibleNews.title}</p>
+              <p className="mt-0.5 line-clamp-2 text-[10.5px] leading-[1.25] text-slate-300">{visibleNewsText}</p>
             </a>
           ) : context ? (
             <div className="flex h-full items-center gap-1.5 bg-white/[0.018] px-2.5 text-[10px] text-slate-500" role="status">

@@ -69,6 +69,7 @@ PRODUCTION_FLOW_NEWS_RAW_COLUMNS = (
 PRODUCTION_FLOW_NEWS_PROCESSED_COLUMNS = (
     ("dedup_version", "VARCHAR(20) DEFAULT 'legacy_v1'", "VARCHAR(20) DEFAULT 'legacy_v1'"),
     ("duplicate_of_id", "BIGINT", "BIGINT"),
+    ("translations_json", "TEXT", "TEXT"),
 )
 
 PERFORMANCE_COMPOSITE_INDEXES = (

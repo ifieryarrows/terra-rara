@@ -7,6 +7,7 @@ import type { Locale, TranslationKey } from '../../i18n/translations';
 import type { NewsItem } from '../../types';
 import { highlightQuantMetrics } from '../../utils/quantHighlight';
 import { NEWS_SENTIMENT_STYLES, normaliseNewsLabel } from './newsSentiment';
+import { resolveLocalizedNews } from './newsLocalization';
 
 export interface EcosystemTickerQuote {
   changePercent: number;
@@ -102,9 +103,12 @@ export const NewsCard: React.FC<NewsCardProps> = React.memo(({
       : null;
   const impactAbsRatio = impactScore !== null ? Math.max(0.08, Math.min(1, Math.abs(impactScore))) : 0;
   const channelCode = CHANNEL_LABELS[item.channel] ?? item.channel?.slice(0, 2).toUpperCase() ?? '';
-  const reasoning = sentiment?.reasoning?.trim() || null;
+  const rawReasoning = sentiment?.reasoning?.trim() || null;
+  const localized = resolveLocalizedNews(item, readyLocale);
+  const reasoning = localized.reasoning;
   const catalyst = catalystBadgeMeta(sentiment?.event_type, readyLocale, t);
-  const tickers = extractEcosystemTickers(item.title, reasoning);
+  // Always match ecosystem tickers against original English copy so ticker regexes stay intact in TR mode.
+  const tickers = extractEcosystemTickers(item.title, rawReasoning);
   const isCorroborated = corroboratedSources != null && corroboratedSources >= 3;
 
   return (
@@ -151,7 +155,7 @@ export const NewsCard: React.FC<NewsCardProps> = React.memo(({
           <span className="cm-news-wire-row__time">{fmt.relativeTime(item.published_at)}</span>
         </div>
 
-        <p className="cm-news-wire-row__title">{item.title}</p>
+        <p className="cm-news-wire-row__title">{localized.title}</p>
 
         {reasoning && (
           <p className="cm-news-wire-row__summary" title={reasoning}>

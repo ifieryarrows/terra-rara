@@ -489,6 +489,9 @@ class NewsProcessed(Base):
     # Language
     language = Column(String(10), nullable=True, default="en")
     language_confidence = Column(Float, nullable=True)
+
+    # Optional localized article fields (e.g. {"tr": {"title": ..., "description": ..., "reasoning": ...}})
+    translations_json = Column(Text, nullable=True)
     
     # Processing metadata
     processed_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)

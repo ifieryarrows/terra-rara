@@ -666,7 +666,30 @@ async def _execute_pipeline_stages_v2(
         logger.error(f"[run_id={run_id}] Stage 2 failed: {e}")
         result["scoring_error"] = str(e)
         session.rollback()
-    
+
+    # -------------------------------------------------------------------------
+    # Stage 2.5: Batch Turkish news translation (fail-open, snapshot-only UI)
+    # -------------------------------------------------------------------------
+    logger.info(f"[run_id={run_id}] Stage 2.5: Batch news TR translation")
+    try:
+        from app.news_translation import translate_untranslated_recent_news
+
+        news_tr_stats = await translate_untranslated_recent_news(session)
+        result["news_translated_tr"] = int(news_tr_stats.get("translated_count", 0))
+        result["news_translation_batches"] = int(news_tr_stats.get("batches_succeeded", 0))
+        result["news_translation_provider"] = news_tr_stats.get("provider_used")
+        if news_tr_stats.get("skipped_reason"):
+            result["news_translation_skipped_reason"] = news_tr_stats.get("skipped_reason")
+        logger.info(
+            f"[run_id={run_id}] news TR translation: "
+            f"{result['news_translated_tr']}/{news_tr_stats.get('candidate_count', 0)} translated "
+            f"via {result['news_translation_provider'] or news_tr_stats.get('skipped_reason') or 'none'}"
+        )
+    except Exception as e:
+        logger.warning(f"[run_id={run_id}] Stage 2.5 (news TR translation) failed (fail-open): {e}")
+        result["news_translation_error"] = str(e)
+        session.rollback()
+
     # -------------------------------------------------------------------------
     # Stage 3: Sentiment aggregation (existing)
     # -------------------------------------------------------------------------

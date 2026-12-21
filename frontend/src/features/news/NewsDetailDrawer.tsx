@@ -8,6 +8,7 @@ import { usePreferences } from '../../contexts/PreferencesContext';
 import { localizeEventType, localizeStance } from '../../i18n/domain';
 import { useNewsDetail } from '../../hooks/useNews';
 import { NEWS_SENTIMENT_STYLES, normaliseNewsLabel } from './newsSentiment';
+import { resolveLocalizedNews } from './newsLocalization';
 
 interface NewsDetailDrawerProps {
   item: NewsItem | null;
@@ -36,6 +37,7 @@ export const NewsDetailDrawer: React.FC<NewsDetailDrawerProps> = React.memo(({ i
   // and the detail endpoint is the authoritative source for reasoning text.
   const { data: freshItem } = useNewsDetail(processedId);
   const displayed = freshItem ?? item;
+  const localized = displayed ? resolveLocalizedNews(displayed, readyLocale) : null;
   // The colour of a score follows the article's classification, never the sign
   // of the number: a balanced story must not read as bearish because its
   // score is slightly negative.
@@ -142,11 +144,11 @@ export const NewsDetailDrawer: React.FC<NewsDetailDrawerProps> = React.memo(({ i
                 )}
               </div>
 
-              <h2 className="cm-news-detail-title">{displayed.title}</h2>
+              <h2 className="cm-news-detail-title">{localized?.title ?? displayed.title}</h2>
 
-              {displayed.description && (
+              {localized?.description && (
                 <p className="cm-news-detail-description">
-                  {displayed.description}
+                  {localized.description}
                 </p>
               )}
 
@@ -189,13 +191,13 @@ export const NewsDetailDrawer: React.FC<NewsDetailDrawerProps> = React.memo(({ i
                     </div>
                   )}
 
-                  {displayed.sentiment.reasoning && (
+                  {localized?.reasoning && (
                     <div className="cm-news-detail-rationale pt-3">
                       <div className="text-xs uppercase tracking-widest text-[var(--cm-muted)] mb-1">
                         {t('news.drawerRationale')}
                       </div>
                       <p className="text-xs text-[var(--cm-text)] leading-relaxed whitespace-pre-wrap">
-                        {displayed.sentiment.reasoning}
+                        {localized.reasoning}
                       </p>
                     </div>
                   )}

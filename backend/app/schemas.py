@@ -403,6 +403,13 @@ class NewsSentimentBlock(BaseModel):
     fallback_reason: Optional[str] = Field(None, description="Categorized fallback cause")
 
 
+class NewsItemTranslation(BaseModel):
+    """Cached localized copy for a single news article."""
+    title: Optional[str] = None
+    description: Optional[str] = None
+    reasoning: Optional[str] = None
+
+
 class NewsItem(BaseModel):
     """Single article row in the news feed."""
     id: int = Field(..., description="news_processed id (stable frontend key)")
@@ -421,6 +428,7 @@ class NewsItem(BaseModel):
     fetched_at: Optional[str] = Field(None, description="ISO timestamp")
     language: Optional[str] = None
     sentiment: Optional[NewsSentimentBlock] = None
+    translations: Optional[Dict[str, NewsItemTranslation]] = None
 
 
 class NewsListResponse(BaseModel):

@@ -100,6 +100,14 @@ class Settings(BaseSettings):
     gemini_api_key: Optional[str] = None
     gemini_translation_model: str = "gemini-3-flash-preview"
     gemini_translation_fallback_model: Optional[str] = "gemini-3.5-flash-lite"
+    # High-throughput batch news translation stays on Flash-Lite so daily
+    # Desk Synthesis / Cuprum commentary keeps the full Flash preview quota.
+    gemini_news_translation_model: str = "gemini-3.5-flash-lite"
+    gemini_news_translation_fallback_models: str = "gemini-3.1-flash-lite,gemini-3-flash-preview"
+    news_translation_enabled: bool = True
+    news_translation_batch_size: int = 20
+    news_translation_max_articles_per_run: int = 120
+    news_translation_lookback_days: int = 7
     gemini_base_url: str = "https://generativelanguage.googleapis.com/v1beta"
     gemini_timeout_seconds: float = 35.0
 
@@ -135,6 +143,20 @@ class Settings(BaseSettings):
     # client as transport-level fallbacks when the primary model 429s/5xx's.
     # Example: "google/gemini-flash-1.5:free,meta-llama/llama-3.1-8b-instruct:free"
     openrouter_fallback_models: Optional[str] = "nvidia/nemotron-3.5-super-vl:free"
+
+    @property
+    def gemini_news_translation_models_list(self) -> list[str]:
+        """Ordered, deduplicated Gemini model chain for batch news translation."""
+        models: list[str] = []
+        primary = str(self.gemini_news_translation_model or "").strip()
+        if primary:
+            models.append(primary)
+        raw_fallbacks = str(self.gemini_news_translation_fallback_models or "")
+        for part in raw_fallbacks.split(","):
+            candidate = part.strip()
+            if candidate and candidate not in models:
+                models.append(candidate)
+        return models
 
     @property
     def openrouter_api_keys(self) -> list[str]:

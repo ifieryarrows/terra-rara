@@ -32,6 +32,8 @@ from sqlalchemy.orm import Session
 
 from app.db import init_db, SessionLocal, get_db_type
 from app.models import NewsArticle, PriceBar, DailySentiment, DailySentimentV2, AnalysisSnapshot, NewsSentimentV2, NewsProcessed, NewsRaw, PipelineRunMetrics
+from app.news_translation import parse_news_translations
+from sqlalchemy import or_
 from app.sentiment import classify_sentiment
 from app.settings import get_settings
 from app.lock import is_pipeline_locked
@@ -975,6 +977,7 @@ async def get_market_heatmap_context(
                 "publisher": getattr(raw, "publisher", None) or _extract_publisher(raw.raw_payload),
                 "publishedAt": raw.published_at.isoformat() if raw.published_at else None,
                 "sentiment": getattr(sentiment, "label", None) if sentiment else None,
+                "translations": parse_news_translations(getattr(processed, "translations_json", None)),
             }
         news = serialize_news(best)
         stock_news = {
@@ -2868,7 +2871,13 @@ async def get_news_feed(
         if min_relevance > 0:
             q = q.filter(NewsSentimentV2.relevance_score >= min_relevance)
         if search:
-            q = q.filter(NewsRaw.title.ilike(f"%{search}%"))
+            pattern = f"%{search}%"
+            q = q.filter(
+                or_(
+                    NewsRaw.title.ilike(pattern),
+                    NewsProcessed.translations_json.ilike(pattern),
+                )
+            )
         if publisher and publisher.strip():
             q = q.filter(NewsRaw.publisher.ilike(f"%{publisher.strip()}%"))
 
@@ -2896,6 +2905,7 @@ async def get_news_feed(
                     fetched_at=raw.fetched_at.isoformat() if raw.fetched_at else None,
                     language=str(processed.language or "") or None,
                     sentiment=_build_news_sentiment_block(sentiment),
+                    translations=parse_news_translations(getattr(processed, "translations_json", None)),
                 )
             )
 
@@ -2970,7 +2980,13 @@ async def get_news_stats(
         if min_relevance > 0:
             q = q.filter(NewsSentimentV2.relevance_score >= min_relevance)
         if search:
-            q = q.filter(NewsRaw.title.ilike(f"%{search}%"))
+            pattern = f"%{search}%"
+            q = q.filter(
+                or_(
+                    NewsRaw.title.ilike(pattern),
+                    NewsProcessed.translations_json.ilike(pattern),
+                )
+            )
         if publisher and publisher.strip():
             q = q.filter(NewsRaw.publisher.ilike(f"%{publisher.strip()}%"))
 
@@ -3083,6 +3099,7 @@ async def get_news_item(processed_id: int):
             fetched_at=raw.fetched_at.isoformat() if raw.fetched_at else None,
             language=str(processed.language or "") or None,
             sentiment=_build_news_sentiment_block(sentiment),
+            translations=parse_news_translations(getattr(processed, "translations_json", None)),
         )
 
 

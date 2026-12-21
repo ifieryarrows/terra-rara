@@ -657,11 +657,22 @@ class TestNewsStatsFilters:
                 if key == "title" and ("like" in op):
                     needle = str(value).replace("%", "").lower()
                     return needle in (raw.title or "").lower()
+                if key == "translations_json" and ("like" in op):
+                    needle = str(value).replace("%", "").lower()
+                    return needle in (getattr(_processed, "translations_json", None) or "").lower()
                 return True
 
             def all(self):
                 rows = list(self.rows)
                 for criterion in self.filters:
+                    clauses = getattr(criterion, "clauses", None)
+                    if clauses is not None:
+                        rows = [
+                            triple
+                            for triple in rows
+                            if any(self._match(triple, *self._extract_filter(sub)) for sub in clauses)
+                        ]
+                        continue
                     key, op, value = self._extract_filter(criterion)
                     rows = [triple for triple in rows if self._match(triple, key, op, value)]
                 if self.limit_n is not None:

@@ -213,6 +213,11 @@ export interface HeatmapContextNewsItem {
   publisher: string | null;
   publishedAt: string | null;
   sentiment: string | null;
+  translations?: Record<string, {
+    title?: string | null;
+    description?: string | null;
+    reasoning?: string | null;
+  }> | null;
 }
 
 export interface HeatmapCategoryContext {

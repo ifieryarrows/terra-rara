@@ -702,6 +702,12 @@ export interface NewsSentimentBlock {
   fallback_reason: string | null;
 }
 
+export interface NewsItemTranslation {
+  title?: string | null;
+  description?: string | null;
+  reasoning?: string | null;
+}
+
 export interface NewsItem {
   id: number;
   raw_id: number | null;
@@ -717,6 +723,7 @@ export interface NewsItem {
   fetched_at: string | null;
   language: string | null;
   sentiment: NewsSentimentBlock | null;
+  translations?: Record<string, NewsItemTranslation> | null;
 }
 
 export interface NewsFeedFilters {
