@@ -495,46 +495,62 @@ export function LongTermOutlookPanel({
             const q75RetText = formatSignedDecimalReturn(activeForecast.return_q75, 1);
             const isTr = readyLocale === 'tr';
             return (
-              <p
+              <div
                 className={clsx(
-                  'cm-macro-invalidation cm-tabular',
-                  invBear ? 'is-bear' : invBull ? 'is-bull' : 'is-neutral',
+                  'cm-radar-strip cm-macro-invalidation cm-tabular',
+                  invBear
+                    ? 'cm-macro-invalidation--bear'
+                    : invBull
+                      ? 'cm-macro-invalidation--bull'
+                      : 'cm-macro-invalidation--neutral',
                 )}
                 data-testid="lt-invalidation-trigger"
               >
-                <span className="cm-macro-inv__label">
-                  {invBear || invBull ? t('lt.invBadgeInvalidation') : t('lt.invBadgeBreakout')}
-                </span>{' '}
-                {invBear ? (
-                  isTr ? (
+                <div className="cm-macro-invalidation__head">
+                  <span
+                    className={clsx(
+                      'cm-radar-badge',
+                      invBear || invBull ? 'cm-radar-badge--active' : 'cm-radar-badge--watch',
+                    )}
+                  >
+                    {invBear || invBull ? t('lt.invBadgeInvalidation') : t('lt.invBadgeBreakout')}
+                  </span>{' '}
+                  <span className="cm-radar-strip__window cm-tabular">
+                    {horizonTabLabel(activeHorizonKey, activeForecast, readyLocale, t)}
+                  </span>
+                </div>
+                <p className="cm-radar-strip__body cm-macro-invalidation__body">
+                  {invBear ? (
+                    isTr ? (
+                      <>
+                        <strong>{q75Text} üstü ({q75RetText})</strong> veya <strong>{driverLabel}</strong> destekleyiciye dönerse.
+                      </>
+                    ) : (
+                      <>
+                        <strong>Above {q75Text} ({q75RetText})</strong> or if <strong>{driverLabel}</strong> turns supportive.
+                      </>
+                    )
+                  ) : invBull ? (
+                    isTr ? (
+                      <>
+                        <strong>{q25Text} altı ({q25RetText})</strong> veya <strong>{driverLabel}</strong> zayıflarsa.
+                      </>
+                    ) : (
+                      <>
+                        <strong>Below {q25Text} ({q25RetText})</strong> or if <strong>{driverLabel}</strong> weakens.
+                      </>
+                    )
+                  ) : isTr ? (
                     <>
-                      <strong>{q75Text} üstü ({q75RetText})</strong> veya <strong>{driverLabel}</strong> destekleyiciye dönerse.
+                      <strong>{q25Text}–{q75Text}</strong> dışına kırılım veya <strong>{driverLabel}</strong> tarafında net yön.
                     </>
                   ) : (
                     <>
-                      <strong>Above {q75Text} ({q75RetText})</strong> or if <strong>{driverLabel}</strong> turns supportive.
+                      Breakout outside <strong>{q25Text}–{q75Text}</strong> or decisive shift in <strong>{driverLabel}</strong>.
                     </>
-                  )
-                ) : invBull ? (
-                  isTr ? (
-                    <>
-                      <strong>{q25Text} altı ({q25RetText})</strong> veya <strong>{driverLabel}</strong> zayıflarsa.
-                    </>
-                  ) : (
-                    <>
-                      <strong>Below {q25Text} ({q25RetText})</strong> or if <strong>{driverLabel}</strong> weakens.
-                    </>
-                  )
-                ) : isTr ? (
-                  <>
-                    <strong>{q25Text}–{q75Text}</strong> dışına kırılım veya <strong>{driverLabel}</strong> tarafında net yön.
-                  </>
-                ) : (
-                  <>
-                    Breakout outside <strong>{q25Text}–{q75Text}</strong> or decisive shift in <strong>{driverLabel}</strong>.
-                  </>
-                )}
-              </p>
+                  )}
+                </p>
+              </div>
             );
           })()}
         </div>

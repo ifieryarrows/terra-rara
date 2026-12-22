@@ -498,7 +498,7 @@ export const CopperRadarCard = memo(function CopperRadarCard({
                     {axis.scorePct !== null ? `${Math.round(axis.scorePct)}/100` : '—'}
                   </span>
                 </div>
-                <table className="cm-hairline-table cm-radar-data-table">
+                <table className="cm-hairline-table">
                   <tbody>
                     {axis.pillar!.metrics.map((metric) => (
                       <tr key={`${axis.key}-${metric.name}`}>
@@ -528,7 +528,6 @@ export const CopperRadarCard = memo(function CopperRadarCard({
           <div className="cm-radar-analysis__col cm-radar-analysis__col--rewards">
             <h4>
               <span>{t('radar.structuralTailwinds')}</span>
-              {horizonBadgeLabel && <span className="cm-radar-analysis__meta cm-tabular">· {horizonBadgeLabel}</span>}
             </h4>
             {structuralTakeaways.tailwinds.length > 0 ? (
               <ul className="cm-sws-checks">
@@ -562,7 +561,10 @@ export const CopperRadarCard = memo(function CopperRadarCard({
             )}
           </div>
 
-          <p className="cm-radar-analysis__footnote">{t('radar.structuralFootnote')}</p>
+          <p className="cm-radar-analysis__footnote">
+            {horizonBadgeLabel ? `${horizonBadgeLabel} · ` : ''}
+            {t('radar.structuralFootnote')}
+          </p>
         </div>
       ) : hasCommentaryNotes ? (
         <div className="cm-radar-analysis">

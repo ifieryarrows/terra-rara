@@ -1814,35 +1814,43 @@
   gap: 0.35rem;
 }
 
+.cm-macro-summary__range .cm-weekly-range-head {
+  flex-wrap: wrap;
+  gap: 0.2rem 0.65rem;
+  margin-bottom: 0.35rem;
+}
+
+.cm-macro-summary__range .cm-quantile-bound small,
+.cm-macro-summary__range .cm-quantile-bound span {
+  white-space: nowrap;
+}
+
 .cm-macro-invalidation {
-  margin: 0.3rem 0 0;
-  padding-top: 0.45rem;
-  border-top: 1px solid var(--cm-border-subtle);
-  font-size: 0.72rem;
-  color: var(--cm-muted);
+  margin: 0.35rem 0 0;
+  padding: 0.32rem 0 0.32rem 0.75rem;
+  gap: 0.26rem;
+}
+
+.cm-macro-invalidation--bear { border-left-color: var(--cm-positive); }
+.cm-macro-invalidation--bull { border-left-color: var(--cm-negative); }
+.cm-macro-invalidation--neutral { border-left-color: var(--cm-forecast); }
+
+.cm-macro-invalidation__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.cm-macro-invalidation__body {
+  font-size: 0.74rem;
   line-height: 1.45;
+  color: color-mix(in oklab, var(--cm-text) 88%, var(--cm-muted));
 }
 
-.cm-macro-inv__label {
-  margin-inline-end: 0.35rem;
-  font-size: 0.64rem;
-  font-weight: 650;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--cm-copper);
-}
-
-.cm-macro-invalidation.is-bear .cm-macro-inv__label {
-  color: var(--cm-positive);
-}
-
-.cm-macro-invalidation.is-bull .cm-macro-inv__label {
-  color: var(--cm-negative);
-}
-
-.cm-macro-invalidation strong {
+.cm-macro-invalidation__body strong {
   color: var(--cm-text);
-  font-weight: 560;
+  font-weight: 600;
 }
 
 .cm-macro-summary__odds {
@@ -2085,9 +2093,12 @@
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 1.25rem;
+  align-items: start;
   padding-top: 1rem;
   border-top: 1px solid var(--cm-border);
 }
+
+.cm-radar-analysis__col { min-width: 0; }
 
 .cm-radar-analysis__col h4 {
   display: inline-flex;
@@ -2105,7 +2116,8 @@
 
 .cm-radar-analysis__col ul {
   margin: 0;
-  padding-inline-start: 1rem;
+  padding-inline-start: 0;
+  list-style: none;
   display: grid;
   gap: 0.3rem;
   font-size: 0.76rem;
@@ -2759,14 +2771,6 @@
 }
 .cm-sws-check-btn:focus-visible {
   box-shadow: 0 0 0 1px var(--cm-copper);
-}
-.cm-radar-analysis__meta {
-  margin-inline-start: 0.35rem;
-  font-size: 0.66rem;
-  font-weight: 500;
-  letter-spacing: 0.02em;
-  text-transform: none;
-  color: var(--cm-muted);
 }
 .cm-radar-analysis__footnote {
   grid-column: 1 / -1;
