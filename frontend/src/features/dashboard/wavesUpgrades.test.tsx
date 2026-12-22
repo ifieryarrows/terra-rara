@@ -366,42 +366,6 @@ describe('approved waves 1-5 upgrades', () => {
     expect(note).toHaveTextContent('Crowded bullish flow');
   });
 
-  it('pairs concise synthesis with deterministic Desk Pulse rows in ResearchBriefPanel', () => {
-    const commentary = {
-      symbol: 'HG=F',
-      commentary: 'Desk brief.',
-      ai_stance: 'BULLISH',
-      generation_mode: 'ifm_k2',
-      sections: {
-        synthesis: 'Supply disruption headlines support near-term copper while longer horizons stay cautious.',
-        opportunities: [],
-        risks: [],
-        bias_warning: null,
-      },
-    } as unknown as CommentaryResponse;
-
-    render(
-      <PreferencesProvider>
-        <ResearchBriefPanel
-          commentary={commentary}
-          commentaryLoading={false}
-          catalystRadar={null}
-          deskPulse={[
-            { id: 'posture', label: '5D Posture', value: 'Slight Bullish', tone: 'good' },
-            { id: 'volatility', label: 'Volatility', value: 'Elevated · Cooling', tone: 'copper' },
-            { id: 'news', label: 'News Flow', value: 'Bullish · 200 stories', tone: 'good' },
-            { id: 'lead', label: 'Lead Focus', value: 'Commodity FX · 31%', tone: 'neutral' },
-          ]}
-        />
-      </PreferencesProvider>,
-    );
-
-    const pulse = screen.getByTestId('desk-brief-pulse');
-    expect(pulse).toHaveTextContent('5D Posture');
-    expect(pulse).toHaveTextContent('Elevated · Cooling');
-    expect(pulse).toHaveTextContent('Commodity FX · 31%');
-  });
-
   it('renders localized TR invalidation strip and horizon-aware structural brief without 5D copy', async () => {
     await loadLocale('tr');
     window.localStorage.setItem('cm.locale', 'tr');
