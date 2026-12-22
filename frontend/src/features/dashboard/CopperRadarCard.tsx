@@ -528,7 +528,7 @@ export const CopperRadarCard = memo(function CopperRadarCard({
           <div className="cm-radar-analysis__col cm-radar-analysis__col--rewards">
             <h4>
               <span>{t('radar.structuralTailwinds')}</span>
-              {horizonBadgeLabel && <span className="cm-radar-analysis__meta cm-tabular">{horizonBadgeLabel}</span>}
+              {horizonBadgeLabel && <span className="cm-radar-analysis__meta cm-tabular">· {horizonBadgeLabel}</span>}
             </h4>
             {structuralTakeaways.tailwinds.length > 0 ? (
               <ul className="cm-sws-checks">
