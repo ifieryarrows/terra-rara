@@ -18,7 +18,8 @@ import { PriceForecastChart } from '../features/forecast/PriceForecastChart';
 import { MapSkeleton, OverviewSkeleton } from '../components/skeletons/OverviewSkeleton';
 import { DeskCommandBar } from '../features/dashboard/DeskCommandBar';
 import { Tactical5DTicket } from '../features/dashboard/Tactical5DTicket';
-import { ResearchBriefPanel } from '../features/dashboard/ResearchBriefPanel';
+import { ResearchBriefPanel, type DeskPulseItem } from '../features/dashboard/ResearchBriefPanel';
+import { localizeFeatureLabel, localizeSentimentLabel } from '../i18n/domain';
 import { quoteComparison } from '../utils/quote';
 import { usePreferences } from '../contexts/PreferencesContext';
 import { useCuprumFeed } from '../contexts/CuprumContext';
@@ -506,6 +507,83 @@ export const OverviewPage = () => {
   const newsSentimentIndex = sentimentSummary.data?.index;
   const catalystRadar = sentimentSummary.data?.catalyst_radar ?? null;
 
+  const deskPulse = useMemo<DeskPulseItem[]>(() => {
+    const items: DeskPulseItem[] = [];
+    if (tftSignalLabel && tftSignalLabel !== '—' && tftSignalLabel !== t('common.unavailable')) {
+      items.push({
+        id: 'posture',
+        label: t('brief.pulsePosture'),
+        value: tftSignalLabel,
+        tone:
+          tftSignalDir === 'BULLISH'
+            ? 'good'
+            : tftSignalDir === 'BEARISH'
+              ? 'bad'
+              : 'copper',
+      });
+    }
+    if (volStress?.enabled) {
+      const ratio = volStress.stress_ratio;
+      const trend =
+        typeof ratio === 'number' && Number.isFinite(ratio)
+          ? ratio < 0.98
+            ? ` · ${t('brief.volCooling')}`
+            : ratio > 1.05
+              ? ` · ${t('brief.volRising')}`
+              : ''
+          : '';
+      items.push({
+        id: 'volatility',
+        label: t('brief.pulseVolatility'),
+        value: `${volStressLabel}${trend}`,
+        tone: volStressRibbonTone,
+      });
+    }
+    const sent = sentimentSummary.data;
+    if (sent && sent.source !== 'none') {
+      const count = sent.data_freshness?.article_count_window ?? sent.components?.sample_size ?? 0;
+      const sentLabel = localizeSentimentLabel(sent.label, readyLocale, t);
+      items.push({
+        id: 'news',
+        label: t('brief.pulseNewsFlow'),
+        value: count > 0 ? `${sentLabel} · ${t('brief.storiesShort', { count: fmt.int(count) })}` : sentLabel,
+        tone:
+          sent.label === 'Bullish'
+            ? 'good'
+            : sent.label === 'Bearish'
+              ? 'bad'
+              : 'neutral',
+      });
+    }
+    const encoderSignals = explain?.variable_selection?.encoder ?? [];
+    const leadSignal = encoderSignals.find((s) => {
+      const feat = (s.feature ?? '').toLowerCase();
+      const cat = (s.category ?? '').toLowerCase();
+      return !feat.includes('day_of_week') && cat !== 'calendar';
+    });
+    if (leadSignal && typeof leadSignal.weight === 'number' && Number.isFinite(leadSignal.weight)) {
+      const leadName = localizeFeatureLabel(leadSignal.feature, leadSignal.label, readyLocale);
+      items.push({
+        id: 'lead',
+        label: t('brief.pulseLeadSignal'),
+        value: `${leadName} · ${fmt.pct(leadSignal.weight, 0)}`,
+        tone: 'neutral',
+      });
+    }
+    return items;
+  }, [
+    explain?.variable_selection?.encoder,
+    fmt,
+    readyLocale,
+    sentimentSummary.data,
+    t,
+    tftSignalDir,
+    tftSignalLabel,
+    volStress,
+    volStressLabel,
+    volStressRibbonTone,
+  ]);
+
   const qMedianMarkerPct =
     tftWeeklyQ10 != null && tftWeeklyQ90 != null && tftWeeklyQ90 > tftWeeklyQ10 && tftReturn != null
       ? Math.max(4, Math.min(96, ((tftReturn - tftWeeklyQ10) / (tftWeeklyQ90 - tftWeeklyQ10)) * 100))
@@ -652,6 +730,7 @@ export const OverviewPage = () => {
                 commentaryLoading={commentaryLoading}
                 commentaryError={loadErrors.commentary}
                 catalystRadar={catalystRadar}
+                deskPulse={deskPulse}
               />
             </div>
 

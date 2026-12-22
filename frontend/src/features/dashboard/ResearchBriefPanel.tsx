@@ -23,11 +23,19 @@ const ASK_CUPRUM_PROMPTS: ReadonlyArray<{ id: string; topic: string; labelKey: T
   { id: 'worry', topic: 'sense-worry', labelKey: 'brief.askWorry' },
 ];
 
+export interface DeskPulseItem {
+  id: string;
+  label: string;
+  value: string;
+  tone?: 'good' | 'bad' | 'copper' | 'neutral';
+}
+
 export interface ResearchBriefPanelProps {
   commentary: CommentaryResponse | null;
   commentaryLoading: boolean;
   commentaryError?: string;
   catalystRadar: CatalystRadar | null;
+  deskPulse?: DeskPulseItem[];
   onAskCuprum?: (nodeId: string) => void;
 }
 
@@ -90,6 +98,7 @@ export const ResearchBriefPanel = memo(function ResearchBriefPanel({
   commentaryLoading,
   commentaryError,
   catalystRadar,
+  deskPulse = [],
   onAskCuprum,
 }: ResearchBriefPanelProps) {
   const { readyLocale, t, fmt } = usePreferences();
@@ -263,10 +272,41 @@ export const ResearchBriefPanel = memo(function ResearchBriefPanel({
           />
         ) : (
           <div className="cm-brief-content">
-            {synthesisText && (
-              <div className="cm-brief-synthesis">
-                <p>{synthesisText}</p>
-              </div>
+            {(synthesisText || deskPulse.length > 0) && (
+              deskPulse.length > 0 ? (
+                <div className={clsx('cm-brief-lead-grid', !synthesisText && 'cm-brief-lead-grid--solo')}>
+                  {synthesisText && (
+                    <div className="cm-brief-synthesis">
+                      <p>{highlightQuantMetrics(synthesisText)}</p>
+                    </div>
+                  )}
+                  <dl className="cm-brief-pulse" data-testid="desk-brief-pulse">
+                    {deskPulse.map((item) => (
+                      <div key={item.id} className="cm-brief-pulse__row">
+                        <dt>{item.label}</dt>
+                        <dd
+                          className={clsx(
+                            'cm-tabular',
+                            item.tone === 'good'
+                              ? 'cm-tone-good'
+                              : item.tone === 'bad'
+                                ? 'cm-tone-bad'
+                                : item.tone === 'copper'
+                                  ? 'cm-tone-copper'
+                                  : undefined,
+                          )}
+                        >
+                          {item.value}
+                        </dd>
+                      </div>
+                    ))}
+                  </dl>
+                </div>
+              ) : (
+                <div className="cm-brief-synthesis">
+                  <p>{highlightQuantMetrics(synthesisText)}</p>
+                </div>
+              )
             )}
 
             {(opportunities.length > 0 || risks.length > 0) && (

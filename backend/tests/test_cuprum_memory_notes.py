@@ -193,6 +193,9 @@ def test_commentary_prompt_enforces_concise_quant_risk_opportunity_bullets(monke
     assert "Max 12–15 words" in captured["prompt"]
     assert "observable metric" in captured["prompt"]
     assert "never invent events not listed above" in captured["prompt"]
+    assert "Hard persona separation" in captured["prompt"]
+    assert "<= 240 chars total" in captured["prompt"]
+    assert "STRICTLY for `cuprum_daily`" in captured["prompt"]
 
 
 def test_build_memory_anchor_context_computes_5d_and_sma20():
