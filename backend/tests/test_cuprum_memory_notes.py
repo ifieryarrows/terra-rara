@@ -194,7 +194,8 @@ def test_commentary_prompt_enforces_concise_quant_risk_opportunity_bullets(monke
     assert "observable metric" in captured["prompt"]
     assert "never invent events not listed above" in captured["prompt"]
     assert "Hard persona separation" in captured["prompt"]
-    assert "<= 240 chars total" in captured["prompt"]
+    assert "max 95 chars" in captured["prompt"]
+    assert "3–4 crisp, substantive institutional English sentences" in captured["prompt"]
     assert "STRICTLY for `cuprum_daily`" in captured["prompt"]
 
 
