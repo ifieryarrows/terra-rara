@@ -478,7 +478,7 @@ class NewsProcessed(Base):
     
     # Dedup key - ASIL OTORİTE
     dedup_key = Column(String(64), unique=True, nullable=False, index=True)  # sha256
-    dedup_version = Column(String(20), nullable=False, default="content_v2")
+    dedup_version = Column(String(20), nullable=False, default="content_v3")
     duplicate_of_id = Column(
         BigInteger,
         ForeignKey("news_processed.id", ondelete="SET NULL"),

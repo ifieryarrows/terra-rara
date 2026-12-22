@@ -47,6 +47,46 @@ def canonical_title_batch(titles: list[str]) -> list[str]:
     return fast_canonical_title_batch(titles)
 
 
+_PUBLISHER_SEPARATORS = (" - ", " | ", " – ", " — ")
+
+
+def _publisher_tokens_match(tail: str, publisher: str) -> bool:
+    """Return True if a trailing headline attribution matches the publisher."""
+    t_norm = normalize_whitespace(tail).casefold()
+    p_norm = normalize_whitespace(publisher).casefold()
+    if not t_norm or not p_norm:
+        return False
+    if t_norm == p_norm:
+        return True
+    t_nowww = t_norm[4:] if t_norm.startswith("www.") else t_norm
+    p_nowww = p_norm[4:] if p_norm.startswith("www.") else p_norm
+    if t_nowww == p_nowww:
+        return True
+    t_canon = canonical_title(t_nowww)
+    p_canon = canonical_title(p_nowww)
+    return bool(t_canon and t_canon == p_canon)
+
+
+def strip_publisher_suffix(title: str, publisher: Optional[str] = None) -> str:
+    """
+    Strip trailing publisher attribution (e.g., ' - marketscreener.com',
+    ' - Yahoo Finance Australia', ' | Reuters') from a headline when it
+    matches the known publisher.
+    """
+    if not title:
+        return ""
+    cleaned = normalize_whitespace(title)
+    if not publisher or not publisher.strip():
+        return cleaned
+    for sep in _PUBLISHER_SEPARATORS:
+        if sep in cleaned:
+            head, tail = cleaned.rsplit(sep, 1)
+            head = head.strip()
+            if head and _publisher_tokens_match(tail, publisher):
+                return head
+    return cleaned
+
+
 def normalize_url(url: str) -> str:
     """
     Normalize a URL by:

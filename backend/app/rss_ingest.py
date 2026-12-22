@@ -14,7 +14,7 @@ from requests.adapters import HTTPAdapter
 from dateutil import parser as dateutil_parser
 
 from app.settings import get_settings
-from app.utils import clean_text, normalize_url
+from app.utils import clean_text, normalize_url, strip_publisher_suffix
 
 logger = logging.getLogger(__name__)
 
@@ -98,19 +98,22 @@ def fetch_rss_feed(
                 published = entry.get("published", entry.get("updated", ""))
                 source = entry.get("source", {}).get("title", "")
                 
-                # Google News wraps the actual source in the title
-                # Format: "Article Title - Source Name"
-                if not source and " - " in title:
-                    parts = title.rsplit(" - ", 1)
-                    if len(parts) == 2:
-                        title, source = parts
-                
                 # Get description/summary
                 description = entry.get("summary", entry.get("description", ""))
                 
                 # Clean content
                 title = clean_text(title)
+                source = clean_text(source)
                 description = clean_text(description)
+                
+                # Google News wraps the actual source in the title
+                # Format: "Article Title - Source Name"
+                if source:
+                    title = strip_publisher_suffix(title, source)
+                elif " - " in title:
+                    parts = title.rsplit(" - ", 1)
+                    if len(parts) == 2 and parts[0].strip():
+                        title, source = parts[0].strip(), parts[1].strip()
                 
                 if not title:
                     continue

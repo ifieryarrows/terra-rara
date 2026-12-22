@@ -172,7 +172,7 @@ def test_historical_news_backfill_is_idempotent_and_keeps_duplicate_audit_rows()
         processed = session.query(NewsProcessed).order_by(NewsProcessed.id).all()
         assert processed[0].duplicate_of_id is None
         assert processed[1].duplicate_of_id == processed[0].id
-        assert {row.dedup_version for row in processed} == {"content_v2"}
+        assert {row.dedup_version for row in processed} == {"content_v3"}
         assert {row.publisher for row in session.query(NewsRaw).all()} == {"Reuters"}
 
         second_pass = backfill_content_dedup(session, dry_run=True)
@@ -180,6 +180,175 @@ def test_historical_news_backfill_is_idempotent_and_keeps_duplicate_audit_rows()
         assert second_pass["dedup_version_updates"] == 0
         assert second_pass["publisher_updates"] == 0
         assert session.query(NewsProcessed).count() == 2
+    finally:
+        session.close()
+        engine.dispose()
+
+
+def test_strip_publisher_suffix_and_rss_ingest_removes_google_news_attribution():
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock, patch
+    from app.utils import strip_publisher_suffix
+    from app.rss_ingest import fetch_rss_feed
+
+    assert (
+        strip_publisher_suffix(
+            "ASX Preview: Mandrake Acquires US Copper Project - marketscreener.com",
+            "marketscreener.com",
+        )
+        == "ASX Preview: Mandrake Acquires US Copper Project"
+    )
+    assert (
+        strip_publisher_suffix(
+            "Rio Tinto Increases Stake - www.marketscreener.com",
+            "marketscreener.com",
+        )
+        == "Rio Tinto Increases Stake"
+    )
+    assert (
+        strip_publisher_suffix(
+            "Copper climbs - analysts cite China stimulus",
+            "Reuters",
+        )
+        == "Copper climbs - analysts cite China stimulus"
+    )
+
+    rss_xml = b"""<?xml version="1.0" encoding="UTF-8"?>
+    <rss version="2.0"><channel>
+      <item>
+        <title>ASX Preview: Mandrake Resources Acquires Copper Project - marketscreener.com</title>
+        <link>https://news.google.com/rss/articles/abc</link>
+        <pubDate>Mon, 21 Dec 2026 23:06:00 GMT</pubDate>
+        <source url="https://www.marketscreener.com">marketscreener.com</source>
+      </item>
+      <item>
+        <title>Copper supply tightens in Chile - Reuters</title>
+        <link>https://news.google.com/rss/articles/def</link>
+        <pubDate>Mon, 21 Dec 2026 22:00:00 GMT</pubDate>
+      </item>
+    </channel></rss>"""
+    mock_resp = MagicMock()
+    mock_resp.content = rss_xml
+    mock_resp.url = "https://news.google.com/rss/search?q=copper"
+    mock_resp.headers = {"Content-Type": "application/rss+xml"}
+    mock_resp.raise_for_status = MagicMock()
+
+    with patch("app.rss_ingest.requests.get", return_value=mock_resp):
+        articles = fetch_rss_feed("https://news.google.com/rss/search?q=copper")
+
+    assert len(articles) == 2
+    assert articles[0]["title"] == "ASX Preview: Mandrake Resources Acquires Copper Project"
+    assert articles[0]["source"] == "marketscreener.com"
+    assert articles[1]["title"] == "Copper supply tightens in Chile"
+    assert articles[1]["source"] == "Reuters"
+
+
+def test_syndicated_cross_publisher_and_cross_midnight_dedup():
+    from pipelines.processing.news import process_raw_to_processed, backfill_content_dedup
+
+    engine = create_engine("sqlite:///:memory:")
+    NewsRaw.__table__.create(bind=engine)
+    NewsProcessed.__table__.create(bind=engine)
+    session = sessionmaker(bind=engine)()
+    run_id = uuid.uuid4()
+    try:
+        items = [
+            # Same-day syndicated pair with different publisher suffixes
+            NewsRaw(
+                url="https://news.google.com/articles/syn-1",
+                url_hash="a" * 64,
+                title="ASX Preview: Mandrake Resources to Acquire US Copper Project from Rio Tinto Subsidiary - marketscreener.com",
+                description="Mandrake buys copper project.",
+                source="google_news",
+                publisher="marketscreener.com",
+                source_feed="google_news:Rio Tinto copper",
+                published_at=datetime(2026, 12, 21, 23, 6, tzinfo=timezone.utc),
+                run_id=run_id,
+            ),
+            NewsRaw(
+                url="https://news.google.com/articles/syn-2",
+                url_hash="b" * 64,
+                title="ASX Preview: Mandrake Resources to Acquire US Copper Project from Rio Tinto Subsidiary - Yahoo Finance Australia",
+                description="Mandrake buys copper project.",
+                source="google_news",
+                publisher="Yahoo Finance Australia",
+                source_feed="google_news:Rio Tinto copper",
+                published_at=datetime(2026, 12, 21, 23, 5, tzinfo=timezone.utc),
+                run_id=run_id,
+            ),
+            # Cross-midnight syndicated duplicate (12 hours apart across UTC midnight)
+            NewsRaw(
+                url="https://news.google.com/articles/syn-3",
+                url_hash="c" * 64,
+                title="FCX vs SCCO: Which Copper Mining Giant Is a Better Pick Now? - TradingView",
+                description="Comparison of copper miners.",
+                source="google_news",
+                publisher="TradingView",
+                source_feed="google_news:Freeport-McMoRan copper",
+                published_at=datetime(2026, 12, 17, 14, 17, tzinfo=timezone.utc),
+                run_id=run_id,
+            ),
+            NewsRaw(
+                url="https://news.google.com/articles/syn-4",
+                url_hash="d" * 64,
+                title="FCX vs SCCO: Which Copper Mining Giant Is a Better Pick Now? - The Globe and Mail",
+                description="Comparison of copper miners.",
+                source="google_news",
+                publisher="The Globe and Mail",
+                source_feed="google_news:Freeport-McMoRan copper",
+                published_at=datetime(2026, 12, 18, 2, 32, tzinfo=timezone.utc),
+                run_id=run_id,
+            ),
+            # Short generic title from two different publishers must NOT collide
+            NewsRaw(
+                url="https://news.google.com/articles/gen-1",
+                url_hash="e" * 64,
+                title="Market Update - Reuters",
+                description="Daily update.",
+                source="google_news",
+                publisher="Reuters",
+                source_feed="google_news:copper",
+                published_at=datetime(2026, 12, 21, 10, 0, tzinfo=timezone.utc),
+                run_id=run_id,
+            ),
+            NewsRaw(
+                url="https://news.google.com/articles/gen-2",
+                url_hash="f" * 64,
+                title="Market Update - Bloomberg",
+                description="Daily update.",
+                source="google_news",
+                publisher="Bloomberg",
+                source_feed="google_news:copper",
+                published_at=datetime(2026, 12, 21, 11, 0, tzinfo=timezone.utc),
+                run_id=run_id,
+            ),
+        ]
+        session.add_all(items)
+        session.commit()
+
+        stats = process_raw_to_processed(session, run_id=run_id, batch_size=50)
+        assert stats["processed"] == 6
+        assert stats["inserted"] == 4
+        assert stats["duplicates"] == 2
+
+        rows = session.query(NewsProcessed).order_by(NewsProcessed.raw_id).all()
+        assert len(rows) == 6
+        # Pair 1 collapsed
+        assert rows[0].duplicate_of_id is None
+        assert rows[1].duplicate_of_id == rows[0].id
+        assert "marketscreener" not in rows[0].canonical_title
+        # Pair 2 (cross-midnight) collapsed
+        assert rows[2].duplicate_of_id is None
+        assert rows[3].duplicate_of_id == rows[2].id
+        # Pair 3 (short generic) kept distinct
+        assert rows[4].duplicate_of_id is None
+        assert rows[5].duplicate_of_id is None
+
+        # Backfill dry-run is clean on newly processed rows
+        check = backfill_content_dedup(session, dry_run=True)
+        # Note: in Pair 1, item[1] (23:05) is 1 minute earlier than item[0] (23:06),
+        # so backfill ordered by published_at ASC prefers the earlier published row.
+        assert check["dedup_version_updates"] == 0
     finally:
         session.close()
         engine.dispose()
