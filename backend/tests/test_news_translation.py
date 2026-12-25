@@ -296,3 +296,110 @@ def test_news_endpoints_expose_translations_and_search_turkish(monkeypatch):
     detail = client.get(f"/api/news/{processed_id}")
     assert detail.status_code == 200
     assert detail.json()["translations"]["tr"]["reasoning"] == "Kurumsal talep artıyor."
+
+
+def test_untranslated_reasoning_triggers_fallback_and_self_heals_existing_rows(monkeypatch):
+    Session = _memory_session_factory()
+    session = Session()
+    _, p_new = _seed_news(
+        session,
+        title="Anglo American extends Los Bronces copper mine suspension",
+        description="Anglo American extends Los Bronces copper mine suspension",
+        reasoning="Los Bronces mine suspension extended removes significant supply from market",
+        dedup_key="u1",
+    )
+    # Seed a previously broken row (title TR, reasoning verbatim EN — Dec 25 gemini-3.1-flash-lite bug)
+    _, p_broken = _seed_news(
+        session,
+        title="Chile copper mine halted for 15 more days",
+        description="Chile copper mine halted for 15 more days",
+        reasoning="Chile mine halt extends supply tightening for copper",
+        dedup_key="u2",
+    )
+    p_broken.translations_json = json.dumps(
+        {
+            "tr": {
+                "title": "Şili'deki bakır madeni 15 gün daha durduruldu",
+                "description": "Şili'deki bakır madeni 15 gün daha durduruldu",
+                "reasoning": "Chile mine halt extends supply tightening for copper",
+            }
+        },
+        ensure_ascii=False,
+    )
+    session.commit()
+
+    models_called = []
+
+    async def mock_gemini(system_prompt, user_prompt, **kwargs):
+        m = kwargs.get("model")
+        models_called.append(m)
+        items = json.loads(user_prompt)["items"]
+        if m == "gemini-3.5-flash-lite":
+            raise GeminiError("503 high demand", status_code=503, category="provider_5xx", model=m)
+        if m == "gemini-3.1-flash-lite":
+            # Reproduces bug: translates title but copies reasoning verbatim in English
+            return json.dumps(
+                {
+                    "items": [
+                        {
+                            "id": item["id"],
+                            "title": "TR Başlık " + str(item["id"]),
+                            "description": None,
+                            "reasoning": item["reasoning"],
+                        }
+                        for item in items
+                    ]
+                },
+                ensure_ascii=False,
+            ), {}
+        # gemini-3-flash-preview translates all fields properly
+        return json.dumps(
+            {
+                "items": [
+                    {
+                        "id": item["id"],
+                        "title": (
+                            "Anglo American, Los Bronces bakır madeni duruşunu uzattı"
+                            if item["id"] == p_new.id
+                            else "Şili'deki bakır madeni 15 gün daha durduruldu"
+                        ),
+                        "description": None,
+                        "reasoning": (
+                            "Los Bronces madenindeki duruşun uzaması piyasadan önemli arz çekiyor"
+                            if item["id"] == p_new.id
+                            else "Şili'deki maden duruşu bakırda arz sıkışıklığını uzatıyor"
+                        ),
+                    }
+                    for item in items
+                ]
+            },
+            ensure_ascii=False,
+        ), {}
+
+    monkeypatch.setattr(nt, "get_configured_gemini_key", lambda settings=None: "test-gemini-key")
+    monkeypatch.setattr(nt, "get_configured_api_keys", lambda settings=None: [])
+    monkeypatch.setattr(nt, "create_gemini_json_completion", mock_gemini)
+
+    cfg = Settings(
+        gemini_api_key="test-gemini-key",
+        gemini_news_translation_model="gemini-3.5-flash-lite",
+        gemini_news_translation_fallback_models="gemini-3.1-flash-lite,gemini-3-flash-preview",
+    )
+    stats = asyncio.run(nt.translate_untranslated_recent_news(session, settings=cfg, batch_size=20))
+
+    assert stats["candidate_count"] == 2
+    assert stats["translated_count"] == 2
+    assert stats["provider_used"] == "gemini:gemini-3-flash-preview"
+    assert models_called == ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3-flash-preview"]
+
+    session.refresh(p_new)
+    session.refresh(p_broken)
+    tr_new = json.loads(p_new.translations_json)["tr"]
+    tr_broken = json.loads(p_broken.translations_json)["tr"]
+    assert "önemli arz çekiyor" in tr_new["reasoning"]
+    assert "arz sıkışıklığını uzatıyor" in tr_broken["reasoning"]
+
+    # Next run should see 0 candidates (already healed)
+    stats2 = asyncio.run(nt.translate_untranslated_recent_news(session, settings=cfg, batch_size=20))
+    assert stats2["candidate_count"] == 0
+    assert stats2["skipped_reason"] == "no_candidates"

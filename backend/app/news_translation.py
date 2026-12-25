@@ -45,12 +45,15 @@ Return ONLY valid JSON with the EXACT same schema:
 
 Strict rules:
 1. Keep every item's integer "id" exact and include every input item once.
-2. Keep null fields as null. Never invent missing descriptions or reasoning.
-3. Preserve all numbers, percentages, currencies ($228M, US$228M, %5), dates, ticker symbols
+2. Translate EVERY non-null text field — "title", "description", AND "reasoning" — into natural Turkish.
+   NEVER leave "reasoning" in English or copy the input "reasoning" verbatim; it is a user-facing
+   Turkish market-impact summary that must be translated just like "title" and "description".
+3. Keep null fields as null. Never invent missing descriptions or reasoning.
+4. Preserve all numbers, percentages, currencies ($228M, US$228M, %5), dates, ticker symbols
    (HG=F, FCX, SCCO, BHP, RIO, TECK, COPX, DXY, CNH, LME, COMEX, SHFE), publisher names,
    and company/mine proper names (Rio Tinto, Freeport-McMoRan, Codelco, Escondida, Los Azules,
    McEwen Copper, Stellantis, BHP).
-4. Domain glossary:
+5. Domain glossary:
    - copper -> bakır (NEVER "Copper'un" or untranslated "Copper")
    - supply disruption -> arz kesintisi (NEVER "arıza")
    - supply deficit / surplus -> arz açığı / arz fazlası
@@ -60,8 +63,8 @@ Strict rules:
    - ore grade -> cevher tenörü
    - bullion / futures -> vadeli işlemler
    - bullish / bearish / neutral -> boğa yönlü / ayı yönlü / nötr
-5. If a headline ends with a publisher attribution like " - Reuters" or " - Mining.com", keep it unchanged.
-6. Output plain Turkish strings only — never embed JSON, markdown fences, or commentary outside the JSON object.
+6. If a headline ends with a publisher attribution like " - Reuters" or " - Mining.com", keep it unchanged.
+7. Output plain Turkish strings only — never embed JSON, markdown fences, or commentary outside the JSON object.
 """
 
 _TITLE_MAX_LEN = 600
@@ -70,6 +73,53 @@ _REASONING_MAX_LEN = 500
 _REASONING_KEYS = ("reasoning", "rationale", "summary", "explanation")
 
 _TR_BULLET_PREFIX_RE = re.compile(r"^\s*[-*•]\s+")
+_NORM_TEXT_RE = re.compile(r"[\s.,;:!?\"'()\[\]—–-]+")
+
+
+def _is_untranslated_copy(source_text: Optional[str], translated_text: Optional[str]) -> bool:
+    """Return True if a non-trivial English source field was copied verbatim or dropped."""
+    src = (source_text or "").strip()
+    if len(src) < 12 or len(src.split()) < 2:
+        return False
+    dst = (translated_text or "").strip()
+    if not dst:
+        return True
+    norm_src = _NORM_TEXT_RE.sub(" ", src.lower()).strip()
+    norm_dst = _NORM_TEXT_RE.sub(" ", dst.lower()).strip()
+    return bool(norm_src and norm_src == norm_dst)
+
+
+def _count_untranslated_reasonings(
+    parsed: dict[int, dict[str, Optional[str]]],
+    source_by_id: dict[int, dict[str, Any]],
+) -> tuple[int, int]:
+    """Return ``(untranslated_count, total_with_reasoning)`` across parsed batch items."""
+    total = 0
+    untranslated = 0
+    for item_id, entry in parsed.items():
+        src_reasoning = (source_by_id.get(item_id) or {}).get("reasoning")
+        src_str = str(src_reasoning or "").strip()
+        if len(src_str) < 12 or len(src_str.split()) < 2:
+            continue
+        total += 1
+        if _is_untranslated_copy(src_str, entry.get("reasoning")):
+            untranslated += 1
+    return untranslated, total
+
+
+def _strip_verbatim_english_reasoning(
+    parsed: dict[int, dict[str, Optional[str]]],
+    source_by_id: dict[int, dict[str, Any]],
+) -> dict[int, dict[str, Optional[str]]]:
+    """Null out any reasoning field that is an untranslated verbatim copy of the English source."""
+    cleaned: dict[int, dict[str, Optional[str]]] = {}
+    for item_id, entry in parsed.items():
+        src_reasoning = (source_by_id.get(item_id) or {}).get("reasoning")
+        if src_reasoning and _is_untranslated_copy(str(src_reasoning), entry.get("reasoning")):
+            cleaned[item_id] = {**entry, "reasoning": None}
+        else:
+            cleaned[item_id] = entry
+    return cleaned
 
 
 def _extract_reasoning_text(reasoning_json: Optional[str]) -> Optional[str]:
@@ -184,7 +234,28 @@ async def _translate_batch_to_tr(
         return {}, None
 
     expected_ids = {int(item["id"]) for item in batch_payload}
+    source_by_id = {int(item["id"]): item for item in batch_payload}
     user_prompt = json.dumps({"items": batch_payload}, ensure_ascii=False)
+    best_degraded: Optional[tuple[int, dict[int, dict[str, Optional[str]]], str]] = None
+
+    def _evaluate_candidate(
+        parsed: dict[int, dict[str, Optional[str]]],
+        provider_label: str,
+    ) -> Optional[tuple[dict[int, dict[str, Optional[str]]], str]]:
+        nonlocal best_degraded
+        untranslated_n, total_r = _count_untranslated_reasonings(parsed, source_by_id)
+        sanitized = _strip_verbatim_english_reasoning(parsed, source_by_id)
+        if total_r > 0 and untranslated_n >= max(1, (total_r + 1) // 2):
+            logger.warning(
+                "News TR batch translation via %s left reasoning untranslated (%d/%d); trying next fallback",
+                provider_label,
+                untranslated_n,
+                total_r,
+            )
+            if best_degraded is None or untranslated_n < best_degraded[0]:
+                best_degraded = (untranslated_n, sanitized, provider_label)
+            return None
+        return sanitized, provider_label
 
     # Step A (Primary): Gemini fast/batch chain (3.5-flash-lite -> 3.1-flash-lite -> 3-flash-preview).
     gemini_key = get_configured_gemini_key(settings)
@@ -207,8 +278,11 @@ async def _translate_batch_to_tr(
                 )
                 parsed = _parse_batch_response(content, expected_ids)
                 if parsed:
-                    return parsed, f"gemini:{cand_model}"
-                logger.warning("News TR batch translation via Gemini (%s) returned 0 valid items", cand_model)
+                    accepted = _evaluate_candidate(parsed, f"gemini:{cand_model}")
+                    if accepted is not None:
+                        return accepted
+                else:
+                    logger.warning("News TR batch translation via Gemini (%s) returned 0 valid items", cand_model)
             except GeminiError as exc:
                 logger.warning(
                     "News TR batch translation via Gemini (%s) failed [%s] (fail-open): %s",
@@ -227,56 +301,56 @@ async def _translate_batch_to_tr(
 
     # Step B (Secondary): OpenRouter free multilingual chain (up to 2 models: primary + 1 fallback).
     openrouter_keys = get_configured_api_keys(settings)
-    if not openrouter_keys:
-        return {}, None
+    if openrouter_keys:
+        raw_candidates: list[str] = []
+        primary_or = getattr(settings, "resolved_translation_model", None) or "google/gemma-4-31b-it:free"
+        if primary_or:
+            raw_candidates.append(str(primary_or).strip())
+        for cand in getattr(settings, "openrouter_translation_fallback_models_list", []) or []:
+            c = str(cand).strip()
+            if c and c not in raw_candidates:
+                raw_candidates.append(c)
 
-    raw_candidates: list[str] = []
-    primary_or = getattr(settings, "resolved_translation_model", None) or "google/gemma-4-31b-it:free"
-    if primary_or:
-        raw_candidates.append(str(primary_or).strip())
-    for cand in getattr(settings, "openrouter_translation_fallback_models_list", []) or []:
-        c = str(cand).strip()
-        if c and c not in raw_candidates:
-            raw_candidates.append(c)
+        if raw_candidates:
+            primary_model = raw_candidates[0]
+            fallback_models = raw_candidates[1:2]
+            try:
+                data = await create_chat_completion(
+                    api_keys=openrouter_keys,
+                    model=primary_model,
+                    messages=[
+                        {"role": "system", "content": _NEWS_TR_SYSTEM_PROMPT},
+                        {"role": "user", "content": user_prompt},
+                    ],
+                    max_tokens=4096,
+                    temperature=0.15,
+                    timeout_seconds=35.0,
+                    max_retries=min(getattr(settings, "openrouter_max_retries", 1), 1),
+                    rpm=getattr(settings, "openrouter_rpm", 12),
+                    fallback_models=fallback_models,
+                    chain_deadline_seconds=min(getattr(settings, "openrouter_chain_deadline_seconds", 120.0), 75.0),
+                    response_format={"type": "json_object"},
+                    extra_payload={"reasoning": {"enabled": False, "exclude": True}},
+                    referer="https://copper-mind.vercel.app",
+                    title="CopperMind News TR Batch Translation",
+                )
+                content = _extract_chat_message_content(data)
+                if content:
+                    parsed = _parse_batch_response(content, expected_ids)
+                    if parsed:
+                        used_model = (
+                            (data.get("_coppermind") or {}).get("actual_model")
+                            or data.get("model")
+                            or primary_model
+                        )
+                        accepted = _evaluate_candidate(parsed, f"openrouter:{used_model}")
+                        if accepted is not None:
+                            return accepted
+            except Exception as exc:
+                logger.warning("News TR batch translation via OpenRouter failed (fail-open): %s", exc)
 
-    if not raw_candidates:
-        return {}, None
-
-    primary_model = raw_candidates[0]
-    fallback_models = raw_candidates[1:2]
-    try:
-        data = await create_chat_completion(
-            api_keys=openrouter_keys,
-            model=primary_model,
-            messages=[
-                {"role": "system", "content": _NEWS_TR_SYSTEM_PROMPT},
-                {"role": "user", "content": user_prompt},
-            ],
-            max_tokens=4096,
-            temperature=0.15,
-            timeout_seconds=35.0,
-            max_retries=min(getattr(settings, "openrouter_max_retries", 1), 1),
-            rpm=getattr(settings, "openrouter_rpm", 12),
-            fallback_models=fallback_models,
-            chain_deadline_seconds=min(getattr(settings, "openrouter_chain_deadline_seconds", 120.0), 75.0),
-            response_format={"type": "json_object"},
-            extra_payload={"reasoning": {"enabled": False, "exclude": True}},
-            referer="https://copper-mind.vercel.app",
-            title="CopperMind News TR Batch Translation",
-        )
-        content = _extract_chat_message_content(data)
-        if not content:
-            return {}, None
-        parsed = _parse_batch_response(content, expected_ids)
-        if parsed:
-            used_model = (
-                (data.get("_coppermind") or {}).get("actual_model")
-                or data.get("model")
-                or primary_model
-            )
-            return parsed, f"openrouter:{used_model}"
-    except Exception as exc:
-        logger.warning("News TR batch translation via OpenRouter failed (fail-open): %s", exc)
+    if best_degraded is not None:
+        return best_degraded[1], best_degraded[2]
 
     return {}, None
 
@@ -350,6 +424,45 @@ async def translate_untranslated_recent_news(
         .limit(resolved_max)
         .all()
     )
+
+    # Self-heal recent translated rows whose reasoning was left verbatim in English or dropped.
+    remaining_budget = resolved_max - len(rows)
+    if remaining_budget > 0:
+        recent_translated = (
+            session.query(NewsProcessed, NewsRaw, NewsSentimentV2.reasoning_json)
+            .join(NewsRaw, NewsProcessed.raw_id == NewsRaw.id)
+            .join(
+                NewsSentimentV2,
+                (NewsSentimentV2.news_processed_id == NewsProcessed.id)
+                & (NewsSentimentV2.horizon_days == horizon_days),
+            )
+            .filter(
+                NewsRaw.published_at >= cutoff,
+                NewsProcessed.duplicate_of_id.is_(None),
+                NewsProcessed.translations_json.isnot(None),
+                NewsSentimentV2.reasoning_json.isnot(None),
+                or_(NewsProcessed.language.is_(None), NewsProcessed.language != "tr"),
+            )
+            .order_by(NewsRaw.published_at.desc(), NewsProcessed.id.desc())
+            .limit(max(resolved_max * 2, 200))
+            .all()
+        )
+        repaired_candidates = 0
+        for processed, raw, reasoning_json in recent_translated:
+            if repaired_candidates >= remaining_budget:
+                break
+            src_reasoning = _extract_reasoning_text(reasoning_json)
+            if not src_reasoning:
+                continue
+            existing_tr = (parse_news_translations(processed.translations_json) or {}).get("tr")
+            if existing_tr is None or _is_untranslated_copy(src_reasoning, existing_tr.get("reasoning")):
+                rows.append((processed, raw, reasoning_json))
+                repaired_candidates += 1
+        if repaired_candidates > 0:
+            logger.info(
+                "Queued %d recent news rows with untranslated/missing TR reasoning for repair",
+                repaired_candidates,
+            )
 
     stats["candidate_count"] = len(rows)
     if not rows:
