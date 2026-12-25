@@ -116,7 +116,8 @@ function formatCosmicScale(
 }
 
 export function CosmicHud({ progress, onStepToProgress }: CosmicHudProps) {
-  const { t, fmt } = usePreferences();
+  const { locale, readyLocale, setLocale, prefetchLocale, t, fmt } = usePreferences();
+  const nextLocale = locale === 'tr' ? 'en' : 'tr';
   const [soundActive, toggleSound] = useObservatorySfx();
   const voyageStartedRef = useRef(false);
 
@@ -229,12 +230,22 @@ export function CosmicHud({ progress, onStepToProgress }: CosmicHudProps) {
 
   return (
     <div className="cm-cosmic-hud-container" aria-label={t('hud.aria')}>
-      {/* 1. Minimal Top-Right Ambient Audio Control */}
+      {/* 1. Minimal Top-Right Locale & Ambient Audio Controls */}
       <div
         className="cm-cosmic-hud-top"
         role="toolbar"
         aria-label={t('hud.controlsAria')}
       >
+        <button
+          type="button"
+          className="cm-hud-toggle"
+          onClick={() => setLocale(nextLocale)}
+          onMouseEnter={() => prefetchLocale(nextLocale)}
+          onFocus={() => prefetchLocale(nextLocale)}
+          aria-label={locale === 'tr' ? t('common.switchToEn') : t('common.switchToTr')}
+        >
+          <span>{readyLocale === 'tr' ? 'TR' : 'EN'}</span>
+        </button>
         <button
           type="button"
           className={`cm-hud-toggle ${soundActive ? 'cm-hud-toggle--active' : ''}`}

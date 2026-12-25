@@ -102,7 +102,7 @@ export function LandingPage() {
   const nextLocale = locale === 'tr' ? 'en' : 'tr';
   return <div className={`cm-landing cm-landing--quality-${quality}${enhanced ? ' cm-landing--cinematic' : ''}`}>
     {!enhanced ? <Suspense fallback={<div aria-hidden="true" style={{ position: 'fixed', inset: 0, zIndex: 0, pointerEvents: 'none', background: '#080e17' }}/>}><TerraAtmosphere className="cm-terra-atmosphere--landing-static"/></Suspense> : null}
-    <button
+    {!enhanced ? <button
       type="button"
       onClick={() => setLocale(nextLocale)}
       onMouseEnter={() => prefetchLocale(nextLocale)}
@@ -126,7 +126,7 @@ export function LandingPage() {
       }}
     >
       {readyLocale === 'tr' ? 'TR' : 'EN'}
-    </button>
+    </button> : null}
     <a className="cm-skip" href="#main-content">{t('nav.skipContent')}</a>
     <main id="main-content" tabIndex={-1}>
       {enhanced ? <Suspense fallback={<StaticLanding/>}><CinematicLanding quality={quality === 'high' ? 'high' : 'balanced'} entry={(progress, revealProgress) => <CinematicEntryCTA progress={progress} revealProgress={revealProgress}/>}/></Suspense> : <StaticLanding/>}
