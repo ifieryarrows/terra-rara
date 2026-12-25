@@ -878,6 +878,64 @@ describe('OverviewPage 4-tab cockpit, horizon separation, Radar & Ask Cuprum int
     expect(callout).toHaveTextContent(/statistical 5D price cone may understate near-term gap risk/i);
   }, 15_000);
 
+  it('deduplicates crowded exhaustion warning and uses 72h count when WATCH cluster has zero 24h articles', async () => {
+    const exhaustionMsg =
+      'Supply-disruption headlines are crowded relative to recent baseline — historically linked to elevated two-way volatility and sell-the-news pullback risk rather than clean bullish continuation.';
+    vi.mocked(api.fetchSentimentSummary).mockResolvedValue({
+      ...SENTIMENT_SUMMARY_FIXTURE,
+      catalyst_radar: {
+        status: 'WATCH',
+        cone_override_warning: true,
+        cone_warning_message: exhaustionMsg,
+        exhaustion_warning: true,
+        exhaustion_message: exhaustionMsg,
+        headline_regime: 'CROWDED_BULL_EXHAUSTION',
+        dominant_cluster: {
+          event_type: 'supply_disruption',
+          label: 'Supply Disruption',
+          direction: 'BULLISH',
+          article_count_72h: 4,
+          article_count_24h: 0,
+          distinct_sources: 4,
+          avg_impact: 0.72,
+          max_abs_impact: 0.81,
+          avg_relevance: 0.90,
+          avg_confidence: 0.85,
+          severity_score: 0.76,
+          corroborated: false,
+          latest_published_at: '2026-11-11T09:00:00Z',
+          top_headlines: [],
+        },
+        active_clusters: [],
+        window_hours: 72,
+        active_window_hours: 24,
+        total_high_impact_articles: 4,
+        generated_at: '2026-11-12T10:00:00Z',
+      },
+    });
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: 60_000 } },
+    });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={['/dashboard']}>
+          <OverviewPage />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    const callout = await screen.findByTestId('catalyst-radar-callout');
+    expect(callout).toHaveTextContent(/Crowded Headline Risk · Supply Disruption/i);
+    expect(callout).toHaveTextContent(/4 reports \/ 72h/i);
+    expect(callout).not.toHaveTextContent(/Active Catalyst/i);
+    expect(callout).not.toHaveTextContent(/sources \/ 24h/i);
+    expect((callout.textContent ?? '').split(exhaustionMsg).length - 1).toBe(1);
+
+    const brief = await screen.findByTestId('research-brief-panel');
+    expect((brief.textContent ?? '').split(exhaustionMsg).length - 1).toBe(1);
+  }, 15_000);
+
   it('renders Tactical5DScenarioCard with probabilities, active target, invalidation, and R/R when tactical_5d is enabled', async () => {
     vi.mocked(api.fetchTFTAnalysis).mockResolvedValue({
       ...TFT_FIXTURE,

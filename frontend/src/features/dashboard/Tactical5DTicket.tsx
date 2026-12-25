@@ -361,25 +361,40 @@ export const Tactical5DTicket = memo(function Tactical5DTicket({
                     {(() => {
                       const localizedWarn = formatCatalystWarning(catalystRadar, readyLocale, t);
                       const localizedExh = formatCatalystExhaustion(catalystRadar, readyLocale, t);
+                      const warnMatchesExhaustion = Boolean(
+                        localizedWarn && localizedExh && localizedWarn === localizedExh,
+                      );
+                      const warnMentionsExhaustion =
+                        warnMatchesExhaustion ||
+                        Boolean(catalystRadar.cone_warning_message?.toLowerCase().includes('exhaustion')) ||
+                        Boolean(catalystRadar.cone_warning_message?.toLowerCase().includes('crowded'));
+
                       if (catalystRadar.dominant_cluster) {
                         const dc = catalystRadar.dominant_cluster;
                         const dcLabel = dc.event_type ? localizeEventType(dc.event_type, readyLocale, t) : dc.label;
+                        const isActiveCorroborated =
+                          catalystRadar.status === 'CATALYST_ACTIVE' && Boolean(dc.corroborated);
+                        const use24hSources = isActiveCorroborated && dc.article_count_24h > 0;
+                        const headingLabel = isActiveCorroborated
+                          ? t('ticket.activeCatalyst')
+                          : catalystRadar.exhaustion_warning
+                            ? t('ticket.crowdedRisk')
+                            : t('ticket.newsCatalyst');
+                        const countText = use24hSources
+                          ? `${fmt.int(dc.distinct_sources)} ${t('ticket.sources24h')}`
+                          : `${fmt.int(dc.article_count_72h)} ${t('ticket.reports72h')}`;
                         return (
                           <>
                             <strong>
-                              {catalystRadar.cone_override_warning ? t('ticket.activeCatalyst') : t('ticket.newsCatalyst')} · {dcLabel}
+                              {headingLabel} · {dcLabel}
                             </strong>{' '}
-                            ({catalystRadar.cone_override_warning
-                              ? `${fmt.int(dc.distinct_sources)} ${t('ticket.sources24h')}`
-                              : `${fmt.int(dc.article_count_72h)} ${t('ticket.reports72h')}`})
+                            ({countText})
                             {localizedWarn ? ` — ${localizedWarn}` : ''}
-                            {catalystRadar.exhaustion_warning && (
+                            {catalystRadar.exhaustion_warning && isActiveCorroborated && (
                               <>
                                 {' · '}
                                 <strong>{t('ticket.crowdedRisk')}</strong>
-                                {localizedExh && !catalystRadar.cone_warning_message?.includes('exhaustion')
-                                  ? ` — ${localizedExh}`
-                                  : ''}
+                                {localizedExh && !warnMentionsExhaustion ? ` — ${localizedExh}` : ''}
                               </>
                             )}
                           </>
@@ -387,7 +402,11 @@ export const Tactical5DTicket = memo(function Tactical5DTicket({
                       }
                       return (
                         <>
-                          <strong>{t('ticket.narrativeAlert')}</strong>
+                          <strong>
+                            {catalystRadar.exhaustion_warning
+                              ? t('ticket.crowdedRisk')
+                              : t('ticket.narrativeAlert')}
+                          </strong>
                           {localizedWarn ? ` — ${localizedWarn}` : ''}
                         </>
                       );

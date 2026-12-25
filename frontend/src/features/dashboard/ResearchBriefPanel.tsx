@@ -127,6 +127,10 @@ export const ResearchBriefPanel = memo(function ResearchBriefPanel({
   const extraClusters = (catalystRadar?.active_clusters ?? []).slice(0, 3);
   const localizedWarning = formatCatalystWarning(catalystRadar, readyLocale, t);
   const localizedExhaustion = formatCatalystExhaustion(catalystRadar, readyLocale, t);
+  const showBodyWarning = Boolean(
+    localizedWarning &&
+      (!catalystRadar?.exhaustion_warning || localizedWarning !== localizedExhaustion),
+  );
   const windowUnit = readyLocale === 'tr' ? 'sa' : 'h';
 
   const hasContent = Boolean(synthesisText || opportunities.length > 0 || risks.length > 0 || catalystRadar);
@@ -230,7 +234,7 @@ export const ResearchBriefPanel = memo(function ResearchBriefPanel({
                   h24: fmt.int(dominant.article_count_24h),
                   h72: fmt.int(dominant.article_count_72h),
                 })})
-                {localizedWarning ? ` — ${localizedWarning}` : ''}
+                {showBodyWarning ? ` — ${localizedWarning}` : ''}
               </p>
             ) : (
               <p className="cm-radar-strip__body cm-radar-strip__body--quiet">
